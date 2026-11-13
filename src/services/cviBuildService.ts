@@ -774,16 +774,13 @@ export class CviBuildService {
     const workingDir = run.workingDirectory.trim() ? normalizeRuntimePath(run.workingDirectory.trim()) : path.dirname(executablePath);
     const argsList = run.arguments.trim() ? this.projectSettings.parseArguments(run.arguments) : [];
 
-          const gdbPath = await this.gdbService.findGdb();
+          const is64 = this.buildMode === 'debug64' || this.buildMode === 'release64';
+      const gdbPath = await this.gdbService.ensureGdb(is64);
       if (!gdbPath) {
-        vscode.window.showErrorMessage(
-          'GDB (gdb.exe) was not found in PATH or standard MinGW/WinLibs directories. ' +
-          'Please install GDB (e.g. via winget install BrechtSanders.WinLibs.POSIX.UCRT) or configure labwindowsCvi.gdbPath in settings.'
-        );
         return undefined;
       }
 
-      // Ensure DWARF symbols are enabled via objcopy
+      // Ensure DWARF symbols are enabled via objcopy and stoppoint FDE is injected for 32-bit
       await this.gdbService.enableDwarfSymbols(executablePath);
 
       // Clean up previous dump file
@@ -795,25 +792,30 @@ export class CviBuildService {
 
       // Find return address of main for silent leak detection trap
       const mainRetAddr = await this.gdbService.findMainReturnAddress(executablePath, gdbPath);
+      const dumpSymbol = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
       let gdbTrapScript = 'set breakpoint pending on\n';
       if (mainRetAddr) {
         this.output.appendLine(`[CVI Debug] Configured silent exit leak trap at main return: ${mainRetAddr}`);
-        gdbTrapScript += `break *${mainRetAddr}\ncommands\nsilent\ncall (int)__CVI_Resource_DumpToFile("${dumpPathNormalized}")\ncontinue\nend\n`;
+        gdbTrapScript += `break *${mainRetAddr}\ncommands\nsilent\ncall (int)${dumpSymbol}("${dumpPathNormalized}")\ncontinue\nend\n`;
       }
-      gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncall (int)__CVI_Resource_DumpToFile("${dumpPathNormalized}")\ncontinue\nend\n`;
+      gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncall (int)${dumpSymbol}("${dumpPathNormalized}")\ncontinue\nend\n`;
 
       const breakOnRuntimeErrors = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.breakOnRuntimeErrors', true);
       if (breakOnRuntimeErrors) {
         this.output.appendLine('[CVI Debug] Configured break interception for CVI runtime and library errors.');
-        const is64 = this.buildMode === 'debug64' || this.buildMode === 'release64';
-        const hookOffset = is64 ? 247 : 224;
-        const msgExpr = is64 ? '(char*)$rdx' : '*(char**)($esp + 4)';
-        const sevExpr = is64 ? '$rcx' : '*(int*)($esp + 8)';
+        if (is64) {
+          const hookOffset = 247;
+          const msgExpr = '(char*)$rdx';
+          const sevExpr = '$rcx';
 
-        gdbTrapScript += `break ReportUPError\ncommands\nsilent\ntb *ReportUPError+${hookOffset}\ncommands\nsilent\nprintf "\\n================================================================================\\n"\nif ${sevExpr} == 1\nprintf " [LABWINDOWS/CVI FATAL RUN-TIME ERROR]\\n A FATAL run-time memory error occurred in user code!\\n"\nelse\nprintf " [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n"\nend\nprintf "\\n CVI Error: %s\\n\\n", ${msgExpr}\nprintf " Offending line is highlighted in the VS Code editor.\\n"\nprintf " Check Call Stack and Variables in VS Code to inspect the state.\\n================================================================================\\n\\n"\nreturn\nend\ncontinue\nend\n`;
-        gdbTrapScript += `break _UPLibReportError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI LIBRARY ERROR]\\n Execution paused: A LabWindows/CVI library function reported a run-time error.\\n Check Call Stack in VS Code to identify the library call.\\n================================================================================\\n\\n"\nreturn\nend\n`;
-        gdbTrapScript += `break _UPLibBreakpoint\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI BREAKPOINT]\\n Execution paused: Breakpoint() triggered from LabWindows/CVI code.\\n================================================================================\\n\\n"\nreturn\nend\n`;
-        gdbTrapScript += `break CVIAssert\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI ASSERTION FAILURE]\\n Execution paused: A LabWindows/CVI assertion (CVIAssert) failed.\\n Check the offending condition and Call Stack in VS Code.\\n================================================================================\\n\\n"\nreturn\nend\n`;
+          gdbTrapScript += `break ReportUPError\ncommands\nsilent\ntb *ReportUPError+${hookOffset}\ncommands\nsilent\nprintf "\\n================================================================================\\n"\nif ${sevExpr} == 1\nprintf " [LABWINDOWS/CVI FATAL RUN-TIME ERROR]\\n A FATAL run-time memory error occurred in user code!\\n"\nelse\nprintf " [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n"\nend\nprintf "\\n CVI Error: %s\\n\\n", ${msgExpr}\nprintf " Offending line is highlighted in the VS Code editor.\\n"\nprintf " Check Call Stack and Variables in VS Code to inspect the state.\\n================================================================================\\n\\n"\nreturn\nend\ncontinue\nend\n`;
+        } else {
+          // 32-bit x86: ReportUPError is cdecl. Intercept at entry point safely without stack distortion
+          gdbTrapScript += `break ReportUPError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n Check Call Stack and Variables in VS Code to inspect the offending line.\\n================================================================================\\n\\n"\nend\n`;
+        }
+        gdbTrapScript += `break _UPLibReportError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI LIBRARY ERROR]\\n Execution paused: A LabWindows/CVI library function reported a run-time error.\\n Check Call Stack in VS Code to identify the library call.\\n================================================================================\\n\\n"\nend\n`;
+        gdbTrapScript += `break _UPLibBreakpoint\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI BREAKPOINT]\\n Execution paused: Breakpoint() triggered from LabWindows/CVI code.\\n================================================================================\\n\\n"\nend\n`;
+        gdbTrapScript += `break CVIAssert\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI ASSERTION FAILURE]\\n Execution paused: A LabWindows/CVI assertion (CVIAssert) failed.\\n Check the offending condition and Call Stack in VS Code.\\n================================================================================\\n\\n"\nend\n`;
       }
       fs.writeFileSync(trapScriptPath, gdbTrapScript, 'utf8');
 
@@ -866,6 +868,7 @@ export class CviBuildService {
         name: `CVI Debug (GDB): ${ref.name}`,
         type: 'cppdbg',
         request: 'launch',
+        cviArchitecture: is64 ? 'x64' : 'x86',
         program: executablePath,
         args: argsList,
         stopAtEntry: false,

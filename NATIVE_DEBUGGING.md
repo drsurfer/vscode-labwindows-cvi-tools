@@ -114,7 +114,7 @@ Once the problem was identified as purely a section naming mismatch within the P
 ```
 
 ### 1. Standard CVI Build
-The project and its referenced workspace libraries are compiled and linked using the official CVI tools in **64-bit Debug** configuration.
+The project and its referenced workspace libraries are compiled and linked using the official CVI tools in **32-bit or 64-bit Debug** configuration (`compile.exe`, `cvilink.exe`).
 
 ### 2. Surgical Symbol Header Conversion (`objcopy`)
 Immediately following link completion, an automated post-build hook runs `objcopy` (from GNU Binutils).  
@@ -122,7 +122,7 @@ In under 100 milliseconds and without recompiling or altering machine instructio
 Because the underlying code segment (`.text`) and data segments remain untouched, binary execution behavior is 100% faithful to the official CVI environment.
 
 ### 3. Native Debugging with GDB
-Visual Studio Code initializes a debug session using the Microsoft C/C++ debug adapter (`cppdbg`) configured to invoke **64-bit GDB** (from MinGW-w64 / WinLibs).  
+Visual Studio Code initializes a debug session using the Microsoft C/C++ debug adapter (`cppdbg`) configured to invoke the target-appropriate **GDB engine** (32-bit i686 GDB for x86 targets, 64-bit GDB for x64 targets).  
 GDB natively parses the restored DWARF 4 symbol hierarchy:
 - Instantly maps executable instructions back to `.c` and `.h` source lines.
 - Binds breakpoints accurately.
@@ -132,7 +132,156 @@ GDB natively parses the restored DWARF 4 symbol hierarchy:
 
 ---
 
-## 6. Tooling Reference
+## 6. The 32-Bit (x86) Frontier: Challenges and Resolution
+
+While 64-bit native debugging functioned reliably once `.db_*` sections were renamed, **32-bit (x86)** targets presented a distinct set of low-level architectural challenges rooted in the legacy 32-bit Windows ABI and CVI's proprietary runtime library (`cvistart.lib`).
+
+### 6.1 Architectural Differences: PE32 (x86) vs PE32+ (x64)
+
+| Architectural Dimension | 32-Bit (x86) Target | 64-Bit (x64) Target |
+|-------------------------|---------------------|---------------------|
+| **PE Magic Number** | `0x10B` (`IMAGE_NT_OPTIONAL_HDR32_MAGIC`) | `0x20B` (`IMAGE_NT_OPTIONAL_HDR64_MAGIC`) |
+| **Pointer & Register Width** | 32-bit (`EAX`, `ESP`, `EBP`, `EIP`) | 64-bit (`RAX`, `RSP`, `RBP`, `RIP`) |
+| **Windows Execution Subsystem** | WOW64 (*Windows 32-bit on Windows 64-bit*) | Native 64-bit Windows Executive |
+| **Exception & Unwind Tables** | None required by PE ABI (Frame pointer / DWARF) | Mandatory `.pdata` / `.xdata` runtime function tables |
+| **Export Symbol Mangling** | Single leading underscore (`_SymbolName`) | Double leading underscore or bare (`__SymbolName`) |
+| **GDB Engine Requirement** | 32-bit i686 GDB or multiarch GDB with `i386-pe` | 64-bit x86_64 GDB |
+
+Standard 64-bit GDB distributions (e.g. `x86_64-w64-mingw32-gdb.exe`) cannot load or inspect 32-bit PE executables, reporting `not recognized as a supported file format`. A dedicated 32-bit GDB (`i686-w64-mingw32-gdb.exe` or multiarch GDB) is strictly required for 32-bit CVI targets.
+
+---
+
+### 6.2 The 32-Bit Step-Over Failure: Unmapped Runtime Gaps and Stack Unwinding
+
+The most severe hurdle in 32-bit debugging was the **Step-Over Failure**: setting a breakpoint worked, but pressing **F10 (Next / Step Over)** caused GDB to lose the current execution context entirely, emitting:
+
+```text
+ERROR: Unexpected GDB output from command "-exec-next ". Cannot find bounds of current function
+Unable to step next. Operation failed with error code 0x80004004
+```
+
+#### Diagnostic Investigation: Why `next` (F10) Enters Called Functions
+When stepping over a function call in GDB (`step_over_calls = STEP_OVER_ALL`):
+1. GDB executes the `call` instruction using hardware single-stepping.
+2. The CPU lands on the very first instruction of the target function (e.g. `push %ebp` or an import thunk `jmp *__imp_...`).
+3. GDB inspects the current stack frame to verify whether it stepped into a subroutine.
+   - If GDB can unwind the frame back to the caller (`main`), it detects that the current frame is *inner* to `main`.
+   - It immediately inserts a temporary **step-resume breakpoint** at the return address in `main` and continues native execution until that breakpoint is hit.
+4. However, in LabWindows/CVI 32-bit executables, `cvilink.exe` strips all COFF symbols, and DWARF debug records are emitted **only** for user `.c` files.
+5. All runtime code—including static helpers from `cvistart.lib` (such as `InitCVIRTE`, `CloseCVIRTE`, CRT startup), import jump thunks (`jmp *__imp_...` for DLL functions like `LoadPanel`, `DisplayPanel`, `RunUserInterface`, `SetCtrlVal`), and the `___cvi_stoppoint` stub—resides in **unmapped gaps** within `.text` with zero DWARF records and zero symbol bounds.
+
+#### The Unwinder Trap: Frame Pointer Desynchronization
+When the CPU stops at the first instruction of an unmapped runtime function:
+- The `call` instruction has pushed the return address onto `%esp`.
+- The callee's prologue (`push %ebp; mov %esp, %ebp`) **has not executed yet**.
+- Therefore, `%ebp` still contains the caller's (`main`'s) frame pointer.
+- Without a DWARF FDE or symbol table entry, GDB cannot recognize that the function prologue has not run. It falls back to standard frame-pointer unwinding, reading `*(%ebp + 4)` as the return address.
+- But `*(%ebp + 4)` is the return address of **`main`'s caller**!
+- GDB evaluates the stack, completely skips `main`, and assumes execution jumped out of `main` into unmapped memory (`0x00405c04 in ?? ()` or `0x00404850 in ?? ()`).
+- Unable to find the bounds of this unknown function, GDB cannot place the step-resume breakpoint, aborts stepping, and throws `Cannot find bounds of current function`.
+
+---
+
+### 6.3 The Comprehensive Solution: Gap FDE Injection & Stoppoint Neutralization
+
+To resolve unwinding across all runtime functions and DLL import thunks without modifying NI's proprietary compiler or runtime libraries, the extension implements an automated post-build binary enhancer: `inject32BitStoppointFde`.
+
+```
+[Target .exe (PE32)]
+       │
+       ▼
+ [1] Parse PE Header & Symbol Table
+       Locate .text and .debug_frame sections
+       │
+       ▼
+ [2] Neutralize ___cvi_stoppoint
+       Patch stub entry byte to 0xC3 (RET) to prevent statement desync
+       │
+       ▼
+ [3] Scan Existing .debug_frame FDEs
+       Collect and merge all address ranges covered by user DWARF FDEs
+       │
+       ▼
+ [4] Identify Unmapped Code Gaps in .text
+       - DLL Import Jump Thunk Table (jmp *__imp_...)
+       - CVI Static Runtime Helpers (InitCVIRTE, CRT startup)
+       - Trailing Library Routines
+       │
+       ▼
+ [5] Synthesize & Inject 16-byte DWARF 4 Gap FDEs
+       ┌──────────────────────────────┬──────────────────────────────┐
+       │ Length (4B): 0x0000000C      │ CIE Pointer (4B): 0x00000000 │
+       ├──────────────────────────────┼──────────────────────────────┤
+       │ Initial Location (4B): Start │ Address Range (4B): Size     │
+       ├──────────────────────────────┴──────────────────────────────┤
+       │ Inherits CIE 0: CFA = ESP + 4; Return Address = *(ESP)      │
+       └─────────────────────────────────────────────────────────────┘
+       │
+       ▼
+ [6] Append to .debug_frame Alignment Slack & Update VirtualSize
+       │
+       ▼
+ Fully Unwindable 32-bit Executable (Seamless F10 / F11 Stepping Everywhere)
+```
+
+#### Why CIE 0 (`CFA = ESP + 4`, `Return = *(ESP)`) Works Universally
+At the first instruction of *any* function or jump thunk reached by a `call` instruction:
+- The return address is strictly located at `*(%esp)`.
+- The stack pointer is strictly at `CFA - 4`.
+- CIE 0 in `.debug_frame` defines precisely:
+  - `DW_CFA_def_cfa %esp, 4`
+  - `DW_CFA_offset %eip, -4`
+
+By assigning an FDE inheriting CIE 0 to every unmapped code gap in `.text`, GDB evaluates the return address with 100% mathematical precision the instant it steps onto the entry instruction of any runtime routine or import thunk. GDB identifies `main` as the parent frame, places the step-resume breakpoint at the return address, and continues execution natively until the function call completes. Stepping over (`next`) and stepping into (`step`) operate with 100% reliability across all CVI functions and external libraries.
+
+---
+
+### 6.4 Export Symbol Decoration & Dynamic Architecture Dispatch
+
+In 32-bit x86 standard calling conventions (`cdecl` and `stdcall`), symbols exported from dynamic link libraries carry a single leading underscore:
+
+```c
+// 32-Bit cvirte.dll Export
+_CVI_Resource_DumpToFile
+_SetCurrentDebuggingLevel
+
+// 64-Bit cvirte.dll Export
+__CVI_Resource_DumpToFile
+__SetCurrentDebuggingLevel
+```
+
+The extension inspects the target binary bitness (`cviArchitecture: 'x86' | 'x64'`) and dynamically dispatches:
+- **Resource Tracking Service**: Injects `_CVI_Resource_DumpToFile` for 32-bit sessions and `__CVI_Resource_DumpToFile` for 64-bit sessions.
+- **Debugging Level Control**: Directs `_SetCurrentDebuggingLevel` / `__SetCurrentDebuggingLevel` dynamically.
+
+---
+
+### 6.5 Runtime Error Trap Adjustments (`ReportUPError`)
+
+In 64-bit debugging sessions, the extension captured runtime errors by hooking internal runtime routines. In 32-bit targets, two critical adjustments were required:
+1. **Instruction Alignment**: An arbitrary offset of `ReportUPError+224` previously used in 64-bit configurations landed directly in the middle of a 5-byte instruction (`add $0xf74, %eax`) in 32-bit `cvirte.dll`. Setting a breakpoint at this unaligned offset caused Windows to trigger an invalid opcode exception (`STATUS_ILLEGAL_INSTRUCTION` / `SIGILL`).
+2. **Stack Integrity**: Executing a GDB `return` command inside `ReportUPError` caused stack corruption on 32-bit targets due to `stdcall` callee-cleanup calling conventions.
+3. **Resolution**: The runtime error trap was restructured to set breakpoints cleanly at function entry points without offset indexing, and the destructive `return` directive was removed, preserving complete runtime stability.
+
+---
+
+### 6.6 Dual-Architecture GDB Engine & Autonomous Setup
+
+To provide a zero-configuration developer experience, the extension manages dual-architecture GDB discovery and automatic installation:
+
+1. **Configuration Settings**:
+   - `labwindowsCvi.gdbPath32`: Dedicated path for 32-bit GDB (`i686-w64-mingw32-gdb.exe`).
+   - `labwindowsCvi.gdbPath64`: Dedicated path for 64-bit GDB (`x86_64-w64-mingw32-gdb.exe`).
+   - `labwindowsCvi.gdbPath`: Global fallback path.
+2. **Autonomous Toolchain Installation**:
+   - When a user starts a debug session on a machine lacking GDB, the extension detects the missing tool and offers to install MinGW-w64/WinLibs automatically via Windows Package Manager (`winget install BrechtSanders.WinLibs.POSIX.UCRT`).
+   - Direct web download fallback ensures support even on systems without `winget`.
+3. **Automated VS Code Extension Dependencies**:
+   - `package.json` declares `"extensionDependencies": ["ms-vscode.cpptools"]`. When `labwindows-cvi-tools` is installed from the Marketplace or VSIX, Visual Studio Code automatically installs the Microsoft C/C++ extension required for the GDB Debug Adapter.
+
+---
+
+## 7. Tooling Reference
 
 The following tools were utilized during diagnostic research and in the final production pipeline:
 
@@ -143,15 +292,15 @@ The following tools were utilized during diagnostic research and in the final pr
 3. **GNU Binutils (`objcopy.exe`)**:
    - Serves as the lightweight, in-place bridge that converts section headers to canonical DWARF names.
 4. **GNU Debugger (`gdb.exe` via MinGW-w64 / WinLibs)**:
-   - The native DWARF 4 execution engine on Windows x64.
+   - The native DWARF 4 execution engine on Windows x64 (`x86_64-w64-mingw32-gdb.exe`) and x86 WOW64 (`i686-w64-mingw32-gdb.exe`).
 5. **Microsoft C/C++ Extension for VS Code (`cppdbg`)**:
    - Implements the Debug Adapter Protocol (DAP) communicating between VS Code's UI and the GDB engine.
 6. **CVI Tools VS Code Extension**:
-   - Orchestrates the full lifecycle: manages builds, runs the symbol conversion hook, injects runtime-tuned GDB commands (e.g., suppressing transient thread events during `RunUserInterface()`), and binds launch actions directly to **F5** and the **Run & Debug** interface.
+   - Orchestrates the full lifecycle: manages builds, runs the symbol conversion hook, injects DWARF FDE descriptors for 32-bit `___cvi_stoppoint` stubs, automates GDB provisioning, injects runtime-tuned GDB commands (e.g., suppressing transient thread events during `RunUserInterface()`), and binds launch actions directly to **F5** and the **Run & Debug** interface.
 
 ---
 
-## 7. Conclusions & Architectural Benefits
+## 8. Conclusions & Architectural Benefits
 
 - **Zero Compiler Modifications**: Uses the official CVI compiler and runtime libraries, guaranteeing full binary and timing fidelity for mission-critical industrial test systems.
 - **Cross-Library Workspace Debugging**: Fully supports stepping into and inspecting code across external libraries within the same workspace.

@@ -1,6 +1,30 @@
 # Changelog
+## [0.0.24] - 2026-11-13
 
-All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
+### Added
+- **32-Bit (x86) Native Debugging Support**:
+  - Full support for interactive debugging (breakpoints, step-over, step-into, call stack inspection, and variable watches) for 32-bit (x86 / WOW64) LabWindows/CVI executables.
+  - Automated PE32 section header analysis and post-build symbol restoration matching 64-bit fidelity.
+- **Automated DWARF Call Frame Information (FDE) Injection**:
+  - Automatic detection and coverage of all unmapped runtime code gaps in 32-bit executables (including DLL import jump thunks `jmp *__imp_...`, static CVI runtime routines like `InitCVIRTE`, CRT startup, and `___cvi_stoppoint` stubs).
+  - Injects canonical 16-byte DWARF 4 Frame Description Entries (FDEs) (`CFA = ESP + 4`, `Return = *(ESP)`) into PE section alignment slack, and neutralizes the `___cvi_stoppoint` stub entry with `ret` (`0xC3`) to prevent statement desynchronization.
+  - Completely resolves the GDB 32-bit stepping stall and error (`ERROR: Unexpected GDB output from command "-exec-next ". Cannot find bounds of current function` / `Operation failed with error code 0x80004004`).
+- **Autonomous GDB Detection & Provisioning**:
+  - Automatically verifies GDB availability for the target architecture (x86 vs x64).
+  - Prompts to autonomously download and install MinGW-w64 / WinLibs via Windows Package Manager (`winget install BrechtSanders.WinLibs.POSIX.UCRT`) with live progress notification, or via web fallback.
+- **Dedicated Architecture Configuration Settings**:
+  - Added `labwindowsCvi.gdbPath32` for 32-bit GDB executables (`i686-w64-mingw32-gdb.exe`).
+  - Added `labwindowsCvi.gdbPath64` for 64-bit GDB executables (`x86_64-w64-mingw32-gdb.exe`).
+  - Preserved `labwindowsCvi.gdbPath` as a flexible fallback.
+- **Automated Extension Dependency Declaration**:
+  - Added `extensionDependencies: ["ms-vscode.cpptools"]` in `package.json`, ensuring Visual Studio Code automatically installs the Microsoft C/C++ extension required by the GDB debug adapter upon extension installation.
+
+### Fixed
+- **Runtime Error Trapping (`ReportUPError`)**:
+  - Fixed an unaligned instruction breakpoint offset (`ReportUPError+224`) that caused invalid opcode crashes (`SIGILL` / `STATUS_ILLEGAL_INSTRUCTION`) in 32-bit runtime builds.
+  - Removed destructive GDB `return` directives on stdcall/cdecl runtime functions, preventing call-stack corruption during runtime exceptions.
+- **Dynamic CVI Runtime Symbol Resolution**:
+  - Dynamically dispatches between single-underscore (`_CVI_Resource_DumpToFile`, `_SetCurrentDebuggingLevel`) for 32-bit x86 targets and double-underscore (`__CVI_Resource_DumpToFile`, `__SetCurrentDebuggingLevel`) for 64-bit x64 targets.
 
 ## [0.0.23] - 2026-11-12
 

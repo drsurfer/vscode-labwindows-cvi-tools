@@ -234,9 +234,12 @@ export class CviResourceTrackerService implements vscode.Disposable {
       }
 
       // 2. Prepare raw buffer via VirtualAlloc to bypass CVI CRT malloc tracking entirely
+      const is64 = targetSession.configuration?.cviArchitecture !== 'x86';
+      const setDbgSymbol = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
+      const dumpSymbol = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
       const strLen = normalizedDumpPath.length + 1;
       const prepareCommands = [
-        '-exec call (void)__SetCurrentDebuggingLevel(3)',
+        `-exec call (void)${setDbgSymbol}(3)`,
         '-exec call (int)SetEnableResourceTracking(1)',
         '-exec set $cvi_buf = (char*)VirtualAlloc(0, 512, 0x1000, 4)',
         `-exec set {char[${strLen}]}$cvi_buf = "${normalizedDumpPath}"`
@@ -249,15 +252,15 @@ export class CviResourceTrackerService implements vscode.Disposable {
         }
       }
 
-      // 3. Invoke __CVI_Resource_DumpToFile using $cvi_buf (NEVER pass string literal to avoid inferior malloc!)
+      // 3. Invoke resource dump using $cvi_buf (NEVER pass string literal to avoid inferior malloc!)
       let dumpSuccess = false;
       try {
         const res = await targetSession.customRequest('evaluate', {
-          expression: '-exec call (int)__CVI_Resource_DumpToFile($cvi_buf)',
+          expression: `-exec call (int)${dumpSymbol}($cvi_buf)`,
           context: 'repl'
         });
         const resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
-        this.output.appendLine(`[CVI Resources] Sent: -exec call (int)__CVI_Resource_DumpToFile($cvi_buf) -> Result: ${resStr}`);
+        this.output.appendLine(`[CVI Resources] Sent: -exec call (int)${dumpSymbol}($cvi_buf) -> Result: ${resStr}`);
 
         // Check if GDB reported an error or abandoned execution
         if (/abandoned|stopped in another thread|Critical error|SIGTRAP|exception|0xc0000374/i.test(resStr)) {

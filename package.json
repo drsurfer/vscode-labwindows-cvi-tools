@@ -2,12 +2,15 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.23",
+  "version": "0.0.24",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
     "vscode": "^1.90.0"
   },
+  "extensionDependencies": [
+    "ms-vscode.cpptools"
+  ],
   "categories": [
     "Other",
     "Programming Languages"
@@ -2008,6 +2011,16 @@
           "type": "string",
           "default": "",
           "description": "Optional custom path to gdb.exe. If empty, the extension automatically discovers GDB from PATH, WinLibs, or MinGW."
+        },
+        "labwindowsCvi.gdbPath32": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom path to 32-bit gdb.exe (used for x86 32-bit debugging). If empty, falls back to labwindowsCvi.gdbPath or auto-discovery."
+        },
+        "labwindowsCvi.gdbPath64": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom path to 64-bit gdb.exe (used for x64 64-bit debugging). If empty, falls back to labwindowsCvi.gdbPath or auto-discovery."
         },
         "labwindowsCvi.objcopyPath": {
           "type": "string",
