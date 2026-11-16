@@ -221,10 +221,21 @@ To resolve unwinding across all runtime functions and DLL import thunks without 
  [6] Append to .debug_frame Alignment Slack & Update VirtualSize
        │
        ▼
- Fully Unwindable 32-bit Executable (Seamless F10 / F11 Stepping Everywhere)
+ #### 6.3.1 PE Section Raw Data Expansion for Complete Coverage
+In PE binaries produced by `cvilink.exe`, the raw alignment slack of `.debug_frame` (difference between `SizeOfRawData` and `VirtualSize`) is frequently minimal (often only 20 bytes). A single 16-byte FDE would exhaust this slack, leaving extensive trailing static runtime helpers (such as `InitCVIRTE`, CVI memory managers, and error handlers spanning 9+ KB) unmapped. When execution stepped into or over these functions, GDB failed with:
+```
+ERROR: Unexpected GDB output from command "-exec-next ". Cannot find bounds of current function
+(Operation failed with error code 0x80004004)
 ```
 
-#### Why CIE 0 (`CFA = ESP + 4`, `Return = *(ESP)`) Works Universally
+To guarantee that *all* unmapped runtime code intervals are covered regardless of the binary's initial slack, the extension implements an in-place **PE Section Raw Data Expansion**:
+1. If the remaining section slack is less than `unhandledGaps.length * 16`, the extension calculates the required alignment multiple of 512 bytes (standard PE file alignment).
+2. It expands the `.debug_frame` section on disk by inserting 512+ zero bytes directly at `PointerToRawData + SizeOfRawData`.
+3. In the PE header, it increases `.debug_frame`'s `SizeOfRawData` and shifts `PointerToRawData` for all subsequent PE sections (`.idata`, `.debug`, `_data`, `_text`, `.rdata`, `.edata`, `.rsrc`) and the COFF Symbol Table pointer by the expansion size.
+4. It synthesizes and injects all missing 16-byte FDEs into the expanded space, perfectly covering both DLL import jumps and the large CVI static runtime range.
+5. It neutralizes the first byte of `___cvi_stoppoint` from `0x8B` (`mov eax, [esp+4]`) to `0xC3` (`ret`), allowing every compiler-injected line stoppoint to return instantly without execution jitter.
+
+This provides 100% stable, deterministic single-stepping (F10 / F11) across both user code and National Instruments runtime libraries in 32-bit executables.
 At the first instruction of *any* function or jump thunk reached by a `call` instruction:
 - The return address is strictly located at `*(%esp)`.
 - The stack pointer is strictly at `CFA - 4`.
@@ -301,32 +312,41 @@ In the native LabWindows/CVI IDE, calling `DebugPrintf(const char* format, ...)`
 
 LabWindows/CVI provides powerful built-in tracking for dynamic memory (`malloc`, `calloc`), User Interface panels (`LoadPanel`, `NewPanel`), file handles, and synchronization primitives when built with Extended Debugging.
 
-#### Initializing Tracking Early via GDB Traps
-In native CVI, the IDE activates resource tracking before user code runs. In VS Code, inferior function calls (`-exec call`) cannot be executed while the debuggee is actively running (`stopAtEntry: false`). Attempting to enable tracking asynchronously after launch caused tracking to remain dormant in 32-bit targets.
+#### Initializing Tracking Early via Silent GDB Python Breakpoint
+In native CVI, the IDE activates resource tracking before user code runs. In VS Code, inferior function calls (`-exec call`) cannot be executed while the debuggee is actively running (`stopAtEntry: false`). Attempting to use a standard GDB CLI breakpoint with `commands: silent; call ...; continue; end` causes VS Code's MIEngine DAP client to desynchronize (MIEngine receives a `*stopped` event and queries thread frames while GDB has already resumed via `continue`, aborting the session with `Commands are only accepted when the process is stopped`).
 
-The extension solves this with a **zero-delay main entry hook**:
-```gdb
-# Silently hook main entry to reliably enable CVI resource tracking before user code allocates
-tbreak main
-commands
-silent
-call (void)_SetCurrentDebuggingLevel(3)
-call (void)__SetCurrentDebuggingLevel(3)
-call (int)SetEnableResourceTracking(1)
-continue
+The extension solves this fundamentally by defining a **silent GDB Python Breakpoint**:
+```python
+python
+import gdb
+class _CviTrackingInitBp(gdb.Breakpoint):
+    def stop(self):
+        for sym in ["_SetCurrentDebuggingLevel", "__SetCurrentDebuggingLevel"]:
+            try:
+                gdb.parse_and_eval("(void)" + sym + "(3)")
+                break
+            except Exception:
+                pass
+        return False
+try:
+    _CviTrackingInitBp("main")
+except Exception:
+    pass
 end
 ```
-Because `tbreak` is a one-shot breakpoint with silent `continue`, GDB hits `main`, sets the CVI debug level to 3, activates `SetEnableResourceTracking(1)` in <1 millisecond, and immediately resumes. To the user, startup is instant, while every subsequent allocation in the process is fully recorded.
+Because the Python breakpoint method `stop(self)` returns `False`, GDB executes `(void)_SetCurrentDebuggingLevel(3)` in the context of the inferior, but **does not pause execution and emits zero MI stop/running events to MIEngine**. The DAP state machine remains perfectly synchronized, while CVI debugging level 3 and resource tracking are activated before any user allocations occur.
 
 #### Dual-Symbol Name Resolution
 - 32-bit GDB symbol table: `_CVI_Resource_DumpToFile`, `_SetCurrentDebuggingLevel`.
 - 64-bit GDB symbol table: `__CVI_Resource_DumpToFile`, `__SetCurrentDebuggingLevel`.
 - Both `cviBuildService` and `cviResourceTrackerService` implement resilient dual-symbol calling with automatic fallback if GDB reports a symbol mismatch.
 
-#### Non-Intrusive Live & Exit Snapshots
-- **Bypassing CRT Tracking Collisions**: To prevent the resource dump itself from generating artificial heap allocations, GDB allocates a raw 512-byte scratch buffer via Win32 `VirtualAlloc(0, 512, 0x1000, 4)` and writes the dump path directly into inferior memory.
-- **Live Breakpoint Refresh**: With `labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` enabled (default: `true`), stopping at any breakpoint or stepping with F10/F11 automatically queries `cvirte.dll` and updates the VS Code tree view with all active allocations, categories, byte sizes, and originating source lines.
-- **Silent Exit Trap**: Breakpoints placed on the `ret` instruction of `main` and on `CloseCVIRTE` automatically write `cvi_res_dump.txt` on application exit. If any resources were leaked, the extension parses the dump file and reports all unreleased items with their complete allocation call stacks.
+#### Direct String Dump Invocations
+To dump active or leaked resources without triggering artificial heap allocations or GDB syntax errors, GDB evaluates:
+```gdb
+call (int)_CVI_Resource_DumpToFile("c:/path/to/cvi_res_dump.txt")
+```
+This is executed directly during live Refresh actions or silently at application termination (intercepting the `ret` of `main` and `CloseCVIRTE`). The extension parses the resulting report, populating the VS Code Resource Tracking tree view with allocation types, byte counts, and exact source code links.
 
 ---
 

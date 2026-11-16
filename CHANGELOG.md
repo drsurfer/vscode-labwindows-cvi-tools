@@ -1,4 +1,18 @@
 # Changelog
+## [0.0.26] - 2026-11-16
+
+### Fixed
+- **32-Bit DWARF Section Expansion for Full Runtime Unwinding Coverage**:
+  - Solved `Cannot find bounds of current function` / `0x80004004` stepping errors occurring on `InitCVIRTE` and static CVI runtime helpers.
+  - Implemented automated in-place PE raw section expansion for `.debug_frame` when slack is exhausted, shifting subsequent section headers and the COFF symbol table by 512-byte increments to guarantee every unmapped code gap is covered by an FDE.
+  - Neutralized `___cvi_stoppoint` entry with `ret` (`0xC3`), eliminating compiler-generated statement stepping stalls.
+- **Silent Python Startup Breakpoint for 32-Bit & 64-Bit Resource Tracking**:
+  - Eliminated MIEngine DAP desynchronization crashes (`Commands are only accepted when the process is stopped` / `Failed to find thread 1 for break event`) caused by GDB `continue` inside CLI breakpoint commands.
+  - Introduced a silent Python startup breakpoint (`_CviTrackingInitBp`) whose `stop(self)` method returns `False`, transparently evaluating `_SetCurrentDebuggingLevel(3)` at `main` without pausing execution or emitting stop/continue events to VS Code.
+  - Replaced `VirtualAlloc` scratch buffers with direct string path evaluation (`_CVI_Resource_DumpToFile("...")`), resolving live refresh syntax errors in GDB.
+- **Debug Output Window Regex & Routing Hardening**:
+  - Enhanced pattern matching in `CviDebugOutputService` to reliably capture `DebugPrintf(...)` and `OutputDebugStringA(...)` outputs across all GDB and MIEngine warning wrappers.
+
 ## [0.0.25] - 2026-11-16
 
 ### Added
