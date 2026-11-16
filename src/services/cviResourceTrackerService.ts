@@ -18,6 +18,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private sessionExitedNaturally = false;
   private sessionStartTime = 0;
   private cviBufAllocated = false;
+  private refreshDebounceTimer?: NodeJS.Timeout;
   private runtimeErrorDecorationType?: vscode.TextEditorDecorationType;
   private hasPendingRuntimeError = false;
   private isPendingErrorFatal = false;
@@ -95,6 +96,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         if (this.activeCviSession?.id !== session.id) {
           return;
         }
+        this.cancelDebouncedRefresh();
         this.clearRuntimeErrorDecoration();
         this.finalizeSession();
       })
@@ -118,6 +120,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 message.command === 'restart' ||
                 message.command === 'disconnect'
               )) {
+                this.cancelDebouncedRefresh();
                 this.hasPendingRuntimeError = false;
                 this.clearRuntimeErrorDecoration();
               }
@@ -183,26 +186,19 @@ export class CviResourceTrackerService implements vscode.Disposable {
                   message.body.description = 'LabWindows/CVI Run-Time Check Error: variable uninitialized, array bounds, or assertion check failed.';
                 }
 
-                // Ensure CVI debugging level 3 is enabled on first pause/breakpoint
-                if (!this.cviBufAllocated) {
-                  const is64 = session.configuration?.cviArchitecture !== 'x86';
-                  const primarySetDbg = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
-                  try {
-                    void session.customRequest('evaluate', { expression: `-exec call (void)${primarySetDbg}(3)`, context: 'repl' });
-                    this.cviBufAllocated = true;
-                  } catch {
-                    // ignore
-                  }
-                }
-
                 // Highlight offending source line if stopped at CVI runtime error
                 void this.highlightErrorLineFromSession(session, message.body?.threadId ?? 1);
 
-                // Auto-refresh is only allowed on explicit breakpoint hits (NEVER on single-stepping 'step')
-                const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', false);
-                if (autoRefresh && reason === 'breakpoint') {
-                  this.output.appendLine(`[CVI Resources] Target stopped at breakpoint. Querying live resources...`);
-                  void this.refreshFromSession(session);
+                // Auto-refresh when stopped at a breakpoint, pause, or entry, and debounce on single-step
+                const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', true);
+                if (autoRefresh) {
+                  if (reason === 'breakpoint' || reason === 'pause' || reason === 'entry') {
+                    this.cancelDebouncedRefresh();
+                    this.output.appendLine(`[CVI Resources] Target stopped at ${reason}. Querying live resources...`);
+                    void this.refreshFromSession(session);
+                  } else if (reason === 'step') {
+                    this.scheduleDebouncedRefresh(session);
+                  }
                 }
               }
             }
@@ -210,6 +206,23 @@ export class CviResourceTrackerService implements vscode.Disposable {
         }
       })
     );
+  }
+
+  private cancelDebouncedRefresh(): void {
+    if (this.refreshDebounceTimer) {
+      clearTimeout(this.refreshDebounceTimer);
+      this.refreshDebounceTimer = undefined;
+    }
+  }
+
+  private scheduleDebouncedRefresh(session: vscode.DebugSession): void {
+    this.cancelDebouncedRefresh();
+    this.refreshDebounceTimer = setTimeout(() => {
+      this.refreshDebounceTimer = undefined;
+      if (this.activeCviSession?.id === session.id) {
+        void this.refreshFromSession(session);
+      }
+    }, 250);
   }
 
   /**
@@ -222,7 +235,6 @@ export class CviResourceTrackerService implements vscode.Disposable {
     }
 
     this.isRefreshing = true;
-    let schedulerLockingEnabled = false;
 
     try {
       if (!this.dumpFilePath) {
@@ -241,16 +253,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
 
       const normalizedDumpPath = this.dumpFilePath.replace(/\\/g, '/');
 
-      // 1. Lock scheduler to the current stopped thread to prevent other threads from running,
-      // hitting breakpoints, or causing thread collisions during inferior call evaluation!
-      try {
-        await targetSession.customRequest('evaluate', { expression: '-exec set scheduler-locking on', context: 'repl' });
-        schedulerLockingEnabled = true;
-      } catch {
-        // ignore
-      }
-
-      // 2. Ensure CVI resource tracking level is active (level 3 = full tracking)
+      // 1. Ensure CVI resource tracking level is active (level 3 = full tracking)
       const is64 = targetSession.configuration?.cviArchitecture !== 'x86';
       const primarySetDbg = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
       const fallbackSetDbg = is64 ? '_SetCurrentDebuggingLevel' : '__SetCurrentDebuggingLevel';
@@ -270,7 +273,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.cviBufAllocated = true;
       }
 
-      // 3. Invoke resource dump directly to normalized dump file path
+      // 2. Invoke resource dump directly to normalized dump file path
       let dumpSuccess = false;
       try {
         let dumpCmd = `-exec call (int)${primaryDump}("${normalizedDumpPath}")`;
@@ -303,7 +306,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.output.appendLine(`[CVI Resources] Dump command failed: ${msg}`);
       }
 
-      // 4. Read dump file if generated
+      // 3. Read dump file if generated
       if (dumpSuccess && fs.existsSync(this.dumpFilePath)) {
         const content = fs.readFileSync(this.dumpFilePath, 'utf8');
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -341,13 +344,6 @@ export class CviResourceTrackerService implements vscode.Disposable {
     } catch (error) {
       this.output.appendLine(`[CVI Resources] Error querying resource tracker: ${error}`);
     } finally {
-      if (schedulerLockingEnabled && targetSession) {
-        try {
-          await targetSession.customRequest('evaluate', { expression: '-exec set scheduler-locking off', context: 'repl' });
-        } catch {
-          // ignore
-        }
-      }
       this.isRefreshing = false;
       this._onDidChangeData.fire();
     }

@@ -78,9 +78,7 @@ export class CviDebugOutputService implements vscode.Disposable {
         }
 
         const now = new Date().toLocaleTimeString();
-        this.outputChannel.appendLine(`================================================================================`);
-        this.outputChannel.appendLine(`[LabWindows/CVI Debug Output] Session started at ${now}: ${session.name}`);
-        this.outputChannel.appendLine(`================================================================================`);
+        this.outputChannel.appendLine(`--- Session started at ${now}: ${session.name} ---`);
 
         const autoShow = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.showDebugOutputWindow', true);
         if (autoShow) {
@@ -98,9 +96,7 @@ export class CviDebugOutputService implements vscode.Disposable {
         }
 
         const now = new Date().toLocaleTimeString();
-        this.outputChannel.appendLine(`--------------------------------------------------------------------------------`);
-        this.outputChannel.appendLine(`[LabWindows/CVI Debug Output] Session terminated at ${now}`);
-        this.outputChannel.appendLine(`================================================================================\n`);
+        this.outputChannel.appendLine(`--- Session terminated at ${now} ---\n`);
         this.activeSessionId = undefined;
       })
     );

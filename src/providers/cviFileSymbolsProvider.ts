@@ -145,6 +145,9 @@ export class CviFileSymbolsProvider implements vscode.TreeDataProvider<FileSymbo
 
   async onEditorCursorMoved(editor: vscode.TextEditor): Promise<void> {
     if (!this.followCursor || !this.selectedFile || !this.view) return;
+    // Do not call reveal if the view is not currently visible to avoid stealing
+    // active sidebar focus away from Run & Debug or other sidebar containers!
+    if (!this.view.visible) return;
     if (path.normalize(editor.document.uri.fsPath) !== this.selectedFile) return;
 
     const cursorLine = editor.selection.active.line;
