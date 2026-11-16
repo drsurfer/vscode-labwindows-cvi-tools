@@ -169,9 +169,11 @@ export class CviThreadTrackerService implements vscode.Disposable {
                     delete message.body.text;
                   }
                 }
-                this.onTargetStopped(message.body?.threadId);
-              } else if (message.event === 'continued' || message.event === 'thread') {
-                void this.captureDapStackFrames();
+                // Only run multi-thread frame inspection and source opening when execution is explicitly PAUSED by the user.
+                // For breakpoints and stepping (F10/F11), VS Code's DAP engine handles source code navigation natively with zero latency!
+                if (message.body?.reason === 'pause') {
+                  this.onTargetStopped(message.body?.threadId);
+                }
               }
             }
           }

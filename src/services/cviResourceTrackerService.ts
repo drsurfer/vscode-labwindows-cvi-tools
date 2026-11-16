@@ -16,6 +16,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private disposables: vscode.Disposable[] = [];
   private isRefreshing = false;
   private sessionExitedNaturally = false;
+  private sessionStartTime = 0;
+  private cviBufAllocated = false;
   private runtimeErrorDecorationType?: vscode.TextEditorDecorationType;
   private hasPendingRuntimeError = false;
   private isPendingErrorFatal = false;
@@ -60,6 +62,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
         }
         this.activeCviSession = session;
         this.lastSessionLeaks = null;
+        this.sessionStartTime = Date.now();
+        this.cviBufAllocated = false;
         this.dumpFilePath = path.join(os.tmpdir(), 'cvi_res_dump.txt');
         this.sessionExitedNaturally = false;
 
@@ -179,12 +183,25 @@ export class CviResourceTrackerService implements vscode.Disposable {
                   message.body.description = 'LabWindows/CVI Run-Time Check Error: variable uninitialized, array bounds, or assertion check failed.';
                 }
 
+                // Ensure CVI debugging level 3 is enabled on first pause/breakpoint
+                if (!this.cviBufAllocated) {
+                  const is64 = session.configuration?.cviArchitecture !== 'x86';
+                  const primarySetDbg = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
+                  try {
+                    void session.customRequest('evaluate', { expression: `-exec call (void)${primarySetDbg}(3)`, context: 'repl' });
+                    this.cviBufAllocated = true;
+                  } catch {
+                    // ignore
+                  }
+                }
+
                 // Highlight offending source line if stopped at CVI runtime error
                 void this.highlightErrorLineFromSession(session, message.body?.threadId ?? 1);
 
+                // Auto-refresh is only allowed on explicit breakpoint hits (NEVER on single-stepping 'step')
                 const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', false);
-                if (autoRefresh) {
-                  this.output.appendLine(`[CVI Resources] Target stopped (reason: ${reason}). Querying live resources...`);
+                if (autoRefresh && reason === 'breakpoint') {
+                  this.output.appendLine(`[CVI Resources] Target stopped at breakpoint. Querying live resources...`);
                   void this.refreshFromSession(session);
                 }
               }
@@ -233,34 +250,45 @@ export class CviResourceTrackerService implements vscode.Disposable {
         // ignore
       }
 
-      // 2. Prepare raw buffer via VirtualAlloc to bypass CVI CRT malloc tracking entirely
+      // 2. Ensure CVI resource tracking level is active (level 3 = full tracking)
       const is64 = targetSession.configuration?.cviArchitecture !== 'x86';
-      const setDbgSymbol = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
-      const dumpSymbol = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
-      const strLen = normalizedDumpPath.length + 1;
-      const prepareCommands = [
-        `-exec call (void)${setDbgSymbol}(3)`,
-        '-exec call (int)SetEnableResourceTracking(1)',
-        '-exec set $cvi_buf = (char*)VirtualAlloc(0, 512, 0x1000, 4)',
-        `-exec set {char[${strLen}]}$cvi_buf = "${normalizedDumpPath}"`
-      ];
-      for (const cmd of prepareCommands) {
+      const primarySetDbg = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
+      const fallbackSetDbg = is64 ? '_SetCurrentDebuggingLevel' : '__SetCurrentDebuggingLevel';
+      const primaryDump = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
+      const fallbackDump = is64 ? '_CVI_Resource_DumpToFile' : '__CVI_Resource_DumpToFile';
+
+      if (!this.cviBufAllocated) {
         try {
-          await targetSession.customRequest('evaluate', { expression: cmd, context: 'repl' });
+          await targetSession.customRequest('evaluate', { expression: `-exec call (void)${primarySetDbg}(3)`, context: 'repl' });
         } catch {
-          // ignore
+          try {
+            await targetSession.customRequest('evaluate', { expression: `-exec call (void)${fallbackSetDbg}(3)`, context: 'repl' });
+          } catch {
+            // ignore
+          }
         }
+        this.cviBufAllocated = true;
       }
 
-      // 3. Invoke resource dump using $cvi_buf (NEVER pass string literal to avoid inferior malloc!)
+      // 3. Invoke resource dump directly to normalized dump file path
       let dumpSuccess = false;
       try {
-        const res = await targetSession.customRequest('evaluate', {
-          expression: `-exec call (int)${dumpSymbol}($cvi_buf)`,
+        let dumpCmd = `-exec call (int)${primaryDump}("${normalizedDumpPath}")`;
+        let res = await targetSession.customRequest('evaluate', {
+          expression: dumpCmd,
           context: 'repl'
         });
-        const resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
-        this.output.appendLine(`[CVI Resources] Sent: -exec call (int)${dumpSymbol}($cvi_buf) -> Result: ${resStr}`);
+        let resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
+
+        // If primary symbol was not found in current context, try fallback symbol
+        if (resStr.includes('No symbol') || resStr.includes('error') || resStr.includes('Error')) {
+          dumpCmd = `-exec call (int)${fallbackDump}("${normalizedDumpPath}")`;
+          res = await targetSession.customRequest('evaluate', {
+            expression: dumpCmd,
+            context: 'repl'
+          });
+          resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
+        }
 
         // Check if GDB reported an error or abandoned execution
         if (/abandoned|stopped in another thread|Critical error|SIGTRAP|exception|0xc0000374/i.test(resStr)) {
@@ -315,7 +343,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
     } finally {
       if (schedulerLockingEnabled && targetSession) {
         try {
-          await targetSession.customRequest('evaluate', { expression: '-exec set scheduler-locking step', context: 'repl' });
+          await targetSession.customRequest('evaluate', { expression: '-exec set scheduler-locking off', context: 'repl' });
         } catch {
           // ignore
         }
@@ -330,7 +358,17 @@ export class CviResourceTrackerService implements vscode.Disposable {
    */
   private finalizeSession(): void {
     const dumpFile = this.dumpFilePath ?? path.join(os.tmpdir(), 'cvi_res_dump.txt');
-    if (this.sessionExitedNaturally && fs.existsSync(dumpFile)) {
+    let fileIsFresh = false;
+    if (fs.existsSync(dumpFile)) {
+      try {
+        const stat = fs.statSync(dumpFile);
+        fileIsFresh = stat.mtimeMs >= (this.sessionStartTime - 2000) || (Date.now() - stat.mtimeMs) < 180000;
+      } catch {
+        fileIsFresh = true;
+      }
+    }
+
+    if ((this.sessionExitedNaturally || fileIsFresh) && fs.existsSync(dumpFile)) {
       const content = fs.readFileSync(dumpFile, 'utf8');
       const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
       let defaultSourceFile = vscode.window.activeTextEditor?.document.fileName;

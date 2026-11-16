@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.24",
+  "version": "0.0.25",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -331,6 +331,18 @@
         "title": "LabWindows/CVI: Debug with VS Code (Native GDB)",
         "category": "LabWindows/CVI",
         "icon": "$(debug)"
+      },
+      {
+        "command": "labwindowsCvi.showDebugOutputWindow",
+        "title": "Show Debug Output Window",
+        "category": "LabWindows/CVI",
+        "icon": "$(output)"
+      },
+      {
+        "command": "labwindowsCvi.clearDebugOutputWindow",
+        "title": "Clear Debug Output Window",
+        "category": "LabWindows/CVI",
+        "icon": "$(clear-all)"
       },
       {
         "command": "labwindowsCvi.library.refresh",
@@ -2035,7 +2047,17 @@
         "labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint": {
           "type": "boolean",
           "default": false,
-          "description": "Automatically query and update CVI resource tracking when paused at a breakpoint. Disabled by default to prevent inferior-call thread collisions in multi-threaded programs (manual Refresh remains available)."
+          "description": "Automatically query and update CVI resource tracking when paused at a breakpoint. Disabled by default for maximum debugging performance and responsiveness (on-demand refresh is always available via the Refresh button in the tree view)."
+        },
+        "labwindowsCvi.debug.showDebugOutputWindow": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically reveal the dedicated 'LabWindows/CVI Debug Output' window when DebugPrintf() messages are emitted."
+        },
+        "labwindowsCvi.debug.clearDebugOutputOnStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Clear the 'LabWindows/CVI Debug Output' window when starting a new debug session."
         },
         "labwindowsCvi.debug.enableTelemetry": {
           "type": "boolean",

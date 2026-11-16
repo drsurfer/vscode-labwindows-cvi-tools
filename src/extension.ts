@@ -22,6 +22,7 @@ import { CviContextToolsService } from './services/cviContextToolsService';
 import { CviEncodingService } from './services/cviEncodingService';
 import { CviGdbDebugService } from './services/cviGdbDebugService';
 import { CviDebugConfigurationProvider } from './providers/cviDebugConfigurationProvider';
+import { CviDebugOutputService } from './services/cviDebugOutputService';
 import { CviResourceTrackerService } from './services/cviResourceTrackerService';
 import { CviResourceTreeProvider } from './providers/cviResourceTreeProvider';
 import { CviThreadTrackerService } from './services/cviThreadTrackerService';
@@ -99,6 +100,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const buildOptions = new BuildOptionsPanel(workspaces, parser, cppTools);
   const quickActions = new QuickActionsView(workspaces, builds, projectSettings);
   const quickActionsRegistration = vscode.window.registerTreeDataProvider('labwindowsCvi.quickActions', quickActions);
+  const debugOutputService = new CviDebugOutputService();
+  context.subscriptions.push(debugOutputService);
   const resourceTracker = new CviResourceTrackerService(output);
   const resourceTreeProvider = new CviResourceTreeProvider(resourceTracker);
   const resourceTreeView = vscode.window.createTreeView('labwindowsCvi.resourceTracking', { treeDataProvider: resourceTreeProvider, showCollapseAll: true });

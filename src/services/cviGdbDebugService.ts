@@ -453,22 +453,57 @@ export class CviGdbDebugService {
     // Each FDE inherits CIE 0: CFA = ESP+4, Return Address = *(ESP).
     // On x86, at the first instruction of any called function, the return address is strictly at *(ESP).
     // This allows GDB to identify 'main' (or caller) as parent frame and set step-resume breakpoints seamlessly.
+    let currentBuf = buf;
+    const neededBytes = unhandledGaps.length * 16;
     let availableSlack = debugFrameSec.sizeOfRawData - debugFrameSec.virtualSize;
-    let writeOffset = dfEnd;
+
+    // Expand section raw data if slack is insufficient to hold all unmapped code intervals
+    if (availableSlack < neededBytes) {
+      const expandBytes = Math.ceil((neededBytes - availableSlack + 64) / 512) * 512;
+      const insertPoint = debugFrameSec.pointerToRawData + debugFrameSec.sizeOfRawData;
+      currentBuf = Buffer.concat([
+        buf.subarray(0, insertPoint),
+        Buffer.alloc(expandBytes),
+        buf.subarray(insertPoint)
+      ]);
+
+      // Update .debug_frame SizeOfRawData in PE section header
+      currentBuf.writeUInt32LE(debugFrameSec.sizeOfRawData + expandBytes, debugFrameSec.headerOffset + 16);
+      debugFrameSec.sizeOfRawData += expandBytes;
+
+      // Adjust PointerToRawData for all sections located after the expansion point
+      for (let i = 0; i < numSections; i++) {
+        const sh = secHdrStart + (i * 40);
+        const ptr = currentBuf.readUInt32LE(sh + 20);
+        if (ptr >= insertPoint) {
+          currentBuf.writeUInt32LE(ptr + expandBytes, sh + 20);
+        }
+      }
+
+      // Adjust COFF Symbol Table pointer if located after the expansion point
+      const symPtr = currentBuf.readUInt32LE(peOffset + 12);
+      if (symPtr >= insertPoint) {
+        currentBuf.writeUInt32LE(symPtr + expandBytes, peOffset + 12);
+      }
+
+      availableSlack = debugFrameSec.sizeOfRawData - debugFrameSec.virtualSize;
+      modified = true;
+      this.output.appendLine(`[GDB Debug] Expanded .debug_frame raw section by ${expandBytes} bytes to accommodate all runtime unwinding FDEs.`);
+    }
+
+    let writeOffset = debugFrameSec.pointerToRawData + debugFrameSec.virtualSize;
     let injectedCount = 0;
 
     for (const gap of unhandledGaps) {
-      if (availableSlack < 16 || writeOffset + 16 > buf.length) {
-        this.output.appendLine(`[GDB Debug] Note: debug_frame slack limit reached (${availableSlack} bytes left), skipped ${unhandledGaps.length - injectedCount} unmapped gap(s).`);
+      if (writeOffset + 16 > currentBuf.length) {
         break;
       }
-      buf.writeUInt32LE(12, writeOffset);             // Length (12 bytes follow)
-      buf.writeUInt32LE(0, writeOffset + 4);          // CIE Pointer (0 = CIE 0 at start)
-      buf.writeUInt32LE(gap.start, writeOffset + 8);  // Initial PC
-      buf.writeUInt32LE(gap.size, writeOffset + 12);  // Address Range
+      currentBuf.writeUInt32LE(12, writeOffset);             // Length (12 bytes follow)
+      currentBuf.writeUInt32LE(0, writeOffset + 4);          // CIE Pointer (0 = CIE 0 at start)
+      currentBuf.writeUInt32LE(gap.start, writeOffset + 8);  // Initial PC
+      currentBuf.writeUInt32LE(gap.size, writeOffset + 12);  // Address Range
 
       writeOffset += 16;
-      availableSlack -= 16;
       injectedCount++;
       modified = true;
       this.output.appendLine(`[GDB Debug] Injected 32-bit DWARF FDE for unmapped code range [0x${gap.start.toString(16)} - 0x${gap.end.toString(16)}] (${gap.size} bytes).`);
@@ -476,11 +511,11 @@ export class CviGdbDebugService {
 
     if (injectedCount > 0) {
       // Update VirtualSize in section header
-      buf.writeUInt32LE(debugFrameSec.virtualSize + (injectedCount * 16), debugFrameSec.headerOffset + 8);
+      currentBuf.writeUInt32LE(debugFrameSec.virtualSize + (injectedCount * 16), debugFrameSec.headerOffset + 8);
     }
 
     if (modified) {
-      fs.writeFileSync(executablePath, buf);
+      fs.writeFileSync(executablePath, currentBuf);
       if (injectedCount > 0) {
         this.output.appendLine(`[GDB Debug] Injected ${injectedCount} 32-bit DWARF runtime unwinding FDE(s) into ${path.basename(executablePath)}.`);
       }

@@ -792,8 +792,32 @@ export class CviBuildService {
 
       // Find return address of main for silent leak detection trap
       const mainRetAddr = await this.gdbService.findMainReturnAddress(executablePath, gdbPath);
+      // In GDB, 32-bit symbol table has one leading underscore (_CVI_Resource_DumpToFile, _SetCurrentDebuggingLevel),
+      // while 64-bit has two (__CVI_Resource_DumpToFile, __SetCurrentDebuggingLevel).
       const dumpSymbol = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
       let gdbTrapScript = 'set breakpoint pending on\n';
+
+      // Python silent startup hook to initialize CVI tracking level 3 at main
+      // without stopping or interfering with MIEngine DAP session state
+      gdbTrapScript += `python
+import gdb
+class _CviTrackingInitBp(gdb.Breakpoint):
+    def stop(self):
+        for sym in ["_SetCurrentDebuggingLevel", "__SetCurrentDebuggingLevel"]:
+            try:
+                gdb.parse_and_eval("(void)" + sym + "(3)")
+                break
+            except Exception:
+                pass
+        return False
+try:
+    _CviTrackingInitBp("main")
+except Exception:
+    pass
+end
+`;
+
+      // Silently hook main return and CloseCVIRTE for leak detection dump
       if (mainRetAddr) {
         this.output.appendLine(`[CVI Debug] Configured silent exit leak trap at main return: ${mainRetAddr}`);
         gdbTrapScript += `break *${mainRetAddr}\ncommands\nsilent\ncall (int)${dumpSymbol}("${dumpPathNormalized}")\ncontinue\nend\n`;
@@ -868,6 +892,7 @@ export class CviBuildService {
         name: `CVI Debug (GDB): ${ref.name}`,
         type: 'cppdbg',
         request: 'launch',
+        targetArchitecture: is64 ? 'x64' : 'x86',
         cviArchitecture: is64 ? 'x64' : 'x86',
         program: executablePath,
         args: argsList,

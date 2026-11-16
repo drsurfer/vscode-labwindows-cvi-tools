@@ -54,9 +54,9 @@ export class CviResourceTreeProvider implements vscode.TreeDataProvider<CviResou
       const bytesStr = snap ? ` (${formatBytes(snap.totalBytes)})` : '';
       nodes.push(
         new CviStatusNode(
-          count > 0 ? `Active Debug Session: ${count} resources${bytesStr}` : 'Active Debug Session: Running',
-          count > 0 ? 'Paused at breakpoint / live tracking' : 'No allocations recorded yet (or Extended Debugging off)',
-          new vscode.ThemeIcon('debug-pause', new vscode.ThemeColor('charts.green'))
+          count > 0 ? `Active Debug Session: ${count} resources${bytesStr}` : 'Active Debug Session: Ready',
+          count > 0 ? 'Paused at breakpoint / live tracking' : 'No allocations recorded yet (or click 🔄 Refresh to query live state)',
+          new vscode.ThemeIcon(count > 0 ? 'database' : 'debug-pause', new vscode.ThemeColor('charts.green'))
         )
       );
     } else if (snap?.isCleanExit) {

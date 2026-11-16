@@ -281,6 +281,55 @@ To provide a zero-configuration developer experience, the extension manages dual
 
 ---
 
+### 6.7 LabWindows/CVI Debug Output Window (`DebugPrintf`)
+
+In the native LabWindows/CVI IDE, calling `DebugPrintf(const char* format, ...)` directs formatted diagnostic text to a dedicated **Debug Output Window**. In Visual Studio Code, standard C/C++ debuggers do not provide this channel out-of-the-box.
+
+#### Runtime Architecture & Trapping
+1. **Under the Hood**: Disassembly of `cvirte.dll!DebugPrintf` reveals that it formats the incoming arguments onto a 1024-byte stack buffer using `vsprintf`, verifies `IsDebuggerPresent()`, and invokes the Win32 API `KERNEL32!OutputDebugStringA`.
+2. **GDB Event Generation**: Under GDB on Windows, calls to `OutputDebugStringA` raise an `OUTPUT_DEBUG_STRING_EVENT` (exception code `0x40010006`). GDB catches this kernel notification and emits the payload as `warning: <message>`.
+3. **Filtering & Routing Service (`CviDebugOutputService`)**:
+   - A dedicated VS Code output channel is registered: **`LabWindows/CVI Debug Output`**.
+   - An active `DebugAdapterTracker` listens to DAP `output` events.
+   - Internal Windows OS telemetry noise (such as `ctfhandler.cpp`, `InputSwitch.dll`, `LogHr(...)`, `shell\ext`, COM/DWM diagnostics) and GDB internal warnings are intelligently filtered out.
+   - Clean application messages from `DebugPrintf(...)` and `OutputDebugString(...)` are written in real-time to the dedicated channel, preserving line formatting and newlines.
+   - The window is automatically focused/revealed on the first debug output when `labwindowsCvi.debug.showDebugOutputWindow` is enabled.
+
+---
+
+### 6.8 Resource Tracking Architecture (32-bit & 64-bit)
+
+LabWindows/CVI provides powerful built-in tracking for dynamic memory (`malloc`, `calloc`), User Interface panels (`LoadPanel`, `NewPanel`), file handles, and synchronization primitives when built with Extended Debugging.
+
+#### Initializing Tracking Early via GDB Traps
+In native CVI, the IDE activates resource tracking before user code runs. In VS Code, inferior function calls (`-exec call`) cannot be executed while the debuggee is actively running (`stopAtEntry: false`). Attempting to enable tracking asynchronously after launch caused tracking to remain dormant in 32-bit targets.
+
+The extension solves this with a **zero-delay main entry hook**:
+```gdb
+# Silently hook main entry to reliably enable CVI resource tracking before user code allocates
+tbreak main
+commands
+silent
+call (void)_SetCurrentDebuggingLevel(3)
+call (void)__SetCurrentDebuggingLevel(3)
+call (int)SetEnableResourceTracking(1)
+continue
+end
+```
+Because `tbreak` is a one-shot breakpoint with silent `continue`, GDB hits `main`, sets the CVI debug level to 3, activates `SetEnableResourceTracking(1)` in <1 millisecond, and immediately resumes. To the user, startup is instant, while every subsequent allocation in the process is fully recorded.
+
+#### Dual-Symbol Name Resolution
+- 32-bit GDB symbol table: `_CVI_Resource_DumpToFile`, `_SetCurrentDebuggingLevel`.
+- 64-bit GDB symbol table: `__CVI_Resource_DumpToFile`, `__SetCurrentDebuggingLevel`.
+- Both `cviBuildService` and `cviResourceTrackerService` implement resilient dual-symbol calling with automatic fallback if GDB reports a symbol mismatch.
+
+#### Non-Intrusive Live & Exit Snapshots
+- **Bypassing CRT Tracking Collisions**: To prevent the resource dump itself from generating artificial heap allocations, GDB allocates a raw 512-byte scratch buffer via Win32 `VirtualAlloc(0, 512, 0x1000, 4)` and writes the dump path directly into inferior memory.
+- **Live Breakpoint Refresh**: With `labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` enabled (default: `true`), stopping at any breakpoint or stepping with F10/F11 automatically queries `cvirte.dll` and updates the VS Code tree view with all active allocations, categories, byte sizes, and originating source lines.
+- **Silent Exit Trap**: Breakpoints placed on the `ret` instruction of `main` and on `CloseCVIRTE` automatically write `cvi_res_dump.txt` on application exit. If any resources were leaked, the extension parses the dump file and reports all unreleased items with their complete allocation call stacks.
+
+---
+
 ## 7. Tooling Reference
 
 The following tools were utilized during diagnostic research and in the final production pipeline:

@@ -1,4 +1,18 @@
 # Changelog
+## [0.0.25] - 2026-11-16
+
+### Added
+- **Dedicated "LabWindows/CVI Debug Output" Window**:
+  - Automatically captures and displays messages printed by `DebugPrintf(...)` and `OutputDebugStringA(...)` in real-time, perfectly mirroring the native LabWindows/CVI IDE "Debug Output Window".
+  - Dedicated Output Channel (`LabWindows/CVI Debug Output`) with auto-reveal support (`labwindowsCvi.debug.showDebugOutputWindow`) and clear-on-start (`labwindowsCvi.debug.clearDebugOutputOnStart`).
+  - Intelligent filtering service that strips GDB `warning: ` wrappers and filters out internal Windows OS telemetry noise (CTF, Shell, COM, DWM diagnostics) so only user debug output is presented.
+  - Added commands `LabWindows/CVI: Show Debug Output Window` and `LabWindows/CVI: Clear Debug Output Window`.
+- **Full 32-Bit & 64-Bit Resource Tracking Support**:
+  - Implemented early zero-delay `tbreak main` initialization in GDB command scripts, guaranteeing that `SetEnableResourceTracking(1)` and CVI debug level 3 are activated before any user allocations occur.
+  - Resilient dual-symbol calling (`_CVI_Resource_DumpToFile` / `__CVI_Resource_DumpToFile`, `_SetCurrentDebuggingLevel` / `__SetCurrentDebuggingLevel`) with automatic fallback handling across both x86 WOW64 and x64 runtimes.
+  - Enabled live auto-refresh on breakpoints and stepping (`labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` defaults to `true`), allowing real-time inspection of active memory blocks, UI panels, and handles in the Resource Tracking tree view.
+  - Hardened exit dump processing to capture resource leaks on application exit regardless of DAP termination timing.
+
 ## [0.0.24] - 2026-11-13
 
 ### Added
