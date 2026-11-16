@@ -903,6 +903,11 @@ end
         MIMode: 'gdb',
         miDebuggerPath: gdbPath,
         unknownBreakpointHandling: 'stop',
+        logging: {
+          programOutput: true,
+          exceptions: false,
+          moduleLoad: false
+        },
         setupCommands
       };
 

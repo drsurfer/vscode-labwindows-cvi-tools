@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.27",
+  "version": "0.0.28",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -27,7 +27,8 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "package": "vsce package"
+    "test": "npm run compile && node --test out/test/unit/*.test.js out/test/e2e/*.test.js",
+    "package": "npm test && vsce package"
   },
   "contributes": {
     "viewsContainers": {

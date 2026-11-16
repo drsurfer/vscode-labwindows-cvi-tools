@@ -113,8 +113,9 @@ export class CviDebugOutputService implements vscode.Disposable {
             onDidSendMessage: (message: any) => {
               if (message.type === 'event' && message.event === 'output') {
                 const outText = message.body?.output;
+                const category = message.body?.category;
                 if (typeof outText === 'string') {
-                  this.processDapOutput(outText);
+                  this.processDapOutput(outText, category);
                 }
               }
             }
@@ -125,25 +126,55 @@ export class CviDebugOutputService implements vscode.Disposable {
   }
 
   /**
-   * Processes raw DAP output text from GDB, extracting user DebugPrintf / OutputDebugString messages.
+   * Processes raw DAP output text from GDB / MIEngine, extracting user DebugPrintf / OutputDebugString messages.
    */
-  private processDapOutput(rawText: string): void {
+  processDapOutput(rawText: string, category?: string): void {
     if (!rawText) {
       return;
     }
 
     const lines = rawText.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      // GDB wraps OutputDebugString events with "warning: <message>"
-      const warningMatch = line.match(/^\s*(?:warning:\s*|OutputDebugString:\s*|gdb:\s*warning:\s*)(.*)$/i);
-      if (!warningMatch) {
+      let line = lines[i];
+      if (!line || !line.trim()) {
         continue;
       }
 
-      const payload = warningMatch[1];
-      if (!payload || this.isIgnoredDiagnostic(payload)) {
+      // If GDB emitted a raw MI log stream record &"...", unwrap the GDB C-string
+      const gdbLogMatch = line.match(/^&"([\s\S]*)"\s*$/);
+      if (gdbLogMatch) {
+        line = gdbLogMatch[1].replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      }
+
+      line = line.trim();
+      if (!line) {
+        continue;
+      }
+
+      let payload: string | undefined;
+
+      // 1. GDB-wrapped warning message: "warning: <payload>" or "OutputDebugString: <payload>"
+      const warningMatch = line.match(/^\s*(?:warning:\s*|OutputDebugString:\s*|gdb:\s*warning:\s*)(.*)$/i);
+      if (warningMatch) {
+        payload = warningMatch[1];
+      } else if (category === 'stdout') {
+        // MIEngine routes IDebugOutputStringEvent2 directly as stdout.
+        // Under externalConsole: true, all normal stdout goes to the external console window,
+        // so any stdout reaching DAP is an OutputDebugString / DebugPrintf event.
+        payload = line;
+      } else if (category === 'console' || !category) {
+        // Direct console output without warning prefix: check if it's not debugger control/noise
+        if (!this.isDebuggerInfrastructureLine(line)) {
+          payload = line;
+        }
+      }
+
+      if (!payload) {
+        continue;
+      }
+
+      const cleanPayload = payload.trim();
+      if (!cleanPayload || this.isIgnoredDiagnostic(cleanPayload)) {
         continue;
       }
 
@@ -155,14 +186,57 @@ export class CviDebugOutputService implements vscode.Disposable {
       }
 
       // Append cleanly to Debug Output Window
-      this.outputChannel.appendLine(payload);
+      this.outputChannel.appendLine(cleanPayload);
     }
+  }
+
+  /**
+   * Determines if a console line is internal GDB / MIEngine / CVI extension infrastructure noise
+   * rather than application user output.
+   */
+  isDebuggerInfrastructureLine(line: string): boolean {
+    const t = line.trim();
+    if (!t) return true;
+
+    // GDB MI protocol output markers
+    if (/^[=~*^&@]\S*/.test(t)) return true;
+    if (t === '(gdb)' || t.startsWith('(gdb)')) return true;
+
+    // MIEngine lifecycle & module messages
+    if (/^Loaded\s+['"].*['"]/i.test(t)) return true;
+    if (/^Loading\s+module:/i.test(t)) return true;
+    if (/^The\s+program\s+['"].*['"]\s+has\s+exited/i.test(t)) return true;
+    if (/^Execute\s+debugger\s+commands/i.test(t)) return true;
+    if (/^Reading\s+symbols\s+from/i.test(t)) return true;
+    if (/^Breakpoint\s+\d+/i.test(t)) return true;
+    if (/^Thread\s+\d+/i.test(t)) return true;
+    if (/^\[New\s+Thread/i.test(t)) return true;
+    if (/^\[Thread\s+\d+/i.test(t)) return true;
+    if (/^\[Inferior\s+\d+/i.test(t)) return true;
+    if (/^TargetArchitecture\s+/i.test(t)) return true;
+    if (/^ERROR:\s+/i.test(t)) return true;
+    if (/^Error:\s+/i.test(t)) return true;
+    if (/^Warning:\s+Debuggee\s+TargetArchitecture/i.test(t)) return true;
+    if (/^Warning:\s+Debuggee\s+architecture/i.test(t)) return true;
+
+    // CVI runtime & trap notifications
+    if (t.includes('[LABWINDOWS/CVI')) return true;
+    if (t.includes('[CVI Resources]')) return true;
+    if (t.includes('[CVI Runtime]')) return true;
+    if (/^={5,}/.test(t)) return true;
+    if (/^-{5,}/.test(t)) return true;
+    if (t.startsWith('CVI Error:')) return true;
+    if (t.startsWith('Execution paused')) return true;
+    if (t.startsWith('Offending line is')) return true;
+    if (t.startsWith('Check Call Stack')) return true;
+
+    return false;
   }
 
   /**
    * Determines if a string is internal Windows OS / GDB diagnostic noise rather than user DebugPrintf output.
    */
-  private isIgnoredDiagnostic(text: string): boolean {
+  isIgnoredDiagnostic(text: string): boolean {
     const t = text.trim();
     if (!t) {
       return true;
@@ -179,6 +253,13 @@ export class CviDebugOutputService implements vscode.Disposable {
     if (/minkernel/i.test(t)) return true;
     if (/combase\.dll/i.test(t)) return true;
     if (/ole32\.dll/i.test(t)) return true;
+    if (/WinTypes\.dll/i.test(t)) return true;
+    if (/clbcatq\.dll/i.test(t)) return true;
+    if (/BCP47Langs\.dll/i.test(t)) return true;
+    if (/propsys\.dll/i.test(t)) return true;
+    if (/wininet\.dll/i.test(t)) return true;
+    if (/dui70\.dll/i.test(t)) return true;
+    if (/duser\.dll/i.test(t)) return true;
 
     // GDB internal diagnostics & MI notifications
     if (/Cannot find bounds of current function/i.test(t)) return true;
@@ -187,8 +268,10 @@ export class CviDebugOutputService implements vscode.Disposable {
     if (/No symbol .* in current context/i.test(t)) return true;
     if (/Error in sourced command file/i.test(t)) return true;
     if (/breakpoint pending/i.test(t)) return true;
-    if (/GDB: /i.test(t)) return true;
+    if (/GDB:\s*/i.test(t)) return true;
     if (/shared library/i.test(t)) return true;
+    if (/An error occurred while processing modules/i.test(t)) return true;
+    if (/Failed to find thread/i.test(t)) return true;
 
     return false;
   }

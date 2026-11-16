@@ -1,0 +1,111 @@
+/**
+ * Minimal in-memory mock of the 'vscode' API for fast, headless unit tests.
+ */
+
+export class MockOutputChannel {
+  name: string;
+  lines: string[] = [];
+  rawText: string = '';
+  isVisible: boolean = false;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  append(value: string): void {
+    this.rawText += value;
+    this.lines.push(value);
+  }
+
+  appendLine(value: string): void {
+    this.rawText += value + '\n';
+    this.lines.push(value);
+  }
+
+  clear(): void {
+    this.lines = [];
+    this.rawText = '';
+  }
+
+  show(preserveFocus?: boolean): void {
+    this.isVisible = true;
+  }
+
+  hide(): void {
+    this.isVisible = false;
+  }
+
+  dispose(): void {
+    this.clear();
+  }
+}
+
+export class MockDisposable {
+  private isDisposed = false;
+  constructor(private readonly fn?: () => void) {}
+  dispose(): void {
+    if (!this.isDisposed) {
+      this.isDisposed = true;
+      if (this.fn) this.fn();
+    }
+  }
+}
+
+export class MockEventEmitter<T> {
+  private listeners: ((e: T) => void)[] = [];
+  event = (listener: (e: T) => void) => {
+    this.listeners.push(listener);
+    return new MockDisposable(() => {
+      const idx = this.listeners.indexOf(listener);
+      if (idx >= 0) this.listeners.splice(idx, 1);
+    });
+  };
+  fire(data: T): void {
+    for (const l of this.listeners) l(data);
+  }
+}
+
+export function createMockVscode(configOverrides: Record<string, any> = {}) {
+  const outputChannels = new Map<string, MockOutputChannel>();
+  const config: Record<string, any> = {
+    'labwindowsCvi.debug.showDebugOutputWindow': true,
+    'labwindowsCvi.debug.clearDebugOutputOnStart': true,
+    'labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint': true,
+    ...configOverrides
+  };
+
+  return {
+    Disposable: MockDisposable,
+    EventEmitter: MockEventEmitter,
+    window: {
+      createOutputChannel: (name: string) => {
+        const ch = new MockOutputChannel(name);
+        outputChannels.set(name, ch);
+        return ch as any;
+      },
+      showInformationMessage: async () => undefined,
+      showWarningMessage: async () => undefined,
+      showErrorMessage: async () => undefined
+    },
+    workspace: {
+      getConfiguration: (section?: string) => ({
+        get: <T>(key: string, defaultValue?: T): T => {
+          const fullKey = section ? `${section}.${key}` : key;
+          if (fullKey in config) return config[fullKey] as T;
+          if (key in config) return config[key] as T;
+          return defaultValue as T;
+        }
+      })
+    },
+    debug: {
+      onDidStartDebugSession: () => new MockDisposable(),
+      onDidTerminateDebugSession: () => new MockDisposable(),
+      registerDebugAdapterTrackerFactory: () => new MockDisposable()
+    },
+    commands: {
+      registerCommand: () => new MockDisposable(),
+      executeCommand: async () => undefined
+    },
+    _getOutputChannel: (name: string) => outputChannels.get(name)
+  };
+}
