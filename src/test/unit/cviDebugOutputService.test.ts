@@ -22,10 +22,17 @@ describe('CviDebugOutputService Unit Tests', () => {
     assert.strictEqual(mockChannel.lines[mockChannel.lines.length - 1], 'CVI DebugPrintf TEST MESSAGE 42');
   });
 
-  test('captures DAP stdout DebugPrintf without warning prefix', () => {
-    service.processDapOutput('CVI DebugPrintf TEST MESSAGE 42\n', 'stdout');
+  test('captures tagged [CVI_DEBUG_PRINTF] output from GDB hook', () => {
+    service.processDapOutput('[CVI_DEBUG_PRINTF] CVI DebugPrintf TEST MESSAGE 42\n', 'console');
     assert.ok(mockChannel.lines.length > 0, 'Expected lines in output channel');
     assert.strictEqual(mockChannel.lines[mockChannel.lines.length - 1], 'CVI DebugPrintf TEST MESSAGE 42');
+  });
+
+  test('ignores un-tagged DAP stdout lines to prevent GDB console leaks', () => {
+    const prevCount = mockChannel.lines.length;
+    service.processDapOutput('GNU gdb (GDB for MinGW-W64 x86_64, built by Brecht Sanders, r3) 18.1\n', 'stdout');
+    service.processDapOutput('Thread 1 hit Breakpoint 8, main at test.c:23\n', 'stdout');
+    assert.strictEqual(mockChannel.lines.length, prevCount, 'Un-tagged debugger stdout should not be added');
   });
 
   test('captures OutputDebugString: prefixed messages', () => {

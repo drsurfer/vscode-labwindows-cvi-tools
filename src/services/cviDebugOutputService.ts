@@ -153,15 +153,16 @@ export class CviDebugOutputService implements vscode.Disposable {
 
       let payload: string | undefined;
 
-      // 1. GDB-wrapped warning message: "warning: <payload>" or "OutputDebugString: <payload>"
-      const warningMatch = line.match(/^\s*(?:warning:\s*|OutputDebugString:\s*|gdb:\s*warning:\s*)(.*)$/i);
-      if (warningMatch) {
-        payload = warningMatch[1];
-      } else if (category === 'stdout') {
-        // MIEngine routes IDebugOutputStringEvent2 directly as stdout.
-        // Under externalConsole: true, all normal stdout goes to the external console window,
-        // so any stdout reaching DAP is an OutputDebugString / DebugPrintf event.
-        payload = line;
+      // 1. Tagged CVI DebugPrintf output from GDB Python hook
+      const cviTagMatch = line.match(/\[CVI_DEBUG_PRINTF\]\s*(.*)$/);
+      if (cviTagMatch) {
+        payload = cviTagMatch[1];
+      } else {
+        // 2. Fallback: GDB-wrapped warning message: "warning: <payload>" or "OutputDebugString: <payload>"
+        const warningMatch = line.match(/^\s*(?:warning:\s*|OutputDebugString:\s*|gdb:\s*warning:\s*)(.*)$/i);
+        if (warningMatch) {
+          payload = warningMatch[1];
+        }
       }
 
       if (!payload) {
@@ -169,7 +170,7 @@ export class CviDebugOutputService implements vscode.Disposable {
       }
 
       const cleanPayload = payload.trim();
-      if (!cleanPayload || this.isIgnoredDiagnostic(cleanPayload)) {
+      if (!cleanPayload || this.isDebuggerInfrastructureLine(cleanPayload) || this.isIgnoredDiagnostic(cleanPayload)) {
         continue;
       }
 
@@ -196,6 +197,21 @@ export class CviDebugOutputService implements vscode.Disposable {
     // GDB MI protocol output markers
     if (/^[=~*^&@]\S*/.test(t)) return true;
     if (t === '(gdb)' || t.startsWith('(gdb)')) return true;
+
+    // GDB banner & license
+    if (/^GNU\s+gdb/i.test(t)) return true;
+    if (/^Copyright\s+\(C\)/i.test(t)) return true;
+    if (/^License\s+GPL/i.test(t)) return true;
+    if (/^This\s+is\s+free\s+software/i.test(t)) return true;
+    if (/^There\s+is\s+NO\s+WARRANTY/i.test(t)) return true;
+    if (/^Type\s+["']show/i.test(t)) return true;
+    if (/^This\s+GDB\s+was\s+configured/i.test(t)) return true;
+    if (/^For\s+bug\s+reporting/i.test(t)) return true;
+    if (/^Find\s+the\s+GDB\s+manual/i.test(t)) return true;
+    if (/^\+[-+]+\+/.test(t)) return true;
+    if (/^\|\s+/.test(t)) return true;
+    if (/^e\[[0-9;]+m/.test(t)) return true;
+    if (/^\\e\[[0-9;]+m/.test(t)) return true;
 
     // MIEngine lifecycle & module messages
     if (/^Loaded\s+['"].*['"]/i.test(t)) return true;

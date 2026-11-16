@@ -798,9 +798,11 @@ export class CviBuildService {
       let gdbTrapScript = 'set breakpoint pending on\n';
 
       // Python silent startup hook to initialize CVI tracking level 3 at main
+      // and silent internal hook to capture DebugPrintf output via OutputDebugStringA
       // without stopping or interfering with MIEngine DAP session state
       gdbTrapScript += `python
-import gdb
+import gdb, struct
+
 class _CviTrackingInitBp(gdb.Breakpoint):
     def stop(self):
         for sym in ["_SetCurrentDebuggingLevel", "__SetCurrentDebuggingLevel"]:
@@ -814,6 +816,50 @@ try:
     _CviTrackingInitBp("main")
 except Exception:
     pass
+
+class _CviDebugPrintfHook(gdb.Breakpoint):
+    def __init__(self, spec):
+        super().__init__(spec, internal=True)
+
+    def stop(self):
+        try:
+            frame = gdb.newest_frame()
+            arch = frame.architecture().name()
+            inferior = gdb.selected_inferior()
+            if '64' in arch:
+                try:
+                    str_ptr = int(frame.read_register('rcx'))
+                except Exception:
+                    str_ptr = int(gdb.parse_and_eval('(unsigned long long)$rcx'))
+            else:
+                try:
+                    esp = int(frame.read_register('esp'))
+                except Exception:
+                    esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
+                str_ptr = struct.unpack('<I', inferior.read_memory(esp + 4, 4))[0]
+            if str_ptr != 0:
+                mem = inferior.read_memory(str_ptr, 4096)
+                null_idx = bytes(mem).find(b'\\0')
+                if null_idx != -1:
+                    mem = mem[:null_idx]
+                raw_bytes = bytes(mem)
+                try:
+                    msg = raw_bytes.decode('utf-8')
+                except UnicodeDecodeError:
+                    msg = raw_bytes.decode('latin1', 'replace')
+                for line in msg.splitlines():
+                    if line:
+                        gdb.write('[CVI_DEBUG_PRINTF] ' + line + '\\n', gdb.STDOUT)
+        except Exception:
+            pass
+        return False
+
+for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
+    try:
+        _CviDebugPrintfHook(sym)
+        break
+    except Exception:
+        pass
 end
 `;
 
@@ -844,6 +890,11 @@ end
       fs.writeFileSync(trapScriptPath, gdbTrapScript, 'utf8');
 
       const setupCommands: any[] = [
+        {
+          description: 'Set debugger target architecture',
+          text: is64 ? 'set architecture i386:x86-64' : 'set architecture i386',
+          ignoreFailures: true
+        },
         {
           description: 'Enable pretty-printing for gdb',
           text: '-enable-pretty-printing',

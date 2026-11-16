@@ -42,8 +42,60 @@ describe('GDB Headless Integration & DebugPrintf Verification', () => {
     }
 
     const dumpFile = path.join(os.tmpdir(), `cvi_test_dump_${Date.now()}.txt`).replace(/\\/g, '/');
+    const trapScriptFile = path.join(os.tmpdir(), `cvi_test_trap_${Date.now()}.gdb`).replace(/\\/g, '/');
 
-    const gdbProcess = spawn(gdbExe, ['-q', '--interpreter=mi2', exePath], {
+    const trapScriptContent = `set breakpoint pending on
+python
+import gdb, struct
+
+class _CviDebugPrintfHook(gdb.Breakpoint):
+    def __init__(self, spec):
+        super().__init__(spec, internal=True)
+
+    def stop(self):
+        try:
+            frame = gdb.newest_frame()
+            arch = frame.architecture().name()
+            inferior = gdb.selected_inferior()
+            if '64' in arch:
+                try:
+                    str_ptr = int(frame.read_register('rcx'))
+                except Exception:
+                    str_ptr = int(gdb.parse_and_eval('(unsigned long long)$rcx'))
+            else:
+                try:
+                    esp = int(frame.read_register('esp'))
+                except Exception:
+                    esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
+                str_ptr = struct.unpack('<I', inferior.read_memory(esp + 4, 4))[0]
+            if str_ptr != 0:
+                mem = inferior.read_memory(str_ptr, 4096)
+                null_idx = bytes(mem).find(b'\\0')
+                if null_idx != -1:
+                    mem = mem[:null_idx]
+                raw_bytes = bytes(mem)
+                try:
+                    msg = raw_bytes.decode('utf-8')
+                except UnicodeDecodeError:
+                    msg = raw_bytes.decode('latin1', 'replace')
+                for line in msg.splitlines():
+                    if line:
+                        gdb.write('[CVI_DEBUG_PRINTF] ' + line + '\\n', gdb.STDOUT)
+        except Exception:
+            pass
+        return False
+
+for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
+    try:
+        _CviDebugPrintfHook(sym)
+        break
+    except Exception:
+        pass
+end
+`;
+    fs.writeFileSync(trapScriptFile, trapScriptContent, 'utf8');
+
+    const gdbProcess = spawn(gdbExe, ['-q', '--interpreter=mi2', '-x', trapScriptFile, exePath], {
       stdio: ['pipe', 'pipe', 'pipe']
     });
 
@@ -87,10 +139,10 @@ describe('GDB Headless Integration & DebugPrintf Verification', () => {
       'GDB should hit breakpoint at line 29 (DebugPrintf)'
     );
 
-    // 2. Verify DebugPrintf was executed and emitted warning output
+    // 2. Verify DebugPrintf was executed and emitted tagged console stream output
     assert.ok(
-      stdoutBuffer.includes('CVI DebugPrintf TEST MESSAGE 42'),
-      'GDB output must contain the exact string printed by DebugPrintf'
+      stdoutBuffer.includes('[CVI_DEBUG_PRINTF] CVI DebugPrintf TEST MESSAGE 42'),
+      'GDB console stream must contain the tagged DebugPrintf message for DAP relay'
     );
 
     // 3. Verify Resource Dump file was created and contains leaked memory
@@ -99,6 +151,9 @@ describe('GDB Headless Integration & DebugPrintf Verification', () => {
       assert.ok(dumpContent.length > 0, 'Resource dump file must not be empty');
       assert.ok(dumpContent.includes('(Memory)'), 'Resource dump must record dynamic memory allocations');
       fs.unlinkSync(dumpFile);
+    }
+    if (fs.existsSync(trapScriptFile)) {
+      fs.unlinkSync(trapScriptFile);
     }
   });
 });
