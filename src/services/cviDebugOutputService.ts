@@ -162,11 +162,6 @@ export class CviDebugOutputService implements vscode.Disposable {
         // Under externalConsole: true, all normal stdout goes to the external console window,
         // so any stdout reaching DAP is an OutputDebugString / DebugPrintf event.
         payload = line;
-      } else if (category === 'console' || !category) {
-        // Direct console output without warning prefix: check if it's not debugger control/noise
-        if (!this.isDebuggerInfrastructureLine(line)) {
-          payload = line;
-        }
       }
 
       if (!payload) {
@@ -262,6 +257,8 @@ export class CviDebugOutputService implements vscode.Disposable {
     if (/duser\.dll/i.test(t)) return true;
 
     // GDB internal diagnostics & MI notifications
+    if (/TargetArchitecture/i.test(t)) return true;
+    if (/Debuggee.*architecture/i.test(t)) return true;
     if (/Cannot find bounds of current function/i.test(t)) return true;
     if (/section \.debug_frame/i.test(t)) return true;
     if (/could not find DLL/i.test(t)) return true;
@@ -272,6 +269,8 @@ export class CviDebugOutputService implements vscode.Disposable {
     if (/shared library/i.test(t)) return true;
     if (/An error occurred while processing modules/i.test(t)) return true;
     if (/Failed to find thread/i.test(t)) return true;
+    if (/not in line table/i.test(t)) return true;
+    if (/Source file is more recent/i.test(t)) return true;
 
     return false;
   }

@@ -61,4 +61,23 @@ describe('CviDebugOutputService Unit Tests', () => {
     service.processDapOutput('CVI Error: Array bounds exceeded\n', 'console');
     assert.strictEqual(mockChannel.lines.length, prevCount, 'CVI trap headers belong in runtime notifications, not Debug Output');
   });
+
+  test('strictly ignores GDB startup banner, license, copyright, and breakpoint hits in console stream', () => {
+    const prevCount = mockChannel.lines.length;
+    service.processDapOutput('=thread-group-added,id="i1"\n', 'console');
+    service.processDapOutput('GNU gdb (GDB for MinGW-W64 x86_64, built by Brecht Sanders, r3) 18.1\n', 'console');
+    service.processDapOutput('Copyright (C) 2026 Free Software Foundation, Inc.\n', 'console');
+    service.processDapOutput('License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n', 'console');
+    service.processDapOutput('This is free software: you are free to change and redistribute it.\n', 'console');
+    service.processDapOutput('There is NO WARRANTY, to the extent permitted by law.\n', 'console');
+    service.processDapOutput('+------------------------------------------------------------------------------+\n', 'console');
+    service.processDapOutput('| Find the GDB manual online at:                                               |\n', 'console');
+    service.processDapOutput('+------------------------------------------------------------------------------+\n', 'console');
+    service.processDapOutput('=cmd-param-changed,param="pagination",value="off"\n', 'console');
+    service.processDapOutput('Thread 1 hit Breakpoint 8, main (argc=1, argv=0x730d58) at test.c:23\n', 'console');
+    service.processDapOutput('23\tint main (int argc, char *argv[])\n', 'console');
+    service.processDapOutput('Thread 1 hit Breakpoint 9, main (argc=1, argv=0x730d58) at test.c:26\n', 'console');
+    service.processDapOutput('26\tif (InitCVIRTE (0, argv, 0) == 0)\n', 'console');
+    assert.strictEqual(mockChannel.lines.length, prevCount, 'None of the GDB startup banners or breakpoint console lines should appear in Debug Output');
+  });
 });
