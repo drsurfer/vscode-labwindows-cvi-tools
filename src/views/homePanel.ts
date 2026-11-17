@@ -623,12 +623,72 @@ function renderHtml(state: HomeState): string {
     .empty-state p { color: var(--vscode-descriptionForeground); max-width: 840px; }
     .empty-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 12px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-size: 15px; font-weight: 800; letter-spacing: .5px; }
     .primary-row button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-    .installation-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; }
-    .installation-card .actions { margin-top: 0; justify-content: flex-end; }
-    .engine-switch-row {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+    .installation-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 18px;
+    }
+    .installation-top-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .installation-meta {
+      flex: 1;
+      min-width: 250px;
+    }
+    .installation-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 0;
+    }
+    .engine-banner {
+      background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.08));
+      border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+      border-radius: 6px;
+      padding: 12px 14px;
+    }
+    .engine-banner-content {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .engine-badge-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .engine-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 600;
+      width: fit-content;
+    }
+    .engine-badge-ninja {
+      background: rgba(78, 201, 176, 0.15);
+      color: #4ec9b0;
+      border: 1px solid rgba(78, 201, 176, 0.4);
+    }
+    .engine-badge-legacy {
+      background: rgba(204, 167, 0, 0.15);
+      color: #cca700;
+      border: 1px solid rgba(204, 167, 0, 0.4);
+    }
+    .engine-subtitle {
+      font-size: 12px;
+      color: var(--vscode-descriptionForeground);
+    }
+    .engine-action-controls {
       display: flex;
       align-items: center;
       gap: 12px;
@@ -648,22 +708,28 @@ function renderHtml(state: HomeState): string {
       cursor: pointer;
       accent-color: #3794ff;
     }
-    .engine-pill {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
+    .advanced-tools-accordion {
       font-size: 12px;
-      font-weight: 600;
+      color: var(--vscode-descriptionForeground);
+      border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.15));
+      padding-top: 10px;
     }
-    .engine-pill.ninja {
-      background: rgba(78, 201, 176, 0.15);
-      color: #4ec9b0;
-      border: 1px solid rgba(78, 201, 176, 0.4);
+    .advanced-tools-accordion summary {
+      cursor: pointer;
+      user-select: none;
+      outline: none;
+      color: var(--vscode-descriptionForeground);
+      transition: color 0.15s;
     }
-    .engine-pill.legacy {
-      background: rgba(204, 167, 0, 0.15);
-      color: #cca700;
-      border: 1px solid rgba(204, 167, 0, 0.4);
+    .advanced-tools-accordion summary:hover {
+      color: var(--vscode-foreground);
+    }
+    .advanced-tools-content {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
     }
     .recent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 10px; margin-top: 10px; }
     .recent-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
@@ -680,8 +746,6 @@ function renderHtml(state: HomeState): string {
       .hero-panel { flex-direction: column; text-align: center; }
       .welcome-row { flex-direction: column; align-items: flex-start; gap: 12px; }
       .overview-grid, .tools-grid { grid-template-columns: 1fr; }
-      .installation-card { grid-template-columns: 1fr; }
-      .installation-card .actions { justify-content: flex-start; }
       .empty-state { grid-template-columns: 1fr; }
     }
   </style>
@@ -866,33 +930,57 @@ function renderHtml(state: HomeState): string {
         <section class="section">
           <div class="section-heading">
             <h2>LabWindows/CVI installation &amp; build engine</h2>
-            <span>Compiler, native IDE, discrete Ninja build and IntelliSense synchronization</span>
+            <span>Compiler, native IDE, discrete Ninja build and environment configuration</span>
           </div>
           <article class="card installation-card">
-            <div>
-              <div class="card-header">
-                <div class="tile-icon">CFG</div>
-                <div class="title-stack">
-                  <small>Selected installation</small>
-                  <strong>${installation}</strong>
+            <div class="installation-top-row">
+              <div class="installation-meta">
+                <div class="card-header">
+                  <div class="tile-icon">CFG</div>
+                  <div class="title-stack">
+                    <small>Selected installation</small>
+                    <strong>${installation}</strong>
+                  </div>
+                </div>
+                <div class="path">${compiler} · ${ide}</div>
+              </div>
+              <div class="installation-actions">
+                <button data-command="labwindowsCvi.configureInstallation">Select installation</button>
+                <button class="secondary" data-command="labwindowsCvi.checkPrerequisites" title="Run Environment Doctor to verify CVI, Ninja, GDB and C/C++ extension">Check prerequisites</button>
+              </div>
+            </div>
+
+            <div class="engine-banner">
+              <div class="engine-banner-content">
+                <div class="engine-badge-stack">
+                  <span class="engine-badge ${isNinja ? 'engine-badge-ninja' : 'engine-badge-legacy'}">
+                    ${isNinja ? '⚡ Ninja (Discrete Engine)' : '⚙️ Compile.exe (Monolithic Driver)'}
+                  </span>
+                  <span class="engine-subtitle">
+                    ${isNinja ? 'Fast discrete builds via Clang 3.3, Resource Compiler (rc.exe) and Cvilink' : 'Legacy NI batch build driver (Compile.exe)'}
+                  </span>
+                </div>
+                <div class="engine-action-controls">
+                  <label class="engine-toggle" title="Toggle active build engine">
+                    <input type="checkbox" id="toggleNinjaEngine" ${isNinja ? 'checked' : ''} />
+                    <span>Use Ninja</span>
+                  </label>
+                  <button class="secondary mini-btn" data-command="labwindowsCvi.toggleBuildEngine" title="Toggle between Ninja discrete build and Compile.exe driver">
+                    ${isNinja ? 'Switch to Compile.exe' : 'Switch to Ninja'}
+                  </button>
                 </div>
               </div>
-              <div class="path">${compiler} · ${ide}</div>
-              <div class="engine-switch-row">
-                <label class="engine-toggle" title="Switch between fast discrete Ninja builds and legacy Compile.exe driver">
-                  <input type="checkbox" id="toggleNinjaEngine" ${isNinja ? 'checked' : ''} />
-                  <span>Build engine: ${isNinja ? '<span class="engine-pill ninja">⚡ Ninja (Discrete)</span>' : '<span class="engine-pill legacy">⚙️ Compile.exe (Driver)</span>'}</span>
-                </label>
+            </div>
+
+            <details class="advanced-tools-accordion">
+              <summary>IntelliSense maintenance tools ▾</summary>
+              <div class="advanced-tools-content">
+                <span class="muted" style="margin-right: 6px;">C/C++ IntelliSense helpers:</span>
+                <button class="secondary mini-btn" data-command="labwindowsCvi.syncCppTools" title="Synchronize include paths and defines with Microsoft C/C++ extension">Sync IntelliSense</button>
+                <button class="secondary mini-btn" data-command="labwindowsCvi.diagnoseCppTools" title="Inspect C/C++ extension configuration and include paths">Diagnose</button>
+                <button class="secondary mini-btn" data-command="labwindowsCvi.repairCppToolsProvider" title="Re-register the custom CVI IntelliSense configuration provider">Repair provider</button>
               </div>
-            </div>
-            <div class="actions">
-              <button data-command="labwindowsCvi.configureInstallation">Select installation</button>
-              <button class="secondary" data-command="labwindowsCvi.toggleBuildEngine" title="Toggle between Ninja discrete build and Compile.exe driver">${isNinja ? 'Switch to Compile.exe' : 'Switch to Ninja'}</button>
-              <button class="secondary" data-command="labwindowsCvi.checkPrerequisites" title="Run Environment Doctor to verify CVI, Ninja, GDB and C/C++ extension">Check prerequisites</button>
-              <button class="secondary" data-command="labwindowsCvi.syncCppTools">Sync IntelliSense</button>
-              <button class="secondary" data-command="labwindowsCvi.diagnoseCppTools">Diagnose IntelliSense</button>
-              <button class="secondary" data-command="labwindowsCvi.repairCppToolsProvider">Repair provider</button>
-            </div>
+            </details>
           </article>
         </section>
       </div>

@@ -375,10 +375,12 @@ export class CviNinjaGenerator {
   ): void {
     const { installation, effectiveConfig, project, outputDir, finalTargetPath } = options;
     const is64 = effectiveConfig.is64Bit;
+    const isDebug = !effectiveConfig.isRelease;
     const clangExe = installation.clangExe ?? path.join(installation.root, 'bin', 'clang', '3.3', 'clang.exe');
     const rcExe = installation.rcExe ?? 'rc.exe';
     const cvilinkExe = installation.cvilinkExe ?? path.join(installation.root, 'bin', 'cvilink.exe');
     const sdkHeaders = installation.sdkHeaderPath ?? '';
+    const debugFlag = isDebug ? '-g' : '';
 
     // Defines for clang
     const defines = [
@@ -424,9 +426,10 @@ export class CviNinjaGenerator {
       `sdk_headers = ${sdkHeaders}`,
       `arch_cpu = ${is64 ? 'x86-64' : 'i386'}`,
       `cvi_defines = ${defines}`,
+      `debug_flag = ${debugFlag}`,
       '',
       'rule compile_c',
-      '  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots -cvi-file-encoding=ansi -fcvi-decorate-path-names -target-cpu $arch_cpu -std=c99 @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in',
+      '  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots -cvi-file-encoding=ansi -fcvi-decorate-path-names -target-cpu $arch_cpu $debug_flag -std=c99 @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in',
       '  description = CC $in',
       '  depfile = $out.d',
       '  deps = gcc',

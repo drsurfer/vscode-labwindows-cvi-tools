@@ -73,6 +73,8 @@ describe('CviNinjaGenerator Unit Tests', () => {
     assert.ok(ninjaContent.includes('rule link'), 'ninja must contain rule link');
     assert.ok(ninjaContent.includes('rule copy_target'), 'ninja must contain rule copy_target');
     assert.ok(ninjaContent.includes('deps = gcc'), 'ninja must declare deps = gcc for header tracking');
+    assert.ok(ninjaContent.includes('debug_flag = -g'), 'ninja must define debug_flag = -g in debug mode');
+    assert.ok(ninjaContent.includes('$debug_flag'), 'compile_c rule must pass $debug_flag to clang');
 
     const rcContent = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
     assert.ok(rcContent.includes('VS_VERSION_INFO VERSIONINFO'), 'RC must contain VS_VERSION_INFO');

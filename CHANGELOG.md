@@ -1,4 +1,19 @@
 # Changelog
+## [0.0.32] - 2026-11-17
+
+### Fixed
+- **Debugging & Breakpoint Support in Ninja Discrete Builds**:
+  - Fixed missing DWARF debug symbols when compiling with Ninja: Clang CC rule now passes `-g` during debug builds (`$debug_flag`), matching native CVI compiler behavior.
+  - Ensured all DWARF sections (`.db_info`, `.db_line`, `.db_abbv`, `.db_str`, etc.) are emitted into object files and converted to standard DWARF (`.debug_*`) via `objcopy.exe` on both intermediate and target executables.
+  - Resolved issue where VS Code breakpoints were ignored during native GDB debugging sessions of Ninja-compiled executables.
+
+### Improved
+- **Homepage Installation & Build Engine Section Redesign**:
+  - Restructured the section into a clean, fully responsive flex layout that never crushes or truncates installation paths regardless of panel width.
+  - Added dedicated **Build Engine Banner** with clear status badges (`⚡ Ninja (Discrete Engine)` vs `⚙️ Compile.exe (Monolithic Driver)`), subtitle description, toggle checkbox, and toggle button.
+  - Collapsed secondary C/C++ extension IntelliSense tools (`Sync IntelliSense`, `Diagnose`, `Repair provider`) into an accordion (`IntelliSense maintenance tools ▾`) to eliminate visual clutter and avoid user confusion.
+
+
 ## [0.0.31] - 2026-11-17
 
 ### Added

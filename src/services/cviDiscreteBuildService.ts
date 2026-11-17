@@ -205,9 +205,15 @@ export class CviDiscreteBuildService {
       }
 
       // If debug target, inject DWARF symbols for GDB
-      if (!isRelease && project.targetType !== 'Static Library' && fs.existsSync(normTarget)) {
-        this.output.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
-        await this.gdbService.enableDwarfSymbols(normTarget);
+      if (!isRelease && project.targetType !== 'Static Library') {
+        const intermediateTarget = path.join(outputDir, path.basename(normTarget));
+        if (fs.existsSync(intermediateTarget)) {
+          await this.gdbService.enableDwarfSymbols(intermediateTarget);
+        }
+        if (fs.existsSync(normTarget)) {
+          this.output.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
+          await this.gdbService.enableDwarfSymbols(normTarget);
+        }
       }
 
       this.output.appendLine(`  [OK] ${item.name} built successfully.`);
