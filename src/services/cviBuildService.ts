@@ -536,9 +536,13 @@ export class CviBuildService {
       return;
     }
 
-    const installation = await this.requireCompiler();
-    if (!installation?.compileExe) {
-      return;
+    const useNinja = this.buildEngine === 'ninja' && Boolean(this.discreteBuilds);
+    let installation = undefined;
+    if (!useNinja) {
+      installation = await this.requireCompiler();
+      if (!installation?.compileExe) {
+        return;
+      }
     }
 
     // Save the original state to restore it at the end
@@ -548,7 +552,7 @@ export class CviBuildService {
 
     this.output.show(true);
     this.output.appendLine('='.repeat(80));
-    this.output.appendLine(` CVI BATCH BUILD | ${ref.name}`);
+    this.output.appendLine(` CVI BATCH BUILD (${useNinja ? 'NINJA' : 'COMPILE.EXE'}) | ${ref.name}`);
     this.output.appendLine('='.repeat(80));
     this.output.appendLine('');
 
@@ -578,7 +582,12 @@ export class CviBuildService {
             const customValue = item.isCustom ? item.customName : '';
             await vscode.workspace.getConfiguration('labwindowsCvi').update('customBuildConfiguration', customValue, vscode.ConfigurationTarget.Workspace);
             
-            const ok = await this.executeBuild(actionChoice.rebuild, ref, installation, progress);
+            let ok = false;
+            if (useNinja && this.discreteBuilds) {
+              ok = await this.discreteBuilds.build(actionChoice.rebuild, ref);
+            } else if (installation) {
+              ok = await this.executeBuild(actionChoice.rebuild, ref, installation, progress);
+            }
             if (!ok) {
               this.output.appendLine(`\n[CVI] !!! Batch Build aborted: failed on ${configLabel} !!!`);
               vscode.window.showErrorMessage(`LabWindows/CVI: Batch Build failed on ${configLabel} configuration.`);

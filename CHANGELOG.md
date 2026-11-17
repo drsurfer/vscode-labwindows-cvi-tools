@@ -1,4 +1,22 @@
 # Changelog
+## [0.0.33] - 2026-11-17
+
+### Added & Improved
+- **Batch Build with Ninja Engine Support**:
+  - `Batch Build...` now strictly honors the active `labwindowsCvi.buildEngine` setting (`ninja` vs `compileDriver`).
+  - When Ninja is selected, each configuration in the batch is sequentially generated and compiled with discrete Ninja builds without requiring `Compile.exe`.
+  - Progress reporting and output channels now clearly display `(NINJA)` or `(COMPILE.EXE)` during batch operations.
+- **Static Library (`.lib`) Discrete Ninja Builds**:
+  - Implemented tailored response files for `Static Library` targets: automatically omits Windows RC compilation and manifest embedding (unsupported in static libs).
+  - Emits minimal, clean `cvilink` command line (`-nologo`, `-out:`, `-arch:`, `-in:<obj>`), preventing linker warnings or errors.
+- **Dynamic Link Library (`.dll`) Discrete Ninja Builds**:
+  - Configures official CVI entry points for DLL targets (`_CVIDllMainStartupCodeForDebugging@12` / `_CVIDllMainStartupCode@12` for 32-bit; `CVIDllMainStartupCodeForDebugging` / `CVIDllMainStartupCode` for 64-bit).
+  - Automatically produces the import library (`.lib`) alongside the `.dll` via `-implib:` directive and registers it in `build.ninja`.
+  - Uses Windows PE standard manifest resource ID `2` for DLLs (`2 24 "manifest.xml"`).
+- **Manifest & Custom Icon Handling**:
+  - Respects `Manifest Embed` setting from `.prj`: omits manifest resource when set to `false`, and uses custom `Manifest Path` when specified.
+  - Honors custom `Icon File` from project settings and embeds it as resource ID `2 ICON`.
+
 ## [0.0.32] - 2026-11-17
 
 ### Fixed

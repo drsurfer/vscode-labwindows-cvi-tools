@@ -152,12 +152,17 @@ export class CviDiscreteBuildService {
       const customRcPath = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customRcPath', '').trim() || undefined;
       const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, isCustom ? customConfig : mode);
       const embedProjectUirs = Boolean(targetSettings.embedProjectUirs);
+      const iconFile = targetSettings.iconFile && fs.existsSync(targetSettings.iconFile) ? targetSettings.iconFile : undefined;
+      const manifestEmbed = targetSettings.manifestEmbed !== false;
+      const manifestPath = targetSettings.manifestPath && fs.existsSync(targetSettings.manifestPath) ? targetSettings.manifestPath : undefined;
 
       this.output.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);
       this.output.appendLine(`  Target Path  : ${normTarget}`);
       this.output.appendLine(`  Output Dir   : ${outputDir}`);
       this.output.appendLine(`  Target Type  : ${project.targetType}`);
       this.output.appendLine(`  Embed UIRs   : ${embedProjectUirs ? 'Yes' : 'No'}`);
+      this.output.appendLine(`  Embed Manifest: ${manifestEmbed ? (manifestPath ? `Yes (${path.basename(manifestPath)})` : 'Yes (Default)') : 'No'}`);
+      this.output.appendLine(`  Icon File    : ${iconFile ? path.basename(iconFile) : (project.targetType === 'Executable' ? 'Default' : 'None')}`);
       this.output.appendLine('');
 
       // Generate Ninja files
@@ -180,7 +185,10 @@ export class CviDiscreteBuildService {
           preBuildActions: nativeActions ? undefined : settings.preBuildActions,
           customBuildActions: nativeActions ? undefined : settings.customBuildActions,
           postBuildActions: nativeActions ? undefined : settings.postBuildActions,
-          embedProjectUirs
+          embedProjectUirs,
+          iconFile,
+          manifestEmbed,
+          manifestPath
         });
       } catch (err: any) {
         this.output.appendLine(`[X] Ninja generation failed for ${item.name}: ${err?.message || err}`);

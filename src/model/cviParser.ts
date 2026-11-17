@@ -919,16 +919,18 @@ export class CviParser {
     const signing = document.getSection('Signing Info') ?? new IniSection('Signing Info', []);
     const versionValue = (key: string): string => unquote(config.get(`${key} Ex`)) ?? unquote(config.get(key)) ?? '';
     const outputKey = `Executable File_${configSuffix(mode)}`;
+    const manifestInfoSec = document.getSection('Manifest Info');
+    const manifestEmbedRaw = config.get('Manifest Embed') ?? manifestInfoSec?.get('Embed');
     return {
       targetType: unquote(header.get('Target Type')) ?? 'Executable',
       outputPath: resolveStoredPath(createExecutable, outputKey),
       applicationTitle: unquote(config.get('Application Title')) ?? '',
-      iconFile: resolveStoredPath(config, 'Icon File'),
+      iconFile: resolveStoredPath(config, 'Icon File') || resolveStoredPath(createExecutable, 'Icon File') || '',
       runtimeSupport: unquote(config.get('Runtime Support')) ?? 'Full Runtime Support',
       runtimeBinding: unquote(config.get('Runtime Binding')) ?? 'Shared',
       generateSourceDocumentation: unquote(config.get('Generate Source Documentation')) ?? 'None',
-      manifestEmbed: parseBoolean(config.get('Manifest Embed')),
-      manifestPath: resolveStoredPath(config, 'Manifest Path'),
+      manifestEmbed: parseBoolean(manifestEmbedRaw, false),
+      manifestPath: resolveStoredPath(config, 'Manifest Path') || (manifestInfoSec ? resolveStoredPath(manifestInfoSec, 'Path') : '') || '',
       embedProjectUirs: parseBoolean(config.get('Embed Project .UIRs')) || parseBoolean(createExecutable.get('Embed Project .UIRs')),
       generateMapFile: parseBoolean(config.get('Generate Map File')),
       createConsoleApplication: parseBoolean(config.get('Create Console Application')),

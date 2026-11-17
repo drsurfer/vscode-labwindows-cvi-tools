@@ -188,4 +188,166 @@ describe('CviNinjaGenerator Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
+
+  test('generates static library without RC and with clean link options', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+
+    const project = parser.parseProject(testPrjPath);
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_lib_test_'));
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'test_new_prj',
+      relativePath: 'test_new_prj.prj',
+      absolutePath: testPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    const result = generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'out.lib'),
+      targetType: 'Static Library'
+    });
+
+    assert.ok(fs.existsSync(result.ninjaFile), 'build.ninja must be generated');
+    assert.strictEqual(fs.existsSync(path.join(tempDir, 'resources.in.rc')), false, 'resources.in.rc must NOT be generated for static lib');
+    assert.strictEqual(fs.existsSync(path.join(tempDir, 'manifest.xml')), false, 'manifest.xml must NOT be generated for static lib');
+
+    const ninjaContent = fs.readFileSync(result.ninjaFile, 'utf-8');
+    assert.ok(!ninjaContent.includes('rule compile_rc'), 'ninja must NOT contain rule compile_rc for static lib');
+    assert.ok(!ninjaContent.includes('resources.res'), 'ninja must NOT link resources.res for static lib');
+
+    const linkContent = fs.readFileSync(path.join(tempDir, 'link_options.txt'), 'utf-8');
+    assert.ok(linkContent.includes('-nologo'), 'link options must have -nologo');
+    assert.ok(linkContent.includes('-out:'), 'link options must have -out:');
+    assert.ok(linkContent.includes('-arch:x86'), 'link options must have -arch:x86');
+    assert.ok(!linkContent.includes('-entry:'), 'static lib must not specify an entry point');
+    assert.ok(!linkContent.includes('-res:'), 'static lib must not link resources');
+    assert.ok(!linkContent.includes('-more:'), 'static lib must not include runtime libraries');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('generates dynamic link library with correct DLL entry point and implib', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+
+    const project = parser.parseProject(testPrjPath);
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_dll_test_'));
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'test_new_prj',
+      relativePath: 'test_new_prj.prj',
+      absolutePath: testPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    const result = generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'out.dll'),
+      targetType: 'Dynamic Link Library',
+      manifestEmbed: true
+    });
+
+    assert.ok(fs.existsSync(result.ninjaFile), 'build.ninja must be generated');
+    const linkContent = fs.readFileSync(path.join(tempDir, 'link_options.txt'), 'utf-8');
+    assert.ok(linkContent.includes('-entry:_CVIDllMainStartupCodeForDebugging@12'), 'DLL 32-bit debug must use _CVIDllMainStartupCodeForDebugging@12');
+    assert.ok(linkContent.includes('-implib:'), 'DLL link options must contain -implib');
+
+    const rcContent = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
+    assert.ok(rcContent.includes('2 24 "') && rcContent.includes('manifest.xml'), 'DLL manifest resource ID must be 2');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('honors manifestEmbed = false and custom iconFile', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+
+    const project = parser.parseProject(testPrjPath);
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_manifest_icon_test_'));
+    const dummyIco = path.join(tempDir, 'custom.ico');
+    fs.writeFileSync(dummyIco, 'ico');
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'test_new_prj',
+      relativePath: 'test_new_prj.prj',
+      absolutePath: testPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'out.exe'),
+      manifestEmbed: false,
+      iconFile: dummyIco
+    });
+
+    const rcContent = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
+    assert.ok(!rcContent.includes('24 "manifest.xml"'), 'manifest must not be embedded when manifestEmbed is false');
+    assert.ok(rcContent.includes('custom.ico'), 'custom icon must be referenced in RC');
+    assert.strictEqual(fs.existsSync(path.join(tempDir, 'manifest.xml')), false, 'manifest.xml should not be generated when embed is false');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
 });

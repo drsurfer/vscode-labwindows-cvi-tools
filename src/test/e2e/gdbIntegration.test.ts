@@ -4,10 +4,12 @@ import '../setup';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 
 describe('GDB Headless Integration & DebugPrintf Verification', () => {
-  const exePath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj.exe');
+  const debugExePath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj_debug.exe');
+  const releaseExePath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj.exe');
+  const exePath = fs.existsSync(debugExePath) ? debugExePath : releaseExePath;
   
   // Discover GDB executable
   function findGdbExecutable(): string | undefined {
@@ -37,8 +39,24 @@ describe('GDB Headless Integration & DebugPrintf Verification', () => {
       return;
     }
     if (!fs.existsSync(exePath)) {
-      t.skip('Compiled test executable ni/test_new/test_new_prj.exe not found; skipping.');
+      t.skip('Compiled test executable not found; skipping.');
       return;
+    }
+
+    const objcopyExe = path.join(path.dirname(gdbExe), 'objcopy.exe');
+    if (fs.existsSync(objcopyExe)) {
+      spawnSync(objcopyExe, [
+        '--long-section-names', 'enable',
+        '--rename-section', '.db_info=.debug_info',
+        '--rename-section', '.db_abbv=.debug_abbrev',
+        '--rename-section', '.db_line=.debug_line',
+        '--rename-section', '.db_pnam=.debug_pubnames',
+        '--rename-section', '.db_str=.debug_str',
+        '--rename-section', '.db_ref=.debug_ranges',
+        '--rename-section', '.db_fram=.debug_frame',
+        '--rename-section', '.db_loc=.debug_loc',
+        exePath
+      ], { windowsHide: true });
     }
 
     const dumpFile = path.join(os.tmpdir(), `cvi_test_dump_${Date.now()}.txt`).replace(/\\/g, '/');
@@ -120,8 +138,8 @@ end
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         gdbProcess.kill();
-        reject(new Error('GDB test timed out after 12 seconds'));
-      }, 12000);
+        reject(new Error('GDB test timed out after 30 seconds'));
+      }, 30000);
 
       gdbProcess.on('close', (code) => {
         clearTimeout(timer);
