@@ -1,4 +1,15 @@
 # Changelog
+## [0.0.34] - 2026-11-17
+
+### Fixed & Improved
+- **LabWindows/CVI IDE Tree Synchronization for Moved and Added Files**:
+  - Resolved synchronization issue where files moved via drag-and-drop or context actions inside VS Code remained at the root level when reopening the project in the native LabWindows/CVI IDE.
+  - Native CVI requires each `[File xxxx]` section to maintain a numeric `Folder Id = <n>` referencing the matching entry in `[Folders]`.
+  - Added centralized handling to set `Folder Id = <n>` on file addition (`addFilesToProject`), move (`moveFilesToFolderInProject`), and reordering (`moveFileBefore`).
+  - Added full support for nested logical folder hierarchies (e.g. `Include Files/Config`) with compliant generation of `Folder <id>`, `FolderEx <id>` (basename), and `FolderEx <id> Parent = <parent_id>` in `[Folders]`.
+  - Properly removes `Folder Id` and sets `Folder = "Not In A Folder"` when files are moved back to project root, matching native CVI specifications.
+  - Automatically updates `Folder Id` references when folders are reordered or removed via `rewriteFoldersSection`.
+
 ## [0.0.33] - 2026-11-17
 
 ### Added & Improved

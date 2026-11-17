@@ -869,16 +869,28 @@ export class CviParser {
       throw new Error(`Invalid CVI project: missing [Project Header] in ${projectPath}`);
     }
 
+    const foldersSection = document.getSection('Folders');
     const files = document.sections
       .filter((section) => /^File \d{4}$/i.test(section.name))
       .map((section): CviProjectFile => {
         const id = Number(section.name.match(/\d{4}/)?.[0] ?? section.get('Res Id') ?? '0');
         const resolved = resolveProjectFilePath(projectPath, section);
+        const rawFolder = unquote(section.get('Folder'));
+        const rawFolderId = section.get('Folder Id');
+        const folderId = rawFolderId !== undefined && /^\d+$/.test(rawFolderId.trim()) ? Number(rawFolderId.trim()) : undefined;
+        let resolvedFolder = (!rawFolder || rawFolder === 'Not In A Folder') ? '' : rawFolder;
+        if (!resolvedFolder && folderId !== undefined && foldersSection) {
+          const fromFolders = unquote(foldersSection.get(`Folder ${folderId}`));
+          if (fromFolders) {
+            resolvedFolder = fromFolders;
+          }
+        }
         return {
           sectionName: section.name,
           id,
           type: unquote(section.get('File Type')) ?? 'Other',
-          folder: (!unquote(section.get('Folder')) || unquote(section.get('Folder')) === 'Not In A Folder') ? '' : unquote(section.get('Folder'))!,
+          folder: resolvedFolder,
+          folderId,
           relativePath: resolved.relativePath,
           absolutePath: resolved.absolutePath,
           excluded: parseBoolean(section.get('Exclude')),
@@ -887,8 +899,6 @@ export class CviParser {
         };
       })
       .sort((a, b) => a.id - b.id);
-
-    const foldersSection = document.getSection('Folders');
     const folders = foldersSection
       ? foldersSection.entries()
         .filter(({ key }) => /^Folder \d+$/i.test(key))
@@ -2032,12 +2042,9 @@ export class CviParser {
         section.set('Compile Into Object File', 'False');
       }
       section.set('Project Flags', '0');
-      section.set('Folder', quote(folder ? folder : 'Not In A Folder'));
+      this.setFileFolder(section, document, folder);
       section.lines.push('');
       document.addSection(section, 'Folders');
-      if (folder) {
-        this.ensureProjectFolder(document, folder);
-      }
       existingFiles.push(normalized);
       nextId += 1;
       added += 1;
@@ -2085,16 +2092,30 @@ export class CviParser {
     }
 
     const document = IniDocument.parse(readText(projectPath));
-    for (const section of document.sections.filter((candidate) => /^File \d{4}$/i.test(candidate.name))) {
-      const current = normalizeLogicalFolder(unquote(section.get('Folder')) ?? '');
-      if (isSameOrDescendantFolder(current, oldNormalized)) {
-        section.set('Folder', quote(replaceFolderPrefix(current, oldNormalized, newNormalized)));
+    const foldersSection = document.ensureSection('Folders', 'Custom Build Configs');
+
+    for (const { key, value } of foldersSection.entries()) {
+      const match = key.match(/^Folder (\d+)$/i);
+      if (match) {
+        const id = match[1];
+        const currentPath = normalizeLogicalFolder(unquote(value) ?? '');
+        if (isSameOrDescendantFolder(currentPath, oldNormalized)) {
+          const updatedPath = replaceFolderPrefix(currentPath, oldNormalized, newNormalized);
+          foldersSection.set(`Folder ${id}`, quote(updatedPath));
+          const newBasename = updatedPath.includes('/') ? updatedPath.slice(updatedPath.lastIndexOf('/') + 1) : updatedPath;
+          foldersSection.set(`FolderEx ${id}`, quote(newBasename));
+        }
       }
     }
 
-    this.rewriteDeclaredFolders(document, (folder) => isSameOrDescendantFolder(folder, oldNormalized)
-      ? replaceFolderPrefix(folder, oldNormalized, newNormalized)
-      : folder);
+    for (const section of document.sections.filter((candidate) => /^File \d{4}$/i.test(candidate.name))) {
+      const current = normalizeLogicalFolder(unquote(section.get('Folder')) ?? '');
+      if (isSameOrDescendantFolder(current, oldNormalized)) {
+        const updatedPath = replaceFolderPrefix(current, oldNormalized, newNormalized);
+        section.set('Folder', quote(updatedPath));
+      }
+    }
+
     this.ensureProjectFolder(document, newNormalized);
     writeText(projectPath, document.toString());
   }
@@ -2116,20 +2137,18 @@ export class CviParser {
         document.removeSection(section.name);
       } else {
         const suffix = current.slice(normalized.length).replace(/^\/+/, '');
-        section.set('Folder', quote([parentFolder, suffix].filter(Boolean).join('/')));
+        const target = [parentFolder, suffix].filter(Boolean).join('/');
+        this.setFileFolder(section, document, target);
       }
     }
 
-    this.rewriteDeclaredFolders(document, (declared) => {
-      if (!isSameOrDescendantFolder(declared, normalized)) {
-        return declared;
-      }
-      if (removeFileReferences) {
-        return undefined;
-      }
-      const suffix = declared.slice(normalized.length).replace(/^\/+/, '');
-      return [parentFolder, suffix].filter(Boolean).join('/') || undefined;
-    });
+    const foldersSection = document.ensureSection('Folders', 'Custom Build Configs');
+    const existing = foldersSection.entries()
+      .filter(({ key }) => /^Folder \d+$/i.test(key))
+      .map(({ value }) => normalizeLogicalFolder(unquote(value) ?? ''))
+      .filter((f) => !isSameOrDescendantFolder(f, normalized));
+
+    this.rewriteFoldersSection(document, foldersSection, existing);
 
     const header = document.getSection('Project Header');
     if (header) {
@@ -2255,16 +2274,14 @@ export class CviParser {
       }
       const rawCurrent = unquote(section.get('Folder'));
       const currentFolder = (!rawCurrent || rawCurrent === 'Not In A Folder') ? '' : normalizeLogicalFolder(rawCurrent);
-      if (currentFolder.toLowerCase() === normalizedFolder.toLowerCase()) {
+      const rawFolderId = section.get('Folder Id');
+      if (currentFolder.toLowerCase() === normalizedFolder.toLowerCase() && (normalizedFolder ? rawFolderId !== undefined : rawFolderId === undefined)) {
         continue;
       }
-      section.set('Folder', quote(normalizedFolder ? normalizedFolder : 'Not In A Folder'));
+      this.setFileFolder(section, document, normalizedFolder);
       moved += 1;
     }
 
-    if (moved > 0 && normalizedFolder) {
-      this.ensureProjectFolder(document, normalizedFolder);
-    }
     if (moved > 0) {
       writeText(projectPath, document.toString());
     }
@@ -2280,11 +2297,7 @@ export class CviParser {
     }
     const section = fileSections[sectionIndex];
     if (targetFolder !== undefined) {
-      const normalizedTarget = normalizeLogicalFolder(targetFolder);
-      section.set('Folder', quote(normalizedTarget ? normalizedTarget : 'Not In A Folder'));
-      if (normalizedTarget) {
-        this.ensureProjectFolder(document, normalizedTarget);
-      }
+      this.setFileFolder(section, document, targetFolder);
     }
     fileSections.splice(sectionIndex, 1);
     const targetIndex = targetSectionName
@@ -2378,7 +2391,7 @@ export class CviParser {
     } else {
       existing.push(normalized);
     }
-    this.rewriteFoldersSection(foldersSection, existing);
+    this.rewriteFoldersSection(document, foldersSection, existing);
     writeText(projectPath, document.toString());
     return true;
   }
@@ -2401,7 +2414,7 @@ export class CviParser {
     const temp = existing[idx - 1];
     existing[idx - 1] = existing[idx];
     existing[idx] = temp;
-    this.rewriteFoldersSection(foldersSection, existing);
+    this.rewriteFoldersSection(document, foldersSection, existing);
     writeText(projectPath, document.toString());
     return true;
   }
@@ -2424,16 +2437,49 @@ export class CviParser {
     const temp = existing[idx + 1];
     existing[idx + 1] = existing[idx];
     existing[idx] = temp;
-    this.rewriteFoldersSection(foldersSection, existing);
+    this.rewriteFoldersSection(document, foldersSection, existing);
     writeText(projectPath, document.toString());
     return true;
   }
 
-  private rewriteFoldersSection(foldersSection: IniSection, folders: string[]): void {
-    const preserved = foldersSection.entries().filter(({ key }) => !/^Folder \d+$/i.test(key));
+  private rewriteFoldersSection(document: IniDocument, foldersSection: IniSection, folders: string[]): void {
+    const preserved = foldersSection.entries().filter(
+      ({ key }) => !/^Folder \d+$/i.test(key) && !/^FolderEx \d+/i.test(key)
+    );
     foldersSection.deleteMatching(/^Folder \d+$/i);
+    foldersSection.deleteMatching(/^FolderEx \d+/i);
     preserved.forEach(({ key, value }) => foldersSection.set(key, value));
-    folders.forEach((folder, index) => foldersSection.set(`Folder ${index}`, quote(folder)));
+
+    const pathToId = new Map<string, number>();
+    folders.forEach((folder, index) => {
+      pathToId.set(folder.toLowerCase(), index);
+      const basename = folder.includes('/') ? folder.slice(folder.lastIndexOf('/') + 1) : folder;
+      foldersSection.set(`Folder ${index}`, quote(folder));
+      foldersSection.set(`FolderEx ${index}`, quote(basename));
+    });
+
+    folders.forEach((folder, index) => {
+      if (folder.includes('/')) {
+        const parentPath = folder.slice(0, folder.lastIndexOf('/')).toLowerCase();
+        const parentId = pathToId.get(parentPath);
+        if (parentId !== undefined) {
+          foldersSection.set(`FolderEx ${index} Parent`, String(parentId));
+        }
+      }
+    });
+
+    for (const section of document.sections.filter((s) => /^File \d{4}$/i.test(s.name))) {
+      const rawFolder = unquote(section.get('Folder'));
+      const normFolder = (!rawFolder || rawFolder === 'Not In A Folder') ? '' : normalizeLogicalFolder(rawFolder);
+      if (normFolder) {
+        const newId = pathToId.get(normFolder.toLowerCase());
+        if (newId !== undefined) {
+          section.set('Folder Id', String(newId));
+        }
+      } else {
+        section.deleteMatching(/^Folder Id$/i);
+      }
+    }
   }
 
   private resequenceFileSections(document: IniDocument, fileSections: IniSection[]): void {
@@ -2483,15 +2529,70 @@ export class CviParser {
     return projectPath;
   }
 
-  private ensureProjectFolder(document: IniDocument, folder: string): void {
-    const folders = document.ensureSection('Folders', 'Custom Build Configs');
-    const entries = folders.entries().filter(({ key }) => /^Folder \d+$/i.test(key));
-    if (entries.some(({ value }) => (unquote(value) ?? '').toLowerCase() === folder.toLowerCase())) {
-      return;
+  private findFolderIdByPath(foldersSection: IniSection, folderPath: string): number | undefined {
+    const norm = normalizeLogicalFolder(folderPath).toLowerCase();
+    for (const { key, value } of foldersSection.entries()) {
+      const match = key.match(/^Folder (\d+)$/i);
+      if (match) {
+        const pathValue = normalizeLogicalFolder(unquote(value) ?? '').toLowerCase();
+        if (pathValue === norm) {
+          return Number(match[1]);
+        }
+      }
     }
-    folders.set(`Folder ${entries.length}`, quote(folder));
+    return undefined;
   }
 
+  private ensureProjectFolder(document: IniDocument, folder: string): number {
+    const normalized = normalizeLogicalFolder(folder);
+    if (!normalized) {
+      throw new Error('A non-empty CVI folder name is required.');
+    }
+    const foldersSection = document.ensureSection('Folders', 'Custom Build Configs');
+    const existingId = this.findFolderIdByPath(foldersSection, normalized);
+    if (existingId !== undefined) {
+      return existingId;
+    }
+
+    let parentId: number | undefined;
+    if (normalized.includes('/')) {
+      const parentPath = normalized.slice(0, normalized.lastIndexOf('/'));
+      parentId = this.ensureProjectFolder(document, parentPath);
+    }
+
+    const existingIds = foldersSection.entries()
+      .filter(({ key }) => /^Folder \d+$/i.test(key))
+      .map(({ key }) => Number(key.match(/\d+/)?.[0] ?? '0'));
+    const nextId = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0;
+
+    const basename = normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized;
+    foldersSection.set(`Folder ${nextId}`, quote(normalized));
+    foldersSection.set(`FolderEx ${nextId}`, quote(basename));
+    if (parentId !== undefined) {
+      foldersSection.set(`FolderEx ${nextId} Parent`, String(parentId));
+    }
+
+    const lower = normalized.toLowerCase();
+    if (lower === 'source files') foldersSection.deleteMatching(/^Source Files Folder Not Added Yet$/i);
+    if (lower === 'include files') foldersSection.deleteMatching(/^Include Files Folder Not Added Yet$/i);
+    if (lower === 'user interface files') foldersSection.deleteMatching(/^User Interface Files Folder Not Added Yet$/i);
+    if (lower === 'library files') foldersSection.deleteMatching(/^Library Files Folder Not Added Yet$/i);
+    if (lower === 'instrument files') foldersSection.deleteMatching(/^Instrument Files Folder Not Added Yet$/i);
+
+    return nextId;
+  }
+
+  private setFileFolder(fileSection: IniSection, document: IniDocument, folderPath: string | undefined): void {
+    const normalized = folderPath ? normalizeLogicalFolder(folderPath) : '';
+    if (normalized && normalized.toLowerCase() !== 'not in a folder') {
+      const folderId = this.ensureProjectFolder(document, normalized);
+      fileSection.set('Folder', quote(normalized));
+      fileSection.set('Folder Id', String(folderId));
+    } else {
+      fileSection.set('Folder', quote('Not In A Folder'));
+      fileSection.delete('Folder Id');
+    }
+  }
 
   private requireProjectFileSection(projectPath: string, sectionName: string): { document: IniDocument; section: IniSection } {
     const document = IniDocument.parse(readText(projectPath));
@@ -2500,19 +2601,6 @@ export class CviParser {
       throw new Error(`CVI project file entry not found: ${sectionName}`);
     }
     return { document, section };
-  }
-
-  private rewriteDeclaredFolders(document: IniDocument, mapFolder: (folder: string) => string | undefined): void {
-    const folders = document.ensureSection('Folders', 'Custom Build Configs');
-    const preserved = folders.entries().filter(({ key }) => !/^Folder \d+$/i.test(key));
-    const mapped = folders.entries()
-      .filter(({ key }) => /^Folder \d+$/i.test(key))
-      .map(({ value }) => mapFolder(normalizeLogicalFolder(unquote(value) ?? '')))
-      .filter((folder): folder is string => Boolean(folder))
-      .filter((folder, index, all) => all.findIndex((candidate) => candidate.toLowerCase() === folder.toLowerCase()) === index);
-    folders.lines = preserved.map(({ key, value }) => `${key} = ${value}`);
-    mapped.forEach((folder, index) => folders.set(`Folder ${index}`, quote(folder)));
-    folders.lines.push('');
   }
 
   private createMinimalWorkspaceText(workspacePath: string, projectFileName: string, cviDir: string | undefined, version: number): string {

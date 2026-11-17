@@ -37,6 +37,7 @@ export interface CviProjectFile {
   id: number;
   type: string;
   folder: string;
+  folderId?: number;
   relativePath?: string;
   absolutePath: string;
   excluded: boolean;

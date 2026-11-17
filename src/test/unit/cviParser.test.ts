@@ -36,4 +36,127 @@ describe('CviParser Unit Tests', () => {
     assert.ok(targetDebug64, 'Debug64 target path should be defined');
     assert.ok(targetDebug64.endsWith('.exe'), 'Debug64 target should end with .exe');
   });
+
+  test('moveFilesToFolderInProject assigns correct Folder Id and generates FolderEx hierarchy', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+    const tempDir = fs.mkdtempSync(path.join(path.dirname(testPrjPath), '.test_tmp_'));
+    const tempPrj = path.join(tempDir, 'test.prj');
+    fs.copyFileSync(testPrjPath, tempPrj);
+
+    try {
+      // Move File 0001 into a nested folder 'Include Files/Config'
+      const moved = parser.moveFilesToFolderInProject(tempPrj, ['File 0001'], 'Include Files/Config');
+      assert.strictEqual(moved, 1, 'Should have moved 1 file');
+
+      const content = fs.readFileSync(tempPrj, 'utf8');
+      assert.ok(content.includes('Folder = "Include Files/Config"'), 'File 0001 should have Folder set');
+      assert.ok(content.includes('Folder Id = '), 'File 0001 must have Folder Id set');
+
+      // Verify the assigned Folder Id matches the index in [Folders]
+      const folderIdMatch = content.match(/\[File 0001\][\s\S]*?Folder Id\s*=\s*(\d+)/i);
+      assert.ok(folderIdMatch, 'Must find Folder Id on File 0001');
+      const folderId = folderIdMatch[1];
+
+      // Verify [Folders] has Folder <id> = "Include Files/Config"
+      const folderMatch = content.match(new RegExp(`Folder ${folderId}\\s*=\\s*"Include Files/Config"`, 'i'));
+      assert.ok(folderMatch, `[Folders] must contain Folder ${folderId} = "Include Files/Config"`);
+
+      // Verify FolderEx <id> = "Config"
+      const folderExMatch = content.match(new RegExp(`FolderEx ${folderId}\\s*=\\s*"Config"`, 'i'));
+      assert.ok(folderExMatch, `[Folders] must contain FolderEx ${folderId} = "Config"`);
+
+      // Verify FolderEx <id> Parent exists and points to "Include Files"
+      const parentMatch = content.match(new RegExp(`FolderEx ${folderId} Parent\\s*=\\s*(\\d+)`, 'i'));
+      assert.ok(parentMatch, 'Nested folder must have FolderEx Parent');
+      const parentId = parentMatch[1];
+      const parentFolderMatch = content.match(new RegExp(`Folder ${parentId}\\s*=\\s*"Include Files"`, 'i'));
+      assert.ok(parentFolderMatch, `Parent folder ID must point to "Include Files"`);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('moveFilesToFolderInProject to root removes Folder Id and sets Not In A Folder', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+    const tempDir = fs.mkdtempSync(path.join(path.dirname(testPrjPath), '.test_tmp_'));
+    const tempPrj = path.join(tempDir, 'test.prj');
+    fs.copyFileSync(testPrjPath, tempPrj);
+
+    try {
+      // First move to a folder
+      parser.moveFilesToFolderInProject(tempPrj, ['File 0001'], 'Source Files');
+      let content = fs.readFileSync(tempPrj, 'utf8');
+      assert.ok(content.includes('Folder = "Source Files"'));
+      assert.ok(/\[File 0001\][\s\S]*?Folder Id\s*=/i.test(content));
+
+      // Now move to root
+      const moved = parser.moveFilesToFolderInProject(tempPrj, ['File 0001'], '');
+      assert.strictEqual(moved, 1);
+
+      content = fs.readFileSync(tempPrj, 'utf8');
+      const file1SectionMatch = content.match(/\[File 0001\][^[]*/i);
+      const file1Section = file1SectionMatch ? file1SectionMatch[0] : '';
+      assert.ok(file1Section.includes('Folder = "Not In A Folder"'), 'Root file should have Folder = "Not In A Folder"');
+      assert.strictEqual(/Folder Id\s*=/i.test(file1Section), false, 'Root file must NOT have Folder Id');
+
+      // Also verify via parseProject
+      const parsedPrj = parser.parseProject(tempPrj);
+      const file1 = parsedPrj.files.find(f => f.sectionName === 'File 0001');
+      assert.strictEqual(file1?.folder, '');
+      assert.strictEqual(file1?.folderId, undefined);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('addFilesToProject sets Folder Id when folder is provided and omits it at root', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+    const tempDir = fs.mkdtempSync(path.join(path.dirname(testPrjPath), '.test_tmp_'));
+    const tempPrj = path.join(tempDir, 'test.prj');
+    fs.copyFileSync(testPrjPath, tempPrj);
+
+    try {
+      const dummyFile1 = path.join(tempDir, 'dummy_folder.h');
+      const dummyFile2 = path.join(tempDir, 'dummy_root.h');
+      fs.writeFileSync(dummyFile1, '// header 1');
+      fs.writeFileSync(dummyFile2, '// header 2');
+
+      // Add dummyFile1 into 'Headers/Special'
+      parser.addFilesToProject(tempPrj, [dummyFile1], 'Headers/Special');
+      // Add dummyFile2 into root
+      parser.addFilesToProject(tempPrj, [dummyFile2], '');
+
+      const content = fs.readFileSync(tempPrj, 'utf8');
+
+      // Check dummyFile1 has Folder and Folder Id
+      assert.ok(content.includes('Folder = "Headers/Special"'));
+      const dummy1SectionMatch = content.match(/\[File \d+\][^[]*?dummy_folder\.h[^[]*/i);
+      const dummy1Section = dummy1SectionMatch ? dummy1SectionMatch[0] : '';
+      assert.ok(/Folder Id\s*=\s*\d+/i.test(dummy1Section), 'dummy_folder.h section must have Folder Id');
+
+      // Check dummyFile2 has Folder = "Not In A Folder" and NO Folder Id
+      const dummy2SectionMatch = content.match(/\[File \d+\][^[]*?dummy_root\.h[^[]*/i);
+      const dummy2Section = dummy2SectionMatch ? dummy2SectionMatch[0] : '';
+      assert.ok(dummy2Section.includes('Folder = "Not In A Folder"'));
+      assert.strictEqual(/Folder Id\s*=/i.test(dummy2Section), false, 'dummy_root.h must NOT have Folder Id');
+
+      // Check parsed project
+      const parsedPrj = parser.parseProject(tempPrj);
+      const parsedDummy1 = parsedPrj.files.find(f => (f.relativePath || f.absolutePath || '').includes('dummy_folder.h'));
+      assert.strictEqual(parsedDummy1?.folder, 'Headers/Special');
+      assert.ok(typeof parsedDummy1?.folderId === 'number');
+
+      const parsedDummy2 = parsedPrj.files.find(f => (f.relativePath || f.absolutePath || '').includes('dummy_root.h'));
+      assert.strictEqual(parsedDummy2?.folder, '');
+      assert.strictEqual(parsedDummy2?.folderId, undefined);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });
