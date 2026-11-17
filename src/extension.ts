@@ -29,6 +29,8 @@ import { CviThreadTrackerService } from './services/cviThreadTrackerService';
 import { CviThreadTreeProvider } from './providers/cviThreadTreeProvider';
 import { CviCpuStripchartPanel } from './views/cviCpuStripchartPanel';
 import { CviConfigurationService } from './services/cviConfigurationService';
+import { CviPrerequisitesService } from './services/cviPrerequisitesService';
+import { CviDiscreteBuildService } from './services/cviDiscreteBuildService';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const output = vscode.window.createOutputChannel('LabWindows/CVI');
@@ -44,7 +46,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const contextTools = new CviContextToolsService(context);
   const encodingService = new CviEncodingService(workspaces, output);
   const gdbService = new CviGdbDebugService(context, output, buildTraceOutput);
+  const prerequisites = new CviPrerequisitesService(context, installations, gdbService, output);
   const builds = new CviBuildService(parser, workspaces, installations, projectSettings, gdbService, output, buildTraceOutput, buildDiagnostics);
+  const discreteBuilds = new CviDiscreteBuildService(parser, workspaces, installations, projectSettings, gdbService, prerequisites, output, buildTraceOutput, buildDiagnostics);
+  builds.setDiscreteBuildService(discreteBuilds);
   const treeProvider = new CviTreeProvider(workspaces, builds);
   const treeView = vscode.window.createTreeView('labwindowsCvi.workspaceExplorer', { treeDataProvider: treeProvider, dragAndDropController: treeProvider, showCollapseAll: true, canSelectMany: true });
   const symbols = new CviSymbolService(context.extensionPath, workspaces);
@@ -136,7 +141,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const modeText = customConfig ? (customConfig.length > 7 ? customConfig.slice(0, 6) + '…' : customConfig) : baseModeText;
     const targetText = targetType === 'Dynamic Link Library' ? 'DLL' : targetType === 'Static Library' ? 'LIB' : targetType === 'Executable' ? 'EXE' : '---';
 
-    if (builds.isBuilding) {
+    if (builds.isBuilding || discreteBuilds.isBuilding) {
       statusBarItems[2].text = '$(sync~spin) Building…';
       statusBarItems[2].tooltip = 'LabWindows/CVI build in progress. Click to view build trace.';
       statusBarItems[2].command = 'labwindowsCvi.showFullBuildTrace';
@@ -217,6 +222,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     builds.onDidChangeBuilding(() => {
       updateStatusBar();
     }),
+    discreteBuilds.onDidChangeBuilding(() => {
+      updateStatusBar();
+    }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('labwindowsCvi')) {
         updateStatusBar();
@@ -266,6 +274,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     register('labwindowsCvi.buildProject', (node?: ProjectNode) => node ? builds.build(false, node.ref) : undefined),
     register('labwindowsCvi.rebuildProject', (node?: ProjectNode) => node ? builds.build(true, node.ref) : undefined),
     register('labwindowsCvi.cleanProject', (node?: ProjectNode) => node ? builds.clean(node.ref) : undefined),
+    register('labwindowsCvi.toggleBuildEngine', async (targetEngine?: string) => {
+      const config = vscode.workspace.getConfiguration('labwindowsCvi');
+      const current = config.get<string>('buildEngine', 'ninja');
+      const next = (targetEngine === 'ninja' || targetEngine === 'compileDriver')
+        ? targetEngine
+        : (current === 'ninja' ? 'compileDriver' : 'ninja');
+      await config.update('buildEngine', next, vscode.ConfigurationTarget.Global);
+      const label = next === 'ninja' ? 'Ninja (Discrete Clang/RC/Cvilink)' : 'Compile.exe (Legacy NI driver)';
+      vscode.window.showInformationMessage(`LabWindows/CVI: Active build engine changed to ${label}.`);
+      home.update();
+      quickActions.update();
+      updateStatusBar();
+    }),
+    register('labwindowsCvi.checkPrerequisites', () => prerequisites.checkPrerequisitesInteractive()),
+    register('labwindowsCvi.installNinja', () => prerequisites.installNinja()),
+    register('labwindowsCvi.buildNinja', (node?: ProjectNode) => discreteBuilds.build(false, node?.ref)),
+    register('labwindowsCvi.rebuildNinja', (node?: ProjectNode) => discreteBuilds.build(true, node?.ref)),
+    register('labwindowsCvi.cleanNinja', (node?: ProjectNode) => discreteBuilds.clean(node?.ref)),
     register('labwindowsCvi.selectTargetType', (node?: ProjectNode) => workspaces.selectTargetType(node?.ref)),
     register('labwindowsCvi.selectTargetTypeEXE', () => workspaces.selectTargetType()),
     register('labwindowsCvi.selectTargetTypeDLL', () => workspaces.selectTargetType()),
@@ -556,6 +582,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     fileSymbolsProvider.setSelectedFile(activeEditor.document.uri.fsPath);
   }
   updateStatusBar();
+
+  const checkPrereqsOnStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('checkPrerequisitesOnStartup', true);
+  if (checkPrereqsOnStartup) {
+    void prerequisites.checkOnStartup();
+  }
 
   const isWorkspaceOpen = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
   const showOnStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showHomeOnStartup', true);

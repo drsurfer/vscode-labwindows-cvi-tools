@@ -63,7 +63,7 @@ echo.
 :: -----------------------------------------------------------
 echo [STEP 2/2] Installing extension in VS Code...
 
-call code --install-extension "%EXTENSION_VSIX%" --force
+call code --install-extension "%EXTENSION_VSIX%" --force --profile "LabWindows"
 if %ERRORLEVEL% NEQ 0 (
     echo.
     echo [ERROR] Installation into VS Code failed with exit code %ERRORLEVEL%.

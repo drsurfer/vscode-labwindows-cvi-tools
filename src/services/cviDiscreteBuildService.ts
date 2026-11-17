@@ -1,0 +1,376 @@
+import * as cp from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
+import { CviParser } from '../model/cviParser';
+import { CviWorkspaceService } from './cviWorkspaceService';
+import { CviInstallationService } from './cviInstallationService';
+import { CviProjectSettingsService } from './cviProjectSettingsService';
+import { CviGdbDebugService } from './cviGdbDebugService';
+import { CviPrerequisitesService } from './cviPrerequisitesService';
+import { CviNinjaGenerator } from './cviNinjaGenerator';
+import { normalizeRuntimePath } from '../utils/pathUtils';
+
+interface ParsedNinjaDiagnostic {
+  severity: 'error' | 'warning' | 'note';
+  file?: string;
+  line?: number;
+  column?: number;
+  message: string;
+  rawLine: string;
+}
+
+export class CviDiscreteBuildService {
+  private readonly generator: CviNinjaGenerator;
+  private _isBuilding = false;
+  private _buildingProject: string | undefined = undefined;
+  private readonly _onDidChangeBuilding = new vscode.EventEmitter<{ isBuilding: boolean; projectPath?: string; label?: string }>();
+  public readonly onDidChangeBuilding = this._onDidChangeBuilding.event;
+
+  constructor(
+    private readonly parser: CviParser,
+    private readonly workspaces: CviWorkspaceService,
+    private readonly installations: CviInstallationService,
+    private readonly projectSettings: CviProjectSettingsService,
+    private readonly gdbService: CviGdbDebugService,
+    private readonly prerequisites: CviPrerequisitesService,
+    private readonly output: vscode.OutputChannel,
+    private readonly traceOutput: vscode.OutputChannel,
+    private readonly diagnostics: vscode.DiagnosticCollection
+  ) {
+    this.generator = new CviNinjaGenerator(this.parser);
+  }
+
+  public get isBuilding(): boolean {
+    return this._isBuilding;
+  }
+
+  public get buildingProjectPath(): string | undefined {
+    return this._buildingProject;
+  }
+
+  get buildMode(): CviBuildMode {
+    return vscode.workspace.getConfiguration('labwindowsCvi').get<CviBuildMode>('buildMode', 'debug');
+  }
+
+  async build(rebuild = false, projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
+    const ref = projectRef ?? this.workspaces.activeProjectRef;
+    if (!ref?.exists) {
+      vscode.window.showErrorMessage('No active LabWindows/CVI project is available for discrete build.');
+      return false;
+    }
+
+    if (this._isBuilding) {
+      vscode.window.showWarningMessage('A LabWindows/CVI build is already in progress.');
+      return false;
+    }
+
+    // 1. Ensure ninja.exe is available
+    const ninjaExe = await this.prerequisites.ensureNinja();
+    if (!ninjaExe) {
+      return false;
+    }
+
+    // 2. Ensure CVI installation
+    const installation = this.installations.getActiveInstallation() ?? this.installations.getKnownInstallations()[0];
+    if (!installation?.root) {
+      vscode.window.showErrorMessage('No valid LabWindows/CVI installation found.');
+      return false;
+    }
+
+    const title = `${rebuild ? 'Rebuilding (Ninja)' : 'Building (Ninja)'} ${ref.name}`;
+    this._isBuilding = true;
+    this._buildingProject = ref.absolutePath;
+    this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: title });
+    void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', true);
+
+    try {
+      return await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `LabWindows/CVI: ${title}...`,
+          cancellable: false
+        },
+        async (progress) => {
+          return await this.executeBuild(rebuild, ref, installation, ninjaExe, progress);
+        }
+      );
+    } finally {
+      this._isBuilding = false;
+      this._buildingProject = undefined;
+      void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', false);
+      this._onDidChangeBuilding.fire({ isBuilding: false });
+    }
+  }
+
+  private async executeBuild(
+    rebuild: boolean,
+    ref: CviWorkspaceProjectRef,
+    installation: CviInstallation,
+    ninjaExe: string,
+    progress?: vscode.Progress<{ message?: string; increment?: number }>
+  ): Promise<boolean> {
+    const order = this.projectSettings.getBuildOrder(ref);
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const isCustom = customConfig.length > 0;
+    const mode = this.buildMode;
+    const is64 = mode === 'debug64' || mode === 'release64';
+    const isRelease = mode === 'release' || mode === 'release64';
+    const displayLabel = isCustom ? customConfig : modeDescription(mode);
+
+    this.output.show(true);
+    const bar = '='.repeat(80);
+    this.output.appendLine(bar);
+    this.output.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}`);
+    this.output.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
+    this.output.appendLine(` Ninja Executable        : ${ninjaExe}`);
+    this.output.appendLine(bar);
+    this.output.appendLine('');
+
+    const allDiagnostics: ParsedNinjaDiagnostic[] = [];
+
+    for (let i = 0; i < order.length; i++) {
+      const item = order[i];
+      progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
+
+      const project = this.workspaces.getProject(item);
+      if (!project) {
+        this.output.appendLine(`[X] Unable to load project model for: ${item.name}`);
+        return false;
+      }
+
+      const projectDir = path.dirname(item.absolutePath);
+      const safeConfigName = (isCustom ? customConfig : mode).replace(/[^a-zA-Z0-9_\-]/g, '_');
+      const outputDir = path.join(projectDir, '.build', item.name, safeConfigName);
+      const targetPath = this.parser.getTargetPath(item.absolutePath, isCustom ? customConfig : mode) ||
+        path.join(projectDir, `${item.name}.exe`);
+      const normTarget = normalizeRuntimePath(targetPath);
+
+      const settings = this.projectSettings.getSettings(item);
+      const nativeActions = this.projectSettings.hasNativeBuildActions(item);
+      const customRcPath = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customRcPath', '').trim() || undefined;
+      const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, isCustom ? customConfig : mode);
+      const embedProjectUirs = Boolean(targetSettings.embedProjectUirs);
+
+      this.output.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);
+      this.output.appendLine(`  Target Path  : ${normTarget}`);
+      this.output.appendLine(`  Output Dir   : ${outputDir}`);
+      this.output.appendLine(`  Target Type  : ${project.targetType}`);
+      this.output.appendLine(`  Embed UIRs   : ${embedProjectUirs ? 'Yes' : 'No'}`);
+      this.output.appendLine('');
+
+      // Generate Ninja files
+      try {
+        this.generator.generate({
+          projectRef: item,
+          project,
+          installation,
+          buildMode: mode,
+          effectiveConfig: {
+            mode,
+            customName: isCustom ? customConfig : undefined,
+            displayLabel,
+            is64Bit: is64,
+            isRelease
+          },
+          outputDir,
+          finalTargetPath: normTarget,
+          customRcPath,
+          preBuildActions: nativeActions ? undefined : settings.preBuildActions,
+          customBuildActions: nativeActions ? undefined : settings.customBuildActions,
+          postBuildActions: nativeActions ? undefined : settings.postBuildActions,
+          embedProjectUirs
+        });
+      } catch (err: any) {
+        this.output.appendLine(`[X] Ninja generation failed for ${item.name}: ${err?.message || err}`);
+        return false;
+      }
+
+      // If rebuild, run clean first
+      if (rebuild) {
+        this.output.appendLine(`  Cleaning previous build artifacts in ${outputDir}...`);
+        await this.runNinja(ninjaExe, ['-t', 'clean'], outputDir, `Clean ${item.name}`);
+      }
+
+      // Run ninja
+      const runResult = await this.runNinja(ninjaExe, [], outputDir, `Build ${item.name}`);
+      allDiagnostics.push(...runResult.diagnostics);
+
+      if (!runResult.success) {
+        this.output.appendLine(`\n[X] Discrete build failed for ${item.name}. See diagnostics above.`);
+        this.publishDiagnostics(allDiagnostics);
+        vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Build failed for ${item.name}.`);
+        return false;
+      }
+
+      // If debug target, inject DWARF symbols for GDB
+      if (!isRelease && project.targetType !== 'Static Library' && fs.existsSync(normTarget)) {
+        this.output.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
+        await this.gdbService.enableDwarfSymbols(normTarget);
+      }
+
+      this.output.appendLine(`  [OK] ${item.name} built successfully.`);
+      this.output.appendLine('');
+    }
+
+    this.publishDiagnostics(allDiagnostics);
+    this.output.appendLine(bar);
+    this.output.appendLine(` DISCRETE BUILD (NINJA) COMPLETED SUCCESSFULLY (${order.length} project(s))`);
+    this.output.appendLine(bar);
+    vscode.window.showInformationMessage(`LabWindows/CVI (Ninja): ${rebuild ? 'Rebuild' : 'Build'} completed successfully.`);
+    return true;
+  }
+
+  async clean(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+    const ref = projectRef ?? this.workspaces.activeProjectRef;
+    if (!ref?.exists) {
+      vscode.window.showErrorMessage('No active LabWindows/CVI project is available to clean.');
+      return;
+    }
+
+    const projectDir = path.dirname(ref.absolutePath);
+    const buildRoot = path.join(projectDir, '.build', ref.name);
+
+    this.output.show(true);
+    this.output.appendLine(`Cleaning discrete build artifacts for ${ref.name} in ${buildRoot}...`);
+
+    let removed = 0;
+    if (fs.existsSync(buildRoot)) {
+      try {
+        fs.rmSync(buildRoot, { recursive: true, force: true });
+        removed++;
+        this.output.appendLine(`[OK] Removed directory: ${buildRoot}`);
+      } catch (err: any) {
+        this.output.appendLine(`[X] Error removing ${buildRoot}: ${err?.message || err}`);
+      }
+    }
+
+    // Also remove target output if exists
+    const mode = this.buildMode;
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const targetPath = this.parser.getTargetPath(ref.absolutePath, customConfig || mode);
+    if (targetPath && fs.existsSync(targetPath)) {
+      try {
+        fs.rmSync(targetPath, { force: true });
+        this.output.appendLine(`[OK] Removed target executable: ${targetPath}`);
+        removed++;
+      } catch { /* ignored */ }
+    }
+
+    vscode.window.showInformationMessage(`Clean (Ninja) completed for ${ref.name}: ${removed} item(s) cleaned.`);
+  }
+
+  private async runNinja(
+    ninjaExe: string,
+    args: string[],
+    cwd: string,
+    label: string
+  ): Promise<{ success: boolean; stdout: string; stderr: string; diagnostics: ParsedNinjaDiagnostic[] }> {
+    this.traceOutput.appendLine(`[NINJA RUN] ${label}`);
+    this.traceOutput.appendLine(`  Executable : ${ninjaExe}`);
+    this.traceOutput.appendLine(`  CWD        : ${cwd}`);
+    this.traceOutput.appendLine(`  Args       : ${args.join(' ')}`);
+
+    return new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+
+      const proc = cp.spawn(ninjaExe, args, { cwd, windowsHide: true });
+
+      proc.stdout.on('data', (d) => {
+        const text = d.toString();
+        stdout += text;
+        this.output.append(text);
+        this.traceOutput.append(text);
+      });
+
+      proc.stderr.on('data', (d) => {
+        const text = d.toString();
+        stderr += text;
+        this.output.append(text);
+        this.traceOutput.append(text);
+      });
+
+      proc.on('close', (code) => {
+        const fullOutput = `${stdout}\n${stderr}`;
+        const diagnostics = this.parseDiagnostics(fullOutput, cwd);
+        resolve({
+          success: code === 0,
+          stdout,
+          stderr,
+          diagnostics
+        });
+      });
+
+      proc.on('error', (err) => {
+        this.output.appendLine(`[NINJA ERROR] ${err.message}`);
+        resolve({
+          success: false,
+          stdout,
+          stderr: err.message,
+          diagnostics: []
+        });
+      });
+    });
+  }
+
+  private parseDiagnostics(output: string, cwd: string): ParsedNinjaDiagnostic[] {
+    const result: ParsedNinjaDiagnostic[] = [];
+    const lines = output.split(/\r?\n/);
+    const gccRegex = /^(.+?):(\d+):(\d+):\s*(fatal error|error|warning|note):\s*(.+)$/i;
+    const msvcRegex = /^(.+?)\((\d+)(?:,(\d+))?\):\s*(fatal error|error|warning)\s*([A-Z]+\d+)?\s*:\s*(.+)$/i;
+
+    for (const line of lines) {
+      let match = line.match(gccRegex);
+      if (match) {
+        const filePath = path.isAbsolute(match[1]) ? match[1] : path.resolve(cwd, match[1]);
+        result.push({
+          file: filePath,
+          line: Number(match[2]),
+          column: Number(match[3]),
+          severity: match[4].toLowerCase().includes('error') ? 'error' : 'warning',
+          message: match[5].trim(),
+          rawLine: line
+        });
+        continue;
+      }
+      match = line.match(msvcRegex);
+      if (match) {
+        const filePath = path.isAbsolute(match[1]) ? match[1] : path.resolve(cwd, match[1]);
+        result.push({
+          file: filePath,
+          line: Number(match[2]),
+          column: match[3] ? Number(match[3]) : undefined,
+          severity: match[4].toLowerCase().includes('error') ? 'error' : 'warning',
+          message: match[6].trim(),
+          rawLine: line
+        });
+      }
+    }
+
+    return result;
+  }
+
+  private publishDiagnostics(diagnostics: ParsedNinjaDiagnostic[]): void {
+    const byFile = new Map<string, vscode.Diagnostic[]>();
+    for (const d of diagnostics) {
+      if (!d.file) continue;
+      const zeroLine = Math.max(0, (d.line ?? 1) - 1);
+      const zeroCol = Math.max(0, (d.column ?? 1) - 1);
+      const range = new vscode.Range(zeroLine, zeroCol, zeroLine, zeroCol + 10);
+      const sev = d.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+      const diag = new vscode.Diagnostic(range, d.message, sev);
+      diag.source = 'CVI Ninja';
+
+      const existing = byFile.get(d.file) ?? [];
+      existing.push(diag);
+      byFile.set(d.file, existing);
+    }
+
+    this.diagnostics.clear();
+    for (const [f, diags] of byFile) {
+      this.diagnostics.set(vscode.Uri.file(f), diags);
+    }
+  }
+}

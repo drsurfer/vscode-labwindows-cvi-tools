@@ -56,9 +56,16 @@ export interface CviProject {
 export interface CviInstallation {
   root: string;
   label: string;
+  version?: string;
   compileExe?: string;
   ideExe?: string;
   clangCcExe?: string;
+  clangExe?: string;
+  cvilinkExe?: string;
+  rcExe?: string;
+  sdkHeaderPath?: string;
+  windowsSdkLibPath32?: string;
+  windowsSdkLibPath64?: string;
   source: 'configured' | 'workspace' | 'scan' | 'manual';
 }
 

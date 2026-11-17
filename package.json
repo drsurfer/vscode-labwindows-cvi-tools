@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.30",
+  "version": "0.0.31",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -158,6 +158,20 @@
       {
         "command": "labwindowsCvi.rebuild",
         "title": "LabWindows/CVI: Rebuild Active Project"
+      },
+      {
+        "command": "labwindowsCvi.toggleBuildEngine",
+        "title": "LabWindows/CVI: Toggle Build Engine (Ninja / Compile.exe)",
+        "icon": "$(zap)"
+      },
+      {
+        "command": "labwindowsCvi.checkPrerequisites",
+        "title": "LabWindows/CVI: Check Prerequisites & Environment Analysis",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "labwindowsCvi.installNinja",
+        "title": "LabWindows/CVI: Install Ninja Build System"
       },
       {
         "command": "labwindowsCvi.run",
@@ -1896,6 +1910,34 @@
             "type": "string"
           },
           "description": "Additional arguments appended to compile.exe invocations."
+        },
+        "labwindowsCvi.buildEngine": {
+          "type": "string",
+          "enum": [
+            "ninja",
+            "compileDriver"
+          ],
+          "enumDescriptions": [
+            "Fast discrete build engine (Ninja + Clang + RC + Cvilink) with millisecond incremental builds and custom RC support",
+            "Legacy monolithic National Instruments Compile.exe driver"
+          ],
+          "default": "ninja",
+          "description": "Selected build engine used for all project build, rebuild, clean, run, and debug actions."
+        },
+        "labwindowsCvi.ninjaPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit path to the ninja executable (e.g. C:\\tools\\ninja.exe). If left empty, ninja is automatically discovered from PATH, WinGet, or local installation."
+        },
+        "labwindowsCvi.customRcPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional relative or absolute path to a custom Windows Resource (.rc) file to include during Ninja discrete builds. If left empty, '<project_name>.rc' is automatically included if present in the project directory."
+        },
+        "labwindowsCvi.checkPrerequisitesOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Log an analysis of environment prerequisites (LabWindows/CVI, Microsoft C/C++ extension, Ninja, GDB) to the LabWindows/CVI output channel on startup."
         },
         "labwindowsCvi.runArguments": {
           "type": "array",

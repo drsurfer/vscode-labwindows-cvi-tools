@@ -106,6 +106,14 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       registerCommand: () => new MockDisposable(),
       executeCommand: async () => undefined
     },
+    extensions: {
+      getExtension: (_id: string) => ({
+        id: 'ms-vscode.cpptools',
+        isActive: true,
+        packageJSON: { version: '1.22.11' }
+      }),
+      all: []
+    },
     _getOutputChannel: (name: string) => outputChannels.get(name)
   };
 }

@@ -17,7 +17,7 @@ export class HomePanel implements vscode.Disposable {
   ) {
     this.disposables.push(this.workspaces.onDidChange(() => this.update()));
     this.disposables.push(vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('labwindowsCvi.showHomeOnStartup')) {
+      if (e.affectsConfiguration('labwindowsCvi.showHomeOnStartup') || e.affectsConfiguration('labwindowsCvi.buildEngine')) {
         this.update();
       }
     }));
@@ -111,6 +111,14 @@ export class HomePanel implements vscode.Disposable {
       if (message.command === 'toggleShowAtStartup') {
         const newValue = Boolean(message.value);
         await vscode.workspace.getConfiguration('labwindowsCvi').update('showHomeOnStartup', newValue, vscode.ConfigurationTarget.Global);
+        this.update();
+        return;
+      }
+      if (message.command === 'setBuildEngine') {
+        const engine = message.value === 'compileDriver' ? 'compileDriver' : 'ninja';
+        await vscode.workspace.getConfiguration('labwindowsCvi').update('buildEngine', engine, vscode.ConfigurationTarget.Global);
+        const label = engine === 'ninja' ? 'Ninja (Discrete Clang/RC/Cvilink)' : 'Compile.exe (Legacy NI driver)';
+        vscode.window.showInformationMessage(`LabWindows/CVI: Active build engine changed to ${label}.`);
         this.update();
         return;
       }
@@ -224,6 +232,7 @@ export class HomePanel implements vscode.Disposable {
     const activeProjectDetails = activeProject ? this.workspaces.getProject(activeProject) : undefined;
     const extensionVersion = String(this.context.extension?.packageJSON?.version ?? '0.0.0');
     const showAtStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showHomeOnStartup', true);
+    const buildEngine = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildEngine', 'ninja');
 
     const rawRecents = this.workspaces.getRecentItems();
     const recentItems = rawRecents.map((item) => ({
@@ -249,7 +258,8 @@ export class HomePanel implements vscode.Disposable {
       hasProject: Boolean(activeProject?.absolutePath),
       logoSvg: this.loadLogoSvg(),
       cspSource: this.panel.webview.cspSource,
-      recentItems
+      recentItems,
+      buildEngine
     });
   }
 }
@@ -271,10 +281,12 @@ interface HomeState {
   logoSvg: string;
   cspSource: string;
   recentItems: Array<{ path: string; name: string; type: 'workspace' | 'project'; formattedTime: string }>;
+  buildEngine: string;
 }
 
 function renderHtml(state: HomeState): string {
   const nonce = makeNonce();
+  const isNinja = state.buildEngine === 'ninja';
   const hasWorkspace = Boolean(state.workspace);
   const hasProject = state.hasProject;
   const workspaceName = escapeHtml(state.workspaceName ?? 'No workspace loaded');
@@ -613,6 +625,46 @@ function renderHtml(state: HomeState): string {
     .primary-row button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
     .installation-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; }
     .installation-card .actions { margin-top: 0; justify-content: flex-end; }
+    .engine-switch-row {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .engine-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .engine-toggle input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+      accent-color: #3794ff;
+    }
+    .engine-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .engine-pill.ninja {
+      background: rgba(78, 201, 176, 0.15);
+      color: #4ec9b0;
+      border: 1px solid rgba(78, 201, 176, 0.4);
+    }
+    .engine-pill.legacy {
+      background: rgba(204, 167, 0, 0.15);
+      color: #cca700;
+      border: 1px solid rgba(204, 167, 0, 0.4);
+    }
     .recent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 10px; margin-top: 10px; }
     .recent-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
     .recent-card:hover { border-color: var(--vscode-focusBorder, #007acc); background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.05)); }
@@ -813,8 +865,8 @@ function renderHtml(state: HomeState): string {
         <!-- INSTALLATION SETTINGS -->
         <section class="section">
           <div class="section-heading">
-            <h2>LabWindows/CVI installation</h2>
-            <span>Compiler, native IDE and IntelliSense synchronization</span>
+            <h2>LabWindows/CVI installation &amp; build engine</h2>
+            <span>Compiler, native IDE, discrete Ninja build and IntelliSense synchronization</span>
           </div>
           <article class="card installation-card">
             <div>
@@ -826,9 +878,17 @@ function renderHtml(state: HomeState): string {
                 </div>
               </div>
               <div class="path">${compiler} · ${ide}</div>
+              <div class="engine-switch-row">
+                <label class="engine-toggle" title="Switch between fast discrete Ninja builds and legacy Compile.exe driver">
+                  <input type="checkbox" id="toggleNinjaEngine" ${isNinja ? 'checked' : ''} />
+                  <span>Build engine: ${isNinja ? '<span class="engine-pill ninja">⚡ Ninja (Discrete)</span>' : '<span class="engine-pill legacy">⚙️ Compile.exe (Driver)</span>'}</span>
+                </label>
+              </div>
             </div>
             <div class="actions">
               <button data-command="labwindowsCvi.configureInstallation">Select installation</button>
+              <button class="secondary" data-command="labwindowsCvi.toggleBuildEngine" title="Toggle between Ninja discrete build and Compile.exe driver">${isNinja ? 'Switch to Compile.exe' : 'Switch to Ninja'}</button>
+              <button class="secondary" data-command="labwindowsCvi.checkPrerequisites" title="Run Environment Doctor to verify CVI, Ninja, GDB and C/C++ extension">Check prerequisites</button>
               <button class="secondary" data-command="labwindowsCvi.syncCppTools">Sync IntelliSense</button>
               <button class="secondary" data-command="labwindowsCvi.diagnoseCppTools">Diagnose IntelliSense</button>
               <button class="secondary" data-command="labwindowsCvi.repairCppToolsProvider">Repair provider</button>
@@ -893,7 +953,18 @@ function renderHtml(state: HomeState): string {
       });
     });
 
-        // Show at startup checkbox
+        // Toggle Ninja build engine checkbox
+    const toggleNinjaCheckbox = document.getElementById('toggleNinjaEngine');
+    if (toggleNinjaCheckbox) {
+      toggleNinjaCheckbox.addEventListener('change', (e) => {
+        vscode.postMessage({
+          command: 'setBuildEngine',
+          value: e.target.checked ? 'ninja' : 'compileDriver'
+        });
+      });
+    }
+
+    // Show at startup checkbox
     const showAtStartupCheckbox = document.getElementById('showAtStartup');
     if (showAtStartupCheckbox) {
       showAtStartupCheckbox.addEventListener('change', (e) => {

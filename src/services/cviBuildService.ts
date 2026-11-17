@@ -10,6 +10,7 @@ import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviGdbDebugService } from './cviGdbDebugService';
+import { CviDiscreteBuildService } from './cviDiscreteBuildService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 
 
@@ -53,6 +54,8 @@ interface CviBuildReport {
 }
 
 export class CviBuildService {
+  private discreteBuilds?: CviDiscreteBuildService;
+
   constructor(
     private readonly parser: CviParser,
     private readonly workspaces: CviWorkspaceService,
@@ -64,6 +67,14 @@ export class CviBuildService {
     private readonly diagnostics: vscode.DiagnosticCollection
   ) {}
 
+  public setDiscreteBuildService(discreteBuilds: CviDiscreteBuildService): void {
+    this.discreteBuilds = discreteBuilds;
+  }
+
+  get buildEngine(): 'ninja' | 'compileDriver' {
+    return vscode.workspace.getConfiguration('labwindowsCvi').get<'ninja' | 'compileDriver'>('buildEngine', 'ninja');
+  }
+
   private currentReport: CviBuildReport | undefined;
   private _isBuilding = false;
   private _buildingProject: string | undefined = undefined;
@@ -71,11 +82,11 @@ export class CviBuildService {
   public readonly onDidChangeBuilding = this._onDidChangeBuilding.event;
 
   public get isBuilding(): boolean {
-    return this._isBuilding;
+    return this._isBuilding || (this.discreteBuilds?.isBuilding ?? false);
   }
 
   public get buildingProjectPath(): string | undefined {
-    return this._buildingProject;
+    return this._buildingProject || this.discreteBuilds?.buildingProjectPath;
   }
 
   get buildMode(): CviBuildMode {
@@ -83,12 +94,13 @@ export class CviBuildService {
   }
 
   async chooseBuildAction(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+    const engineName = this.buildEngine === 'ninja' ? 'Ninja' : 'Compile.exe';
     const selected = await vscode.window.showQuickPick([
-      { label: '$(tools) Build', value: 'build', description: 'Build the target and configured dependencies' },
-      { label: '$(sync) Rebuild', value: 'rebuild', description: 'Force recompilation with compile.exe -rebuild' },
-      { label: '$(trash) Clean generated target', value: 'clean', description: 'Delete generated target files without touching source files' },
+      { label: '$(tools) Build', value: 'build', description: `Build target using ${engineName}` },
+      { label: '$(sync) Rebuild', value: 'rebuild', description: `Full clean rebuild using ${engineName}` },
+      { label: '$(trash) Clean generated target and artifacts', value: 'clean', description: 'Clean generated files without touching source files' },
       { label: '$(tasklist) Batch Build...', value: 'batch', description: 'Build or rebuild multiple configurations sequentially' }
-    ], { title: 'LabWindows/CVI build action' });
+    ], { title: `LabWindows/CVI build action (${engineName})` });
     
     if (!selected) {
       return;
@@ -226,10 +238,15 @@ export class CviBuildService {
       vscode.window.showErrorMessage('No existing active CVI project is available for build.');
       return false;
     }
-    if (this._isBuilding) {
+    if (this.isBuilding) {
       vscode.window.showWarningMessage('A LabWindows/CVI build is already in progress.');
       return false;
     }
+
+    if (this.buildEngine === 'ninja' && this.discreteBuilds) {
+      return await this.discreteBuilds.build(rebuild, ref);
+    }
+
     const installation = await this.requireCompiler();
     if (!installation?.compileExe) {
       return false;
@@ -377,10 +394,16 @@ export class CviBuildService {
       vscode.window.showErrorMessage('No existing active CVI project is available to clean.');
       return;
     }
-    if (this._isBuilding) {
+    if (this.isBuilding) {
       vscode.window.showWarningMessage('A LabWindows/CVI build is already in progress.');
       return;
     }
+
+    if (this.buildEngine === 'ninja' && this.discreteBuilds) {
+      await this.discreteBuilds.clean(ref);
+      return;
+    }
+
     this._isBuilding = true;
     this._buildingProject = ref.absolutePath;
     this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Cleaning ${ref.name}` });

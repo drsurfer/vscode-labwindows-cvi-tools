@@ -110,8 +110,10 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
       action('Project files', 'workbench.view.extension.labwindowsCvi', summary.hasMissingFiles ? 'warning' : 'pass', summary.files, 'Click to explore project files in CVI workspace view'),
       action('Target settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear'),
       action('Build options…', 'labwindowsCvi.editBuildOptions', 'tools'),
+      action('Build', 'labwindowsCvi.build', 'zap', undefined, 'Build active project using configured build engine (Ninja or Compile.exe)'),
       action('Run options…', 'labwindowsCvi.chooseRunAction', 'list-selection'),
-      action('Debug in VS Code', 'labwindowsCvi.debugWithVsCode', 'debug')
+      action('Debug in VS Code', 'labwindowsCvi.debugWithVsCode', 'debug'),
+      action('Prerequisites check', 'labwindowsCvi.checkPrerequisites', 'checklist', undefined, 'Analyze LabWindows/CVI, C/C++ extension, Ninja and GDB prerequisites')
     );
     return items;
   }

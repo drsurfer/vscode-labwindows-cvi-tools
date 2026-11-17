@@ -929,7 +929,7 @@ export class CviParser {
       generateSourceDocumentation: unquote(config.get('Generate Source Documentation')) ?? 'None',
       manifestEmbed: parseBoolean(config.get('Manifest Embed')),
       manifestPath: resolveStoredPath(config, 'Manifest Path'),
-      embedProjectUirs: parseBoolean(config.get('Embed Project .UIRs')),
+      embedProjectUirs: parseBoolean(config.get('Embed Project .UIRs')) || parseBoolean(createExecutable.get('Embed Project .UIRs')),
       generateMapFile: parseBoolean(config.get('Generate Map File')),
       createConsoleApplication: parseBoolean(config.get('Create Console Application')),
       embedTimestamp: parseBoolean(config.get('Embed Timestamp'), true),

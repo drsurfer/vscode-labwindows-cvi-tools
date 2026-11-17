@@ -73,6 +73,92 @@ function findExecutableBelow(root: string, names: string[], maxDepth: number): s
   return undefined;
 }
 
+function findClang(root: string): string | undefined {
+  const direct33 = path.join(root, 'bin', 'clang', '3.3', 'clang.exe');
+  if (exists(direct33)) return direct33;
+  const directBin = path.join(root, 'bin', 'clang', 'clang.exe');
+  if (exists(directBin)) return directBin;
+  return findExecutableBelow(path.join(root, 'bin', 'clang'), ['clang.exe'], 3);
+}
+
+function findRcExe(): string | undefined {
+  const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+  const niSharedTools = path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'BuildTools');
+  if (fs.existsSync(niSharedTools)) {
+    const rc81 = path.join(niSharedTools, '8.1', 'rc.exe');
+    if (exists(rc81)) return rc81;
+    try {
+      for (const entry of fs.readdirSync(niSharedTools, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          const candidate = path.join(niSharedTools, entry.name, 'rc.exe');
+          if (exists(candidate)) return candidate;
+        }
+      }
+    } catch { /* ignored */ }
+  }
+
+  // Windows Kits fallback
+  const kits = [path.join(progFilesX86, 'Windows Kits', '10', 'bin'), path.join(progFilesX86, 'Windows Kits', '8.1', 'bin')];
+  for (const kit of kits) {
+    if (fs.existsSync(kit)) {
+      const candidate86 = path.join(kit, 'x86', 'rc.exe');
+      if (exists(candidate86)) return candidate86;
+      try {
+        for (const sub of fs.readdirSync(kit, { withFileTypes: true })) {
+          if (sub.isDirectory()) {
+            const deepCandidate = path.join(kit, sub.name, 'x86', 'rc.exe');
+            if (exists(deepCandidate)) return deepCandidate;
+          }
+        }
+      } catch { /* ignored */ }
+    }
+  }
+  return undefined;
+}
+
+function findSdkHeaderPath(): string | undefined {
+  const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+  const niSdkHeaders = path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'SDKHeaderFiles');
+  if (fs.existsSync(niSdkHeaders)) {
+    const sdk81 = path.join(niSdkHeaders, '8.1');
+    if (fs.existsSync(sdk81)) return sdk81;
+    try {
+      for (const entry of fs.readdirSync(niSdkHeaders, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          return path.join(niSdkHeaders, entry.name);
+        }
+      }
+    } catch { /* ignored */ }
+  }
+  return undefined;
+}
+
+function findWindowsSdkLibPath(is64: boolean): string | undefined {
+  const archDir = is64 ? 'x64' : 'x86';
+  const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+
+  // 1. Windows Kits 8.1
+  const kit81 = path.join(progFilesX86, 'Windows Kits', '8.1', 'Lib', 'winv6.3', 'um', archDir);
+  if (fs.existsSync(kit81)) return kit81;
+
+  // 2. Windows Kits 10
+  const kit10 = path.join(progFilesX86, 'Windows Kits', '10', 'Lib');
+  if (fs.existsSync(kit10)) {
+    try {
+      const entries = fs.readdirSync(kit10, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && /^\d+\./.test(e.name))
+        .map((e) => e.name)
+        .sort()
+        .reverse();
+      for (const ver of entries) {
+        const candidate = path.join(kit10, ver, 'um', archDir);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    } catch { /* ignored */ }
+  }
+  return undefined;
+}
+
 export class CviInstallationService {
   constructor(private readonly output: vscode.OutputChannel) {}
 
@@ -87,12 +173,23 @@ export class CviInstallationService {
     } catch {
       // ignore if path does not exist on disk
     }
+    const label = path.basename(normalizedRoot);
+    const versionMatch = label.match(/cvi(\d+)/i) ?? normalizedRoot.match(/cvi(\d+)/i);
+    const version = versionMatch ? versionMatch[1] : undefined;
+
     return {
       root: normalizedRoot,
-      label: path.basename(normalizedRoot),
+      label,
+      version,
       compileExe: findExecutable(normalizedRoot, ['compile.exe']),
       ideExe: findExecutable(normalizedRoot, ['cvi.exe', 'CVI.exe']),
       clangCcExe: findExecutable(normalizedRoot, ['clang-cc.exe', 'clang.exe', 'clang-cl.exe'], true),
+      clangExe: findClang(normalizedRoot),
+      cvilinkExe: findExecutable(normalizedRoot, ['cvilink.exe']),
+      rcExe: findRcExe(),
+      sdkHeaderPath: findSdkHeaderPath(),
+      windowsSdkLibPath32: findWindowsSdkLibPath(false),
+      windowsSdkLibPath64: findWindowsSdkLibPath(true),
       source
     };
   }

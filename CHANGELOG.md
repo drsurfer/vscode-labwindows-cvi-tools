@@ -1,4 +1,25 @@
 # Changelog
+## [0.0.31] - 2026-11-17
+
+### Added
+- **Discrete Compilation Engine with Ninja & Official NI Toolchain Components**:
+  - Replaced reliance on the opaque, monolithic `Compile.exe` driver with a granular, industry-standard discrete build workflow using **Ninja**.
+  - Directly drives the official National Instruments components: Clang 3.3 (`clang.exe -cc1`), Resource Compiler (`rc.exe`), and Linker (`cvilink.exe`).
+  - Isolates intermediate artifacts in `.build/<project_name>/<Config>/`, keeping the project root directory clean.
+  - Automatically tracks C header dependencies using Clang `-dependency-file` / `-MT` (`deps = gcc`), achieving millisecond-level incremental builds.
+  - Enables user customization of Windows Resource files (`resources.in.rc`) by automatically merging project `.rc` fragments (e.g. `<project_name>.rc` or custom configured `.rc` path) with auto-generated version information, application manifests, and icons.
+  - Outputs targets to `.build/` and copies final binaries (`.exe`, `.dll`, `.lib`) to the destination configured in the `.prj` file, automatically preserving compatibility with native GDB DWARF symbol injection.
+  - Dedicated Ninja commands: `labwindowsCvi.buildNinja` ("Build with Ninja"), `labwindowsCvi.rebuildNinja` ("Rebuild with Ninja"), and `labwindowsCvi.cleanNinja` ("Clean (Ninja)"), accessible via Command Palette, project context menus, and Quick Actions.
+- **Environment & Prerequisites Analysis ("CVI Doctor")**:
+  - Automatically runs an analysis of required development tools and environment dependencies on extension startup.
+  - Inspects and logs a formatted diagnostic banner to the `LabWindows/CVI` output channel covering:
+    - LabWindows/CVI installations and discrete toolchain executables (`compile.exe`, `cvi.exe`, `clang.exe`, `cvilink.exe`, `rc.exe`, SDK header files, and MSVC/SDK libraries).
+    - Microsoft C/C++ Extension (`ms-vscode.cpptools`).
+    - Ninja Build System (`ninja.exe` path and version).
+    - Debugger and helpers (32-bit & 64-bit GDB, `objcopy.exe`, and telemetry tools).
+  - Provides autonomous 1-click installation for missing tools (Ninja via WinGet or direct release binary download from GitHub; GDB via WinGet; Microsoft C/C++ extension via VS Code marketplace).
+  - New interactive command: `labwindowsCvi.checkPrerequisites` ("LabWindows/CVI: Check Prerequisites & Environment Analysis").
+
 ## [0.0.30] - 2026-11-16
 
 ### Fixed

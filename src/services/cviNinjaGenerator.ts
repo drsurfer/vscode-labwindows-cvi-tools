@@ -1,0 +1,524 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } from '../model/types';
+import { CviParser } from '../model/cviParser';
+
+export interface NinjaGenerationOptions {
+  projectRef: CviWorkspaceProjectRef;
+  project: CviProject;
+  installation: CviInstallation;
+  buildMode: CviBuildMode;
+  effectiveConfig: {
+    mode: CviBuildMode;
+    customName?: string;
+    displayLabel: string;
+    is64Bit: boolean;
+    isRelease: boolean;
+  };
+  outputDir: string;
+  finalTargetPath: string;
+  customRcPath?: string;
+  preBuildActions?: string[];
+  customBuildActions?: string[];
+  postBuildActions?: string[];
+  embedProjectUirs?: boolean;
+}
+
+export class CviNinjaGenerator {
+  constructor(private readonly parser: CviParser) {}
+
+  /**
+   * Generates all required discrete build files in outputDir.
+   */
+  generate(options: NinjaGenerationOptions): { ninjaFile: string; intermediateTarget: string } {
+    const { outputDir } = options;
+    fs.mkdirSync(outputDir, { recursive: true });
+
+    // 1. Generate manifest.xml
+    const manifestPath = path.join(outputDir, 'manifest.xml');
+    this.generateManifest(manifestPath);
+
+    // 2. Generate resources.in.rc
+    const rcPath = path.join(outputDir, 'resources.in.rc');
+    this.generateRcFile(rcPath, manifestPath, options);
+
+    // 3. Generate CC_options.txt & CC_no_dep_options.txt
+    const ccOptionsPath = path.join(outputDir, 'CC_options.txt');
+    const ccNoDepPath = path.join(outputDir, 'CC_no_dep_options.txt');
+    this.generateCompilerOptions(ccOptionsPath, ccNoDepPath, options);
+
+    // 4. Generate link_options.txt
+    const intermediateTarget = path.join(outputDir, path.basename(options.finalTargetPath));
+    const linkOptionsPath = path.join(outputDir, 'link_options.txt');
+    this.generateLinkOptions(linkOptionsPath, intermediateTarget, rcPath, options);
+
+    // 5. Generate build.ninja
+    const ninjaFile = path.join(outputDir, 'build.ninja');
+    this.generateNinjaFile(ninjaFile, intermediateTarget, rcPath, options);
+
+    return { ninjaFile, intermediateTarget };
+  }
+
+  private generateManifest(manifestPath: string): void {
+    const xml =
+      '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3" >\n' +
+      '  <asmv3:application>\n' +
+      '    <asmv3:windowsSettings xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">\n' +
+      '      <dpiAware>False</dpiAware>\n' +
+      '    </asmv3:windowsSettings>\n' +
+      '  </asmv3:application>\n' +
+      '</assembly>\n';
+    fs.writeFileSync(manifestPath, xml, 'utf-8');
+  }
+
+  private generateRcFile(rcPath: string, manifestPath: string, options: NinjaGenerationOptions): void {
+    const { project, projectRef, installation, effectiveConfig, customRcPath, embedProjectUirs } = options;
+    const projectDir = path.dirname(projectRef.absolutePath);
+    const lines: string[] = [];
+
+    lines.push('#pragma code_page(65001)');
+    const sdkHeader = installation.sdkHeaderPath
+      ? path.join(installation.sdkHeaderPath, 'winver.h').replace(/\\/g, '\\\\')
+      : 'winver.h';
+    lines.push(`#include "${sdkHeader}"`);
+    lines.push('');
+
+    // Default icon
+    const defaultIcon = path.join(installation.root, 'bin', 'default.ico').replace(/\\/g, '\\\\');
+    lines.push(`2 ICON "${defaultIcon}"`);
+    lines.push(`1 24 "${manifestPath.replace(/\\/g, '\\\\')}"`);
+    lines.push('');
+
+    // Embed project .UIRs if enabled
+    if (embedProjectUirs) {
+      lines.push('// Embedded Project .UIRs');
+      for (const file of project.files) {
+        if (!file.excluded && (file.type === 'User Interface Resource' || file.absolutePath.toLowerCase().endsWith('.uir'))) {
+          const uirFileName = path.basename(file.absolutePath);
+          lines.push(`${uirFileName} UIRFileType "${file.absolutePath.replace(/\\/g, '\\\\')}"`);
+        }
+      }
+      lines.push('');
+    }
+
+    // Stringtable
+    lines.push('STRINGTABLE DISCARDABLE');
+    lines.push('BEGIN');
+    lines.push(`  65535  "${projectRef.name}"`);
+    lines.push('END');
+    lines.push('');
+
+    // Version Info
+    const isDebug = !effectiveConfig.isRelease;
+    const desc = `${projectRef.name} (${effectiveConfig.displayLabel})`;
+    lines.push('VS_VERSION_INFO VERSIONINFO');
+    lines.push(' FILEVERSION 1,0,0,0');
+    lines.push(' PRODUCTVERSION 1,0,0,0');
+    lines.push(' FILEFLAGSMASK VS_FFI_FILEFLAGSMASK');
+    lines.push(` FILEFLAGS ${isDebug ? '0x1L' : '0x0L'}`);
+    lines.push(' FILEOS VOS__WINDOWS32');
+    const isDll = project.targetType === 'Dynamic Link Library';
+    const isLib = project.targetType === 'Static Library';
+    const fileType = isDll ? 'VFT_DLL' : isLib ? 'VFT_STATIC_LIB' : 'VFT_APP';
+    lines.push(` FILETYPE ${fileType}`);
+    lines.push(' FILESUBTYPE VFT_UNKNOWN');
+    lines.push('BEGIN');
+    lines.push('    BLOCK "StringFileInfo"');
+    lines.push('    BEGIN');
+    lines.push('        BLOCK "040904b0"');
+    lines.push('        BEGIN');
+    lines.push(`            VALUE "CompanyName", "Megaris s.r.l.\\0"`);
+    lines.push(`            VALUE "FileDescription", "${desc}\\0"`);
+    lines.push(`            VALUE "FileVersion", "1.0\\0"`);
+    lines.push(`            VALUE "InternalName", "${projectRef.name}\\0"`);
+    lines.push(`            VALUE "LegalCopyright", "Copyright 2026\\0"`);
+    lines.push(`            VALUE "OriginalFilename", "${path.basename(options.finalTargetPath)}\\0"`);
+    lines.push(`            VALUE "ProductName", "${projectRef.name}\\0"`);
+    lines.push(`            VALUE "ProductVersion", "1.0\\0"`);
+    lines.push('        END');
+    lines.push('    END');
+    lines.push('    BLOCK "VarFileInfo"');
+    lines.push('    BEGIN');
+    lines.push('        VALUE "Translation", 0x409, 0x4b0');
+    lines.push('    END');
+    lines.push('END');
+    lines.push('');
+
+    // Automatic custom RC include (Hybrid approach)
+    let userRc: string | undefined;
+    if (customRcPath) {
+      userRc = path.isAbsolute(customRcPath) ? customRcPath : path.join(projectDir, customRcPath);
+    } else {
+      const defaultPrjRc = path.join(projectDir, `${projectRef.name}.rc`);
+      if (fs.existsSync(defaultPrjRc)) {
+        userRc = defaultPrjRc;
+      }
+    }
+
+    if (userRc && fs.existsSync(userRc)) {
+      lines.push('// User-defined Custom Resource File');
+      lines.push(`#include "${userRc.replace(/\\/g, '\\\\')}"`);
+      lines.push('');
+    }
+
+    fs.writeFileSync(rcPath, lines.join('\n'), 'utf-8');
+  }
+
+  private generateCompilerOptions(ccOptionsPath: string, ccNoDepPath: string, options: NinjaGenerationOptions): void {
+    const { installation, effectiveConfig, projectRef, project } = options;
+    const is64 = effectiveConfig.is64Bit;
+    const projectDir = path.dirname(projectRef.absolutePath);
+
+    // CC_no_dep_options.txt: -force-include-file mappings
+    const noDepTokens: string[] = [];
+    for (const f of project.files) {
+      if (f.type === 'CSource' || f.type === 'Include') {
+        const rel = path.basename(f.absolutePath);
+        noDepTokens.push(`-force-include-file "${rel}";"${f.absolutePath}"`);
+      }
+    }
+    fs.writeFileSync(ccNoDepPath, noDepTokens.join(' ') + '\n', 'utf-8');
+
+    // CC_options.txt
+    const includeDirs = this.getStandardIncludeDirectories(installation, is64, projectDir);
+    const triple = is64 ? 'amd64-pc-win32' : 'i386-pc-win32';
+    const stackAlign = is64 ? '16' : '8';
+
+    const opts: string[] = [
+      `-triple ${triple}`,
+      `-mstack-alignment=${stackAlign}`,
+      '-fno-caret-diagnostics',
+      '-fno-gnu-keywords',
+      '-fms-compatibility',
+      '-mms-bitfields',
+      '-fmath-errno',
+      '-Wno-everything',
+      '-Werror=gnu',
+      '-Werror=pointer-arith',
+      '-Werror=invalid-return',
+      '-fascii-in-identifiers',
+      '-mdisable-fp-elim',
+      '-Wuninitialized',
+      '-Wreturn-type',
+      '-Werror=implicit-function-declaration',
+      '-Wchar-init',
+      '-Wpointer-int-conv',
+      '-Wint-conversion',
+      '-Wpointer-conv',
+      '-Wmissing-return-value',
+      '-Winvalid-return',
+      '-Wduplicate-decl-specifier',
+      '-Wknr-promoted-parameter',
+      '-fdiagnostics-show-option',
+      '-cvi-debugging=standard',
+      '-cvi-no-builtin-functions',
+      '-Wuninitialized-runtime'
+    ];
+
+    if (!is64) {
+      opts.push('-Wpointer-sign', '-Wunreachable-code', '-Wparentheses', '-Wunused-variable');
+    }
+
+    for (const inc of includeDirs) {
+      if (fs.existsSync(inc)) {
+        opts.push(`-I "${inc}"`);
+      }
+    }
+
+    fs.writeFileSync(ccOptionsPath, opts.join(' ') + '\n', 'utf-8');
+  }
+
+  private getStandardIncludeDirectories(installation: CviInstallation, is64: boolean, projectDir: string): string[] {
+    const root = installation.root;
+    const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+    const progData = process.env.ProgramData ?? 'C:\\ProgramData';
+    const niShared = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI');
+    const label = installation.label || 'CVI2020';
+
+    const dirs: string[] = [
+      projectDir,
+      path.join(root, 'toolslib', 'activex', 'word'),
+      path.join(root, 'toolslib', 'activex', 'excel'),
+      path.join(root, 'toolslib', 'custctrl'),
+      path.join(root, 'toolslib', 'custctrl', 'custsupp'),
+      path.join(root, 'toolslib', 'cvirtsup'),
+      path.join(root, 'toolslib', 'datasock'),
+      path.join(root, 'toolslib', 'daqUtil'),
+      path.join(root, 'toolslib', 'printing'),
+      path.join(root, 'toolslib', 'toolbox'),
+      path.join(root, 'toolslib', 'reportgen'),
+      path.join(root, 'toolslib', 'localui'),
+      path.join(root, 'instr'),
+      path.join(niShared, 'toolslib', 'custctrl'),
+      path.join(niShared, 'toolslib', 'custctrl', 'custsupp'),
+      path.join(niShared, 'instr'),
+      path.join(progData, 'National Instruments', label, 'instr'),
+      path.join(root, 'include'),
+      path.join(niShared, 'include'),
+      path.join(progData, 'National Instruments', label, 'include'),
+      path.join(progData, 'National Instruments', 'CVI', 'include'),
+      path.join(root, 'include', 'ansi'),
+      path.join(root, 'include', 'clang', '3.3'),
+      'C:\\Program Files\\IVI Foundation\\IVI\\Include',
+      is64
+        ? 'C:\\Program Files\\IVI Foundation\\VISA\\win64\\include'
+        : 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\winnt\\include',
+      installation.sdkHeaderPath ?? path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'SDKHeaderFiles', '8.1'),
+      path.join(root, 'bin'),
+      path.join(niShared, 'Bin')
+    ];
+
+    return dirs;
+  }
+
+  private generateLinkOptions(
+    linkOptionsPath: string,
+    intermediateTarget: string,
+    rcPath: string,
+    options: NinjaGenerationOptions
+  ): void {
+    const { project, projectRef, installation, effectiveConfig, outputDir } = options;
+    const is64 = effectiveConfig.is64Bit;
+    const isRelease = effectiveConfig.isRelease;
+    const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`, '-timestamp'];
+
+    if (!isRelease) {
+      lines.push('-debug:2');
+    }
+
+    lines.push(`-project:${projectRef.absolutePath}`);
+    const resFile = path.join(outputDir, 'resources.res');
+    lines.push(`-res:${resFile}`);
+
+    // Entry point based on target type
+    if (project.targetType === 'Dynamic Link Library') {
+      lines.push(is64 ? '-entry:DllMainCRTStartup' : '-entry:_DllMainCRTStartup@12');
+    } else if (project.targetType === 'Executable') {
+      if (isRelease) {
+        lines.push(is64 ? '-entry:CVIWinMainStartupCode' : '-entry:_CVIWinMainStartupCode@0');
+      } else {
+        lines.push(is64 ? '-entry:CVIWinMainStartupCodeForDebugging' : '-entry:_CVIWinMainStartupCodeForDebugging@0');
+      }
+    }
+
+    lines.push('-base:0x400000');
+    lines.push(`-linked:${path.join(outputDir, 'linkersummary.txt')}`);
+    lines.push(`-dlldeps:${path.join(outputDir, 'dlldependencies.txt')}`);
+    lines.push(`-licensing:${path.join(outputDir, 'linkerlicensing.txt')}`);
+    lines.push(`-browsedeps:${path.join(outputDir, 'moduledependencies.txt')}`);
+    lines.push(`-stackreserve:${is64 ? '1048576' : '250000'}`);
+    lines.push('-stackcommit:4096');
+
+    // Input objects
+    for (const f of project.files) {
+      if (!f.excluded && f.type === 'CSource') {
+        const objName = `${path.basename(f.absolutePath, path.extname(f.absolutePath))}.obj`;
+        lines.push(`-in:${path.join(outputDir, objName)}`);
+      }
+    }
+
+    // Input library / object files defined in .prj
+    for (const f of project.files) {
+      if (!f.excluded && (f.type === 'Library' || f.type === 'Object')) {
+        lines.push(`-more:${f.absolutePath}`);
+      }
+    }
+
+    // Standard CVI and Windows libraries
+    const stdLibs = this.getStandardLibraries(installation, is64);
+    for (const lib of stdLibs) {
+      if (fs.existsSync(lib)) {
+        lines.push(`-more:${lib}`);
+      }
+    }
+
+    fs.writeFileSync(linkOptionsPath, lines.join('\n') + '\n', 'utf-8');
+  }
+
+  private getStandardLibraries(installation: CviInstallation, is64: boolean): string[] {
+    const root = installation.root;
+    const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+    const niShared = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI', 'Bin');
+    const msvcDir = path.join(root, 'bin', is64 ? 'msvc64' : 'msvc');
+    const niSharedMsvc = path.join(niShared, is64 ? 'msvc64' : 'msvc');
+    const sdkLib = is64 ? installation.windowsSdkLibPath64 : installation.windowsSdkLibPath32;
+
+    const libs: string[] = [
+      path.join(msvcDir, 'cvistart.lib'),
+      path.join(msvcDir, 'cvi.lib'),
+      path.join(msvcDir, 'advanlys.lib'),
+      ...(sdkLib ? [path.join(sdkLib, 'advapi32.lib'), path.join(sdkLib, 'bufferoverflowu.lib')] : []),
+      path.join(msvcDir, 'cviauto.lib'),
+      path.join(msvcDir, 'cvidotnet.lib'),
+      path.join(msvcDir, 'cvinetstreams.lib'),
+      path.join(msvcDir, 'cvinetv.lib'),
+      path.join(msvcDir, 'cvintwrk.lib'),
+      path.join(msvcDir, 'cvitdms.lib'),
+      ...(sdkLib ? [path.join(sdkLib, 'gdi32.lib'), path.join(sdkLib, 'kernel32.lib')] : []),
+      path.join(niSharedMsvc, 'NIDAQmx.lib'),
+      path.join(niSharedMsvc, 'nisyscfg.lib'),
+      path.join(msvcDir, 'omp.lib'),
+      path.join(root, 'toolslib', 'toolbox', is64 ? 'msvc64' : 'msvc', 'toolbox.obj'),
+      ...(sdkLib ? [path.join(sdkLib, 'user32.lib'), path.join(sdkLib, 'uuid.lib')] : []),
+      path.join(niSharedMsvc, 'visa.lib'),
+      ...(sdkLib ? [path.join(sdkLib, 'winmm.lib')] : [])
+    ];
+
+    return libs;
+  }
+
+  private generateNinjaFile(
+    ninjaFile: string,
+    intermediateTarget: string,
+    rcPath: string,
+    options: NinjaGenerationOptions
+  ): void {
+    const { installation, effectiveConfig, project, outputDir, finalTargetPath } = options;
+    const is64 = effectiveConfig.is64Bit;
+    const clangExe = installation.clangExe ?? path.join(installation.root, 'bin', 'clang', '3.3', 'clang.exe');
+    const rcExe = installation.rcExe ?? 'rc.exe';
+    const cvilinkExe = installation.cvilinkExe ?? path.join(installation.root, 'bin', 'cvilink.exe');
+    const sdkHeaders = installation.sdkHeaderPath ?? '';
+
+    // Defines for clang
+    const defines = [
+      '-D_CVI_="2000"',
+      is64 ? '-D_NI_x64_="1"' : '-D_NI_i386_="1"',
+      '-D_NI_mswin_="1"',
+      is64 ? '-D_NI_mswin64_="1"' : '-D_NI_mswin32_="1"',
+      !effectiveConfig.isRelease ? '-D_CVI_DEBUG_="1"' : '',
+      project.targetType === 'Dynamic Link Library' ? '-D_CVI_DLL_="1"' : '-D_CVI_EXE_="1"',
+      '-D_LINK_CVIRTE_="1"',
+      '-D_CVI_FDS_="1"',
+      '-D_CVI_USE_FUNCS_FOR_VARS_="1"',
+      '-D__DEFALIGN="8"',
+      '-D_NI_VC_="220"',
+      '-D_WIN32="1"',
+      is64 ? '-D_WIN64="1"' : '',
+      '-DWIN32="1"',
+      is64 ? '-DWIN64="1"' : '',
+      '-D__WIN32__="1"',
+      is64 ? '-D__WIN64__="1"' : '',
+      '-D_WINDOWS="1"',
+      '-D__NT__="1"',
+      is64 ? '-D_M_X64="1" -D_M_AMD64="1"' : '-D_M_IX86="400"',
+      '-D__FLAT__="1"',
+      '-D_PUSHPOP_SUPPORTED="1"',
+      '-D_CVI_C99_EXTENSIONS_="1"',
+      '-D_CVI_PROFILE_LEVEL_="0"',
+      '-D_TARGET_FILE_VERSION_="\\"1.0.0.0\\""',
+      '-D_TARGET_PRODUCT_VERSION_="\\"1.0.0.0\\""',
+      `-D_CVI_CONFIGURATION_NAME_="\\"${effectiveConfig.displayLabel}\\""`,
+      '-D_CVI_RTE_SHARED_="1"'
+    ].filter(Boolean).join(' ');
+
+    const escapeNinja = (p: string): string => p.replace(/\$/g, '$$').replace(/:/g, '$:').replace(/ /g, '$ ');
+
+    const lines: string[] = [
+      '# Generated by LabWindows/CVI Tools for VS Code',
+      'ninja_required_version = 1.8',
+      '',
+      `cvi_clang = ${clangExe}`,
+      `cvi_rc = ${rcExe}`,
+      `cvi_link = ${cvilinkExe}`,
+      `sdk_headers = ${sdkHeaders}`,
+      `arch_cpu = ${is64 ? 'x86-64' : 'i386'}`,
+      `cvi_defines = ${defines}`,
+      '',
+      'rule compile_c',
+      '  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots -cvi-file-encoding=ansi -fcvi-decorate-path-names -target-cpu $arch_cpu -std=c99 @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in',
+      '  description = CC $in',
+      '  depfile = $out.d',
+      '  deps = gcc',
+      '',
+      'rule compile_rc',
+      '  command = "$cvi_rc" /d _CVI_ /i "$sdk_headers" /fo $out $in',
+      '  description = RC $in',
+      '',
+      'rule link',
+      '  command = "$cvi_link" -cmd:link_options.txt -flags:0 -expiry:0',
+      '  description = LINK $out',
+      '',
+      'rule copy_target',
+      '  command = powershell -NoProfile -NonInteractive -Command "Copy-Item -Path \'$in\' -Destination \'$out\' -Force"',
+      '  description = COPY $in -> $out',
+      '',
+      'rule action',
+      '  command = cmd.exe /c $cmd',
+      '  description = $desc',
+      ''
+    ];
+
+    // Pre-build actions
+    let preBuildEdge: string | undefined;
+    if (options.preBuildActions && options.preBuildActions.length > 0) {
+      preBuildEdge = 'pre_build_step';
+      const cmdStr = options.preBuildActions.join(' && ').replace(/"/g, '\\"');
+      lines.push(`build ${preBuildEdge}: action`);
+      lines.push(`  cmd = ${cmdStr}`);
+      lines.push(`  desc = Pre-build action`);
+      lines.push('');
+    }
+
+    // Build object files
+    const objFiles: string[] = [];
+    for (const f of project.files) {
+      if (!f.excluded && f.type === 'CSource') {
+        const objName = `${path.basename(f.absolutePath, path.extname(f.absolutePath))}.obj`;
+        const objTarget = escapeNinja(path.join(outputDir, objName));
+        const srcTarget = escapeNinja(f.absolutePath);
+        objFiles.push(objTarget);
+
+        if (preBuildEdge) {
+          lines.push(`build ${objTarget}: compile_c ${srcTarget} || ${preBuildEdge}`);
+        } else {
+          lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
+        }
+      }
+    }
+    lines.push('');
+
+    // Compile RC
+    const resTarget = escapeNinja(path.join(outputDir, 'resources.res'));
+    const rcSource = escapeNinja(rcPath);
+    const uirDeps: string[] = [];
+    if (options.embedProjectUirs) {
+      for (const f of project.files) {
+        if (!f.excluded && (f.type === 'User Interface Resource' || f.absolutePath.toLowerCase().endsWith('.uir'))) {
+          uirDeps.push(escapeNinja(f.absolutePath));
+        }
+      }
+    }
+    const uirDepString = uirDeps.length > 0 ? ` | ${uirDeps.join(' ')}` : '';
+    lines.push(`build ${resTarget}: compile_rc ${rcSource}${uirDepString}`);
+    lines.push('');
+
+    // Link
+    const intermedTargetEsc = escapeNinja(intermediateTarget);
+    const linkDeps = [...objFiles, resTarget].join(' ');
+    lines.push(`build ${intermedTargetEsc}: link ${linkDeps}`);
+    lines.push('');
+
+    // Copy target to final destination
+    const finalTargetEsc = escapeNinja(finalTargetPath);
+    lines.push(`build ${finalTargetEsc}: copy_target ${intermedTargetEsc}`);
+    lines.push('');
+
+    // Post-build actions
+    let topTarget = finalTargetEsc;
+    if (options.postBuildActions && options.postBuildActions.length > 0) {
+      const postBuildEdge = 'post_build_step';
+      const cmdStr = options.postBuildActions.join(' && ').replace(/"/g, '\\"');
+      lines.push(`build ${postBuildEdge}: action ${finalTargetEsc}`);
+      lines.push(`  cmd = ${cmdStr}`);
+      lines.push(`  desc = Post-build action`);
+      lines.push('');
+      topTarget = postBuildEdge;
+    }
+
+    lines.push(`default ${topTarget}`);
+    lines.push('');
+
+    fs.writeFileSync(ninjaFile, lines.join('\n'), 'utf-8');
+  }
+}
