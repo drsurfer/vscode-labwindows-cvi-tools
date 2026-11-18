@@ -13,7 +13,24 @@ export interface ExecuteStepOptions {
 }
 
 export class CviBuildStepService {
+  private activeChild?: any;
+  private _abortRequested = false;
+
+  cancel(): void {
+    this._abortRequested = true;
+    if (this.activeChild?.pid) {
+      try {
+        if (process.platform === 'win32') {
+          spawn('taskkill', ['/pid', String(this.activeChild.pid), '/T', '/F']);
+        } else {
+          this.activeChild.kill('SIGTERM');
+        }
+      } catch { /* ignored */ }
+    }
+  }
+
   async executeStep(options: ExecuteStepOptions): Promise<boolean> {
+    this._abortRequested = false;
     const { stepType, actions, context, outputChannel, outputDir } = options;
     const activeActions = (actions || [])
       .map((a) => String(a ?? '').trim())
@@ -122,25 +139,38 @@ export class CviBuildStepService {
         env,
         windowsHide: true
       });
+      this.activeChild = child;
 
       child.stdout.on('data', (data: Buffer) => {
-        outputChannel.append(data.toString());
+        if (!this._abortRequested) {
+          outputChannel.append(data.toString());
+        }
       });
 
       child.stderr.on('data', (data: Buffer) => {
-        outputChannel.append(data.toString());
+        if (!this._abortRequested) {
+          outputChannel.append(data.toString());
+        }
       });
 
       child.on('error', (err) => {
+        this.activeChild = undefined;
         clearInterval(pollInterval);
         drainOut();
-        outputChannel.appendLine(`[X] Unable to execute ${stepLabel}: ${err.message}`);
+        if (!this._abortRequested) {
+          outputChannel.appendLine(`[X] Unable to execute ${stepLabel}: ${err.message}`);
+        }
         resolve(false);
       });
 
       child.on('close', (code) => {
+        this.activeChild = undefined;
         clearInterval(pollInterval);
         drainOut();
+        if (this._abortRequested) {
+          resolve(false);
+          return;
+        }
         if (code === 0) {
           outputChannel.appendLine(`[OK] ${stepLabel} completed successfully.`);
           resolve(true);

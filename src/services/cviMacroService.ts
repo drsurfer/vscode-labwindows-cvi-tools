@@ -46,7 +46,8 @@ export function getDefaultMacroContext(partial: {
   const normProjectPath = toWinPath(partial.projectPath);
   const normTargetPath = toWinPath(partial.targetPath);
   const projectDir = partial.projectDir ? toWinPath(partial.projectDir) : path.win32.dirname(normProjectPath);
-  const projectName = partial.projectName || path.win32.basename(normProjectPath, path.win32.extname(normProjectPath));
+  const rawProjectName = partial.projectName || path.win32.basename(normProjectPath);
+  const projectName = rawProjectName.toLowerCase().endsWith('.prj') ? rawProjectName : `${rawProjectName}.prj`;
   const targetDir = partial.targetDir ? toWinPath(partial.targetDir) : path.win32.dirname(normTargetPath);
   const targetName = partial.targetName || path.win32.basename(normTargetPath, path.win32.extname(normTargetPath));
 
@@ -87,10 +88,13 @@ export function getDefaultMacroContext(partial: {
  * so that cmd.exe and any nested scripts natively expand %CVI...% variables.
  */
 export function buildCviProcessEnv(context: CviMacroContext): Record<string, string> {
+  const projNameWithExt = context.projectName.toLowerCase().endsWith('.prj')
+    ? context.projectName
+    : `${context.projectName}.prj`;
   return {
     CVIDIR: context.cviDir,
     CVIPROJDIR: context.projectDir,
-    CVIPROJNAME: context.projectName,
+    CVIPROJNAME: projNameWithExt,
     CVIPROJPATH: context.projectPath,
     CVITARGETDIR: context.targetDir,
     CVITARGETNAME: context.targetName,

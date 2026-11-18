@@ -80,6 +80,7 @@ export class CviBuildService {
   private currentReport: CviBuildReport | undefined;
   private readonly buildStepService = new CviBuildStepService();
   private _isBuilding = false;
+  private _abortRequested = false;
   private _buildingProject: string | undefined = undefined;
   private activeChildProcess?: any;
   private readonly _onDidChangeBuilding = new vscode.EventEmitter<{ isBuilding: boolean; projectPath?: string; label?: string }>();
@@ -89,8 +90,9 @@ export class CviBuildService {
     if (!this.isBuilding) {
       return;
     }
-    this.output.appendLine('[CVI] Cancelling build operation...');
+    this._abortRequested = true;
     this.discreteBuilds?.cancelBuild();
+    this.buildStepService.cancel();
     if (this.activeChildProcess?.pid) {
       try {
         if (process.platform === 'win32') {
@@ -99,7 +101,7 @@ export class CviBuildService {
           this.activeChildProcess.kill('SIGTERM');
         }
       } catch (err: any) {
-        this.output.appendLine(`[CVI] Error stopping compiler process: ${err?.message || err}`);
+        this.traceOutput.appendLine(`[CVI] Error stopping compiler process: ${err?.message || err}`);
       }
     }
   }
@@ -277,6 +279,7 @@ export class CviBuildService {
 
     const title = `${rebuild ? 'Rebuilding' : 'Building'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`;
     this._isBuilding = true;
+    this._abortRequested = false;
     this._buildingProject = ref.absolutePath;
     this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: title });
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', true);
@@ -349,6 +352,11 @@ export class CviBuildService {
       }
 
       for (let i = 0; i < order.length; i++) {
+        if (this._abortRequested) {
+          this.output.appendLine('\nBuild cancelled.');
+          vscode.window.showInformationMessage('Build cancelled.');
+          return false;
+        }
         const item = order[i];
         progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
         const cwd = path.dirname(item.absolutePath);
@@ -414,6 +422,11 @@ export class CviBuildService {
               outputChannel: this.output,
               outputDir
             });
+            if (this._abortRequested) {
+              this.output.appendLine('\nBuild cancelled.');
+              vscode.window.showInformationMessage('Build cancelled.');
+              return false;
+            }
             if (!customOk) {
               failedAt = `Custom build actions — ${item.name}`;
               this.recordSyntheticFailure(failedAt, 'A custom build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
@@ -428,6 +441,11 @@ export class CviBuildService {
               outputChannel: this.output,
               outputDir
             });
+            if (this._abortRequested) {
+              this.output.appendLine('\nBuild cancelled.');
+              vscode.window.showInformationMessage('Build cancelled.');
+              return false;
+            }
             if (!preOk) {
               failedAt = `Pre-build actions — ${item.name}`;
               this.recordSyntheticFailure(failedAt, 'A pre-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
@@ -438,6 +456,11 @@ export class CviBuildService {
 
         const args: string[] = [item.absolutePath, ...compilerArgs];
         const result = await this.runCviCompile(installation.compileExe!, args, cwd, `${rebuild ? 'Rebuild' : 'Build'} ${item.name} (${effective.displayLabel})`);
+        if (this._abortRequested) {
+          this.output.appendLine('\nBuild cancelled.');
+          vscode.window.showInformationMessage('Build cancelled.');
+          return false;
+        }
         if (!result.success) {
           failedAt = this.currentReport?.failedAt ?? `${rebuild ? 'Rebuild' : 'Build'} ${item.name}`;
           return false;
@@ -458,6 +481,11 @@ export class CviBuildService {
             outputChannel: this.output,
             outputDir
           });
+          if (this._abortRequested) {
+            this.output.appendLine('\nBuild cancelled.');
+            vscode.window.showInformationMessage('Build cancelled.');
+            return false;
+          }
           if (!postOk) {
             failedAt = `Post-build actions — ${item.name}`;
             this.recordSyntheticFailure(failedAt, 'A post-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
@@ -678,6 +706,9 @@ export class CviBuildService {
               ok = await this.executeBuild(actionChoice.rebuild, ref, installation, progress);
             }
             if (!ok) {
+              if (this._abortRequested) {
+                return;
+              }
               this.output.appendLine(`\n[CVI] !!! Batch Build aborted: failed on ${configLabel} !!!`);
               vscode.window.showErrorMessage(`LabWindows/CVI: Batch Build failed on ${configLabel} configuration.`);
               return;
@@ -1180,6 +1211,10 @@ end
     if (this.currentReport !== report) {
       return;
     }
+    if (this._abortRequested) {
+      this.currentReport = undefined;
+      return;
+    }
     const durationMs = Date.now() - report.startedMs;
     this.output.appendLine('');
     this.output.appendLine('='.repeat(80));
@@ -1356,7 +1391,7 @@ end
       let logOffset = 0;
       let closed = false;
       const drainLog = (): void => {
-        if (!fs.existsSync(logFile)) return;
+        if (this._abortRequested || !fs.existsSync(logFile)) return;
         try {
           const data = fs.readFileSync(logFile);
           if (data.length > logOffset) {
@@ -1374,6 +1409,10 @@ end
         this.activeChildProcess = undefined;
         clearInterval(timer);
         drainLog();
+        if (this._abortRequested) {
+          resolve({ success: false, code: code ?? -1, stdout: '', stderr: '', logText: '', logFile, durationMs: Date.now() - started, diagnostics: [] });
+          return;
+        }
         const durationMs = Date.now() - started;
         const combinedOutput = [stdout, stderr, logText].filter(Boolean).join('\n');
         const diagnostics = launchError
@@ -1394,8 +1433,16 @@ end
       };
       const child = spawn(compileExe, allArgs, { cwd, env, windowsHide: true, shell: false });
       this.activeChildProcess = child;
-      child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); this.traceOutput.append(data.toString()); });
-      child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); this.traceOutput.append(data.toString()); });
+      child.stdout.on('data', (data: Buffer) => {
+        if (this._abortRequested) return;
+        stdout += data.toString();
+        this.traceOutput.append(data.toString());
+      });
+      child.stderr.on('data', (data: Buffer) => {
+        if (this._abortRequested) return;
+        stderr += data.toString();
+        this.traceOutput.append(data.toString());
+      });
       child.on('error', (error) => finish(null, error));
       child.on('close', (code) => finish(code));
     });

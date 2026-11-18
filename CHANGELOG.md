@@ -1,4 +1,18 @@
 # Changelog
+## [0.0.41] - 2026-11-18
+
+### Fixed & Improved
+- **Project Filename Extension Normalization (`CVIPROJNAME`)**:
+  - Normalized the `CVIPROJNAME` macro in both process environment contexts and Build Step batch files (`@set CVIPROJNAME=...`) to always include the complete `.prj` extension (e.g. `MegaLib.prj` instead of `MegaLib`).
+- **Streamlined "Build Output" (Ninja)**:
+  - Removed verbose diagnostic lines ("Ninja Executable" and "Parallelism") from the primary "Build Output" channel.
+  - Relocated these diagnostics to the dedicated "LabWindows/CVI - Build Trace" channel, keeping the primary "Build Output" clear and focused on essential build steps, project build order, progress, and errors.
+- **Graceful Build Cancellation Handling**:
+  - Implemented clean interception and cancellation when the user clicks "Cancel build" or aborts via the progress notification token.
+  - Added cancellation tracking and child process tree termination (`taskkill /T /F`) across both Ninja discrete builds and Compile.exe legacy builds, as well as `CviBuildStepService` batch execution.
+  - Suppressed exit-code exceptions, pipe errors, and noisy diagnostics from forcibly interrupted compiler/Ninja child processes.
+  - Outputs exclusively `Build cancelled.` in the "Build Output" window upon cancellation with a clean information message, suppressing false "BUILD FAILED" banners.
+
 ## [0.0.40] - 2026-11-18
 
 ### Fixed & Improved

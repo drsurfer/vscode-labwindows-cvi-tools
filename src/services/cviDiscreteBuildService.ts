@@ -65,6 +65,7 @@ export class CviDiscreteBuildService {
       return;
     }
     this._abortRequested = true;
+    this.buildStepService.cancel();
     if (this.activeProcess?.pid) {
       try {
         if (process.platform === 'win32') {
@@ -74,8 +75,6 @@ export class CviDiscreteBuildService {
         }
       } catch { /* ignored */ }
     }
-    this.output.appendLine('[CVI Ninja] Build cancelled by user.');
-    vscode.window.showWarningMessage('LabWindows/CVI (Ninja): Build cancelled by user.');
   }
 
   async build(rebuild = false, projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<boolean> {
@@ -162,16 +161,23 @@ export class CviDiscreteBuildService {
     this.output.appendLine(bar);
     this.output.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
     this.output.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
-    this.output.appendLine(` Ninja Executable        : ${ninjaExe}`);
-    this.output.appendLine(` Parallelism (Ninja -j)  : ${concurrency} thread(s) (Host logical cores: ${hostCores})`);
     this.output.appendLine(bar);
     this.output.appendLine('');
+
+    this.traceOutput.appendLine(bar);
+    this.traceOutput.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
+    this.traceOutput.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
+    this.traceOutput.appendLine(` Ninja Executable        : ${ninjaExe}`);
+    this.traceOutput.appendLine(` Parallelism (Ninja -j)  : ${concurrency} thread(s) (Host logical cores: ${hostCores})`);
+    this.traceOutput.appendLine(bar);
+    this.traceOutput.appendLine('');
 
     const allDiagnostics: ParsedNinjaDiagnostic[] = [];
 
     for (let i = 0; i < order.length; i++) {
       if (this._abortRequested) {
-        this.output.appendLine('\n[!] Discrete build aborted.');
+        this.output.appendLine('\nBuild cancelled.');
+        vscode.window.showInformationMessage('Build cancelled.');
         return false;
       }
       const item = order[i];
@@ -248,6 +254,11 @@ export class CviDiscreteBuildService {
           outputDir
         });
         if (!customOk) {
+          if (this._abortRequested) {
+            this.output.appendLine('\nBuild cancelled.');
+            vscode.window.showInformationMessage('Build cancelled.');
+            return false;
+          }
           this.output.appendLine(`\n[X] Custom build actions failed for ${item.name}.`);
           vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Custom build actions failed for ${item.name}.`);
           return false;
@@ -282,6 +293,11 @@ export class CviDiscreteBuildService {
           compilerDefines: itemBuildOptions.compilerDefines
         });
       } catch (err: any) {
+        if (this._abortRequested) {
+          this.output.appendLine('\nBuild cancelled.');
+          vscode.window.showInformationMessage('Build cancelled.');
+          return false;
+        }
         this.output.appendLine(`[X] Ninja generation failed for ${item.name}: ${err?.message || err}`);
         return false;
       }
@@ -303,6 +319,11 @@ export class CviDiscreteBuildService {
           outputDir
         });
         if (!preOk) {
+          if (this._abortRequested) {
+            this.output.appendLine('\nBuild cancelled.');
+            vscode.window.showInformationMessage('Build cancelled.');
+            return false;
+          }
           this.output.appendLine(`\n[X] Pre-build actions failed for ${item.name}.`);
           vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Pre-build actions failed for ${item.name}.`);
           return false;
@@ -314,6 +335,11 @@ export class CviDiscreteBuildService {
       allDiagnostics.push(...runResult.diagnostics);
 
       if (!runResult.success) {
+        if (this._abortRequested) {
+          this.output.appendLine('\nBuild cancelled.');
+          vscode.window.showInformationMessage('Build cancelled.');
+          return false;
+        }
         this.output.appendLine(`\n[X] Discrete build failed for ${item.name}. See diagnostics above.`);
         this.publishDiagnostics(allDiagnostics);
         vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Build failed for ${item.name}.`);
@@ -342,6 +368,11 @@ export class CviDiscreteBuildService {
           outputDir
         });
         if (!postOk) {
+          if (this._abortRequested) {
+            this.output.appendLine('\nBuild cancelled.');
+            vscode.window.showInformationMessage('Build cancelled.');
+            return false;
+          }
           this.output.appendLine(`\n[X] Post-build actions failed for ${item.name}.`);
           vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Post-build actions failed for ${item.name}.`);
           return false;
@@ -426,6 +457,9 @@ export class CviDiscreteBuildService {
       this.activeProcess = proc;
 
       proc.stdout.on('data', (d) => {
+        if (this._abortRequested) {
+          return;
+        }
         const text = d.toString();
         stdout += text;
         this.output.append(text);
@@ -433,6 +467,9 @@ export class CviDiscreteBuildService {
       });
 
       proc.stderr.on('data', (d) => {
+        if (this._abortRequested) {
+          return;
+        }
         const text = d.toString();
         stderr += text;
         this.output.append(text);
@@ -441,6 +478,15 @@ export class CviDiscreteBuildService {
 
       proc.on('close', (code) => {
         this.activeProcess = undefined;
+        if (this._abortRequested) {
+          resolve({
+            success: false,
+            stdout,
+            stderr,
+            diagnostics: []
+          });
+          return;
+        }
         const fullOutput = `${stdout}\n${stderr}`;
         const diagnostics = this.parseDiagnostics(fullOutput, cwd);
         resolve({
@@ -453,7 +499,9 @@ export class CviDiscreteBuildService {
 
       proc.on('error', (err) => {
         this.activeProcess = undefined;
-        this.output.appendLine(`[NINJA ERROR] ${err.message}`);
+        if (!this._abortRequested) {
+          this.output.appendLine(`[NINJA ERROR] ${err.message}`);
+        }
         resolve({
           success: false,
           stdout,
