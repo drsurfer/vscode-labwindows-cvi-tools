@@ -191,7 +191,7 @@ export class CviDiscreteBuildService {
 
       const projectDir = path.dirname(item.absolutePath);
       const safeConfigName = (isCustom ? customConfig : mode).replace(/[^a-zA-Z0-9_\-]/g, '_');
-      const outputDir = path.join(projectDir, '.build', item.name, safeConfigName);
+      const outputDir = path.join(projectDir, '.build', safeConfigName);
       const targetPath = this.parser.getTargetPath(item.absolutePath, isCustom ? customConfig : mode) ||
         path.join(projectDir, `${item.name}.exe`);
       const normTarget = normalizeRuntimePath(targetPath);
@@ -241,6 +241,16 @@ export class CviDiscreteBuildService {
             fs.rmSync(normTarget, { force: true });
             this.output.appendLine(`  [OK] Cleaned target: ${normTarget}`);
           } catch { /* ignored */ }
+        }
+        if (project.targetType === 'Static Library') {
+          const msvcSubdir = is64 ? 'msvc64' : 'msvc';
+          const msvcDir = path.join(projectDir, msvcSubdir);
+          const rootFileName = path.basename(normTarget);
+          const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
+          const msvcTarget = path.join(msvcDir, canonicalName);
+          const auxTarget = path.join(msvcDir, rootFileName);
+          try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.output.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
+          try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
         }
       }
 
@@ -358,6 +368,50 @@ export class CviDiscreteBuildService {
         }
       }
 
+      // 4b. If static library, flush, validate integrity and deterministically synchronize to root & msvc/msvc64
+      if (project.targetType === 'Static Library') {
+        const intermediateTarget = path.join(outputDir, path.basename(normTarget));
+        const intermedOk = await this.ensureLibraryFlushedAndValid(intermediateTarget);
+        if (!intermedOk) {
+          this.output.appendLine(`\n[X] Static library validation failed for intermediate target: ${intermediateTarget}`);
+          vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Generated static library is corrupted or missing: ${path.basename(intermediateTarget)}`);
+          return false;
+        }
+
+        const rootOk = await this.ensureLibraryFlushedAndValid(normTarget);
+        if (!rootOk) {
+          try {
+            fs.copyFileSync(intermediateTarget, normTarget);
+            await this.ensureLibraryFlushedAndValid(normTarget);
+          } catch (err: any) {
+            this.output.appendLine(`\n[X] Failed to synchronize library to project root: ${err?.message || err}`);
+            return false;
+          }
+        }
+
+        const msvcSubdir = is64 ? 'msvc64' : 'msvc';
+        const msvcDir = path.join(projectDir, msvcSubdir);
+        fs.mkdirSync(msvcDir, { recursive: true });
+
+        const rootFileName = path.basename(normTarget);
+        const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
+        const msvcTargetPath = path.join(msvcDir, canonicalName);
+
+        try {
+          fs.copyFileSync(normTarget, msvcTargetPath);
+          await this.ensureLibraryFlushedAndValid(msvcTargetPath);
+          if (is64 && rootFileName !== canonicalName) {
+            const auxFile = path.join(msvcDir, rootFileName);
+            if (fs.existsSync(auxFile)) {
+              try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
+            }
+          }
+          this.output.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
+        } catch (err: any) {
+          this.output.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
+        }
+      }
+
       // 5. Post-build actions: executed at the end of build, strictly only if compile and link succeeded
       if (settings.postBuildActions.length > 0) {
         const postOk = await this.buildStepService.executeStep({
@@ -404,7 +458,7 @@ export class CviDiscreteBuildService {
 
     for (const item of order) {
       const projectDir = path.dirname(item.absolutePath);
-      const buildRoot = path.join(projectDir, '.build', item.name);
+      const buildRoot = path.join(projectDir, '.build');
 
       this.output.appendLine(`Cleaning discrete build artifacts for ${item.name} in ${buildRoot}...`);
 
@@ -428,6 +482,19 @@ export class CviDiscreteBuildService {
           this.output.appendLine(`[OK] Removed target executable: ${targetPath}`);
           totalRemoved++;
         } catch { /* ignored */ }
+      }
+
+      const project = this.workspaces.getProject(item);
+      if (project?.targetType === 'Static Library' && targetPath) {
+        const is64 = mode === 'debug64' || mode === 'release64';
+        const msvcSubdir = is64 ? 'msvc64' : 'msvc';
+        const msvcDir = path.join(projectDir, msvcSubdir);
+        const rootFileName = path.basename(targetPath);
+        const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
+        const msvcTarget = path.join(msvcDir, canonicalName);
+        const auxTarget = path.join(msvcDir, rootFileName);
+        try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); totalRemoved++; } } catch { /* ignored */ }
+        try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
       }
     }
 
@@ -585,5 +652,48 @@ export class CviDiscreteBuildService {
     for (const [f, diags] of byFile) {
       this.diagnostics.set(vscode.Uri.file(f), diags);
     }
+  }
+
+  public async ensureLibraryFlushedAndValid(filePath: string, timeoutMs = 3000): Promise<boolean> {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (fs.existsSync(filePath)) {
+        try {
+          const stat = fs.statSync(filePath);
+          if (stat.size >= 8) {
+            let fd: number | undefined;
+            try {
+              fd = fs.openSync(filePath, 'r+');
+            } catch {
+              try {
+                fd = fs.openSync(filePath, 'r');
+              } catch {
+                // File temporarily locked by writing process or antivirus scanner
+              }
+            }
+            if (fd !== undefined) {
+              try {
+                try {
+                  fs.fsyncSync(fd);
+                } catch {
+                  // ignore if fsync not supported on fs
+                }
+                const magic = Buffer.alloc(8);
+                fs.readSync(fd, magic, 0, 8, 0);
+                if (magic.toString('ascii') === '!<arch>\n') {
+                  return true;
+                }
+              } finally {
+                fs.closeSync(fd);
+              }
+            }
+          }
+        } catch {
+          // Retry on next interval
+        }
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return false;
   }
 }

@@ -591,25 +591,10 @@ export class CviNinjaGenerator {
       '  description = LINK $out',
       '',
       'rule copy_target',
-      '  command = powershell -NoProfile -NonInteractive -Command "Copy-Item -Path \'$in\' -Destination \'$out\' -Force"',
+      '  command = cmd.exe /d /c copy /y /b "$in" "$out" > nul',
       '  description = COPY $in -> $out',
-      '',
-      'rule action',
-      '  command = cmd.exe /c $cmd',
-      '  description = $desc',
       ''
     );
-
-    // Pre-build actions
-    let preBuildEdge: string | undefined;
-    if (options.preBuildActions && options.preBuildActions.length > 0) {
-      preBuildEdge = 'pre_build_step';
-      const cmdStr = options.preBuildActions.join(' && ').replace(/"/g, '\\"');
-      lines.push(`build ${preBuildEdge}: action`);
-      lines.push(`  cmd = ${cmdStr}`);
-      lines.push(`  desc = Pre-build action`);
-      lines.push('');
-    }
 
     // Build object files
     const objFiles: string[] = [];
@@ -619,12 +604,7 @@ export class CviNinjaGenerator {
         const objTarget = escapeNinja(path.join(outputDir, objName));
         const srcTarget = escapeNinja(f.absolutePath);
         objFiles.push(objTarget);
-
-        if (preBuildEdge) {
-          lines.push(`build ${objTarget}: compile_c ${srcTarget} || ${preBuildEdge}`);
-        } else {
-          lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
-        }
+        lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
       }
     }
 
@@ -634,12 +614,7 @@ export class CviNinjaGenerator {
         const objTarget = escapeNinja(path.join(outputDir, objName));
         const srcTarget = escapeNinja(src);
         objFiles.push(objTarget);
-
-        if (preBuildEdge) {
-          lines.push(`build ${objTarget}: compile_c ${srcTarget} || ${preBuildEdge}`);
-        } else {
-          lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
-        }
+        lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
       }
     }
     lines.push('');
@@ -687,18 +662,7 @@ export class CviNinjaGenerator {
       lines.push('');
     }
 
-    // Post-build actions
-    let topTarget = isDll && finalLibEsc ? `${finalTargetEsc} ${finalLibEsc}` : finalTargetEsc;
-    if (options.postBuildActions && options.postBuildActions.length > 0) {
-      const postBuildEdge = 'post_build_step';
-      const cmdStr = options.postBuildActions.join(' && ').replace(/"/g, '\\"');
-      lines.push(`build ${postBuildEdge}: action ${topTarget}`);
-      lines.push(`  cmd = ${cmdStr}`);
-      lines.push(`  desc = Post-build action`);
-      lines.push('');
-      topTarget = postBuildEdge;
-    }
-
+    const topTarget = isDll && finalLibEsc ? `${finalTargetEsc} ${finalLibEsc}` : finalTargetEsc;
     lines.push(`default ${topTarget}`);
     lines.push('');
 

@@ -368,7 +368,7 @@ export class CviBuildService {
         const normTarget = targetPath ? normalizeRuntimePath(targetPath) : path.join(cwd, `${item.name}.exe`);
         const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, effective.customName || effective.mode);
         const nativeBuildActions = this.projectSettings.hasNativeBuildActions(item, effectiveModeForActions);
-        const outputDir = path.join(cwd, '.build', item.name, (effective.customName || effective.mode).replace(/[^a-zA-Z0-9_\-]/g, '_'));
+        const outputDir = path.join(cwd, '.build', (effective.customName || effective.mode).replace(/[^a-zA-Z0-9_\-]/g, '_'));
 
         const macroContext = getDefaultMacroContext({
           cviDir: installation.root,
@@ -407,6 +407,17 @@ export class CviBuildService {
               fs.rmSync(normTarget, { force: true });
               this.output.appendLine(`  [OK] Cleaned target: ${normTarget}`);
             } catch { /* ignored */ }
+          }
+          if (project?.targetType === 'Static Library') {
+            const is64 = effective.mode === 'debug64' || effective.mode === 'release64';
+            const msvcSubdir = is64 ? 'msvc64' : 'msvc';
+            const msvcDir = path.join(cwd, msvcSubdir);
+            const rootFileName = path.basename(normTarget);
+            const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
+            const msvcTarget = path.join(msvcDir, canonicalName);
+            const auxTarget = path.join(msvcDir, rootFileName);
+            try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.output.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
+            try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
           }
         }
 
@@ -470,6 +481,30 @@ export class CviBuildService {
         if ((effective.mode === 'debug' || effective.mode === 'debug64') && targetPath && project?.targetType !== 'Static Library') {
           if (fs.existsSync(normTarget)) {
             await this.gdbService.enableDwarfSymbols(normTarget);
+          }
+        }
+
+        if (project?.targetType === 'Static Library' && fs.existsSync(normTarget)) {
+          const is64 = effective.mode === 'debug64' || effective.mode === 'release64';
+          const msvcSubdir = is64 ? 'msvc64' : 'msvc';
+          const msvcDir = path.join(cwd, msvcSubdir);
+          fs.mkdirSync(msvcDir, { recursive: true });
+
+          const rootFileName = path.basename(normTarget);
+          const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
+          const msvcTargetPath = path.join(msvcDir, canonicalName);
+
+          try {
+            fs.copyFileSync(normTarget, msvcTargetPath);
+            if (is64 && rootFileName !== canonicalName) {
+              const auxFile = path.join(msvcDir, rootFileName);
+              if (fs.existsSync(auxFile)) {
+                try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
+              }
+            }
+            this.output.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
+          } catch (err: any) {
+            this.output.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
           }
         }
 

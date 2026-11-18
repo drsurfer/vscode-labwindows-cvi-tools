@@ -1,4 +1,19 @@
 # Changelog
+## [0.0.42] - 2026-11-18
+
+### Fixed & Improved
+- **Clean `.build` Directory Structure**:
+  - Eliminated the intermediate project-name subfolder inside the `.build` directory.
+  - Configuration output folders (such as `Debug`, `Release`, `Debug64`, `Release64`) are now placed directly inside `.build/` (e.g., `.build/Debug/`, `.build/Release/`).
+- **Static Library (`.lib`) Protection & Corruption Prevention**:
+  - Replaced PowerShell `Copy-Item` in `build.ninja` with atomic native Win32 binary copy (`cmd.exe /d /c copy /y /b "$in" "$out" > nul`).
+  - Removed duplicate `pre_build_step` and `post_build_step` execution from `build.ninja` to eliminate race conditions and conflicting concurrent access to generated artifacts.
+  - Implemented `ensureLibraryFlushedAndValid` with an exponential backoff retry loop for antivirus/OS locks, `fs.fsyncSync` buffer commitment, and COFF archive magic header verification (`!<arch>\n`).
+- **Deterministic Static Library Synchronization to Project Root and `msvc` / `msvc64`**:
+  - Automatically synchronizes validated static libraries to `msvc/` (32-bit builds) and `msvc64/` (64-bit builds) strictly prior to post-build action execution.
+  - Normalizes 64-bit library filenames in `msvc64/` by stripping auxiliary `64` markers (e.g. `libDev64_debug.lib` -> `libDev_debug.lib`), and cleans up any leftover malformed files with auxiliary markers.
+  - Rebuild clean sequence now removes previous artifacts from both the project root and `msvc`/`msvc64`.
+
 ## [0.0.41] - 2026-11-18
 
 ### Fixed & Improved
