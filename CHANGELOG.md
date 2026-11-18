@@ -1,4 +1,13 @@
 # Changelog
+## [0.0.40] - 2026-11-18
+
+### Fixed & Improved
+- **Compiler Defines Injection into Ninja Build Pipeline**:
+  - Propagated user-configured "Compiler Defines" from the active build configuration into the discrete build system.
+  - Implemented `parseUserDefines` and `formatDefineFlag` in `src/services/cviNinjaGenerator.ts` to tokenize definitions (handling `/D` and `-D` prefixes, key-value pairs e.g. `MY_DEF=1`, and quoted values containing spaces).
+  - Injected user macro definitions into the `$cvi_defines` variable in `build.ninja` alongside the predefined CVI environment macros.
+  - Connected `itemBuildOptions.compilerDefines` in `src/services/cviDiscreteBuildService.ts` to pass configuration-specific preprocessor macros to `CviNinjaGenerator.generate()`.
+
 ## [0.0.39] - 2026-11-18
 
 ### Added & Improved

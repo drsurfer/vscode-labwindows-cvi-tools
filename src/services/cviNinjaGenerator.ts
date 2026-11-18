@@ -26,6 +26,7 @@ export interface NinjaGenerationOptions {
   iconFile?: string;
   manifestEmbed?: boolean;
   manifestPath?: string;
+  compilerDefines?: string;
 }
 
 export interface ResolvedFunctionPanels {
@@ -511,6 +512,10 @@ export class CviNinjaGenerator {
     const sdkHeaders = installation.sdkHeaderPath ?? '';
     const debugFlag = isDebug ? '-g' : '';
 
+    // User-defined Compiler Defines from Build Options
+    const userDefines = parseUserDefines(options.compilerDefines || '');
+    const userDefineFlags = userDefines.map(formatDefineFlag);
+
     // Defines for clang
     const defines = [
       '-D_CVI_="2000"',
@@ -540,7 +545,8 @@ export class CviNinjaGenerator {
       '-D_TARGET_FILE_VERSION_="\\"1.0.0.0\\""',
       '-D_TARGET_PRODUCT_VERSION_="\\"1.0.0.0\\""',
       `-D_CVI_CONFIGURATION_NAME_="\\"${effectiveConfig.displayLabel}\\""`,
-      '-D_CVI_RTE_SHARED_="1"'
+      '-D_CVI_RTE_SHARED_="1"',
+      ...userDefineFlags
     ].filter(Boolean).join(' ');
 
     const targetType = options.targetType || project.targetType || 'Executable';
@@ -827,4 +833,41 @@ export class CviNinjaGenerator {
       includeDirs: unique(includeDirs)
     };
   }
+}
+
+export function parseUserDefines(rawDefines: string): string[] {
+  if (!rawDefines || !rawDefines.trim()) {
+    return [];
+  }
+  const result: string[] = [];
+  const tokens = rawDefines.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+  for (const token of tokens) {
+    let clean = token.trim();
+    if (clean.startsWith('"') && clean.endsWith('"')) {
+      clean = clean.slice(1, -1).trim();
+    }
+    if (clean.startsWith('/D') || clean.startsWith('-D') || clean.startsWith('/d') || clean.startsWith('-d')) {
+      clean = clean.slice(2).trim();
+    }
+    if (clean.startsWith('"') && clean.endsWith('"')) {
+      clean = clean.slice(1, -1).trim();
+    }
+    if (clean) {
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
+export function formatDefineFlag(symbol: string): string {
+  const eqIndex = symbol.indexOf('=');
+  if (eqIndex > 0) {
+    const name = symbol.slice(0, eqIndex).trim();
+    let value = symbol.slice(eqIndex + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    return `-D${name}="${value}"`.replace(/\$/g, '$$$$');
+  }
+  return `-D${symbol}="1"`.replace(/\$/g, '$$$$');
 }

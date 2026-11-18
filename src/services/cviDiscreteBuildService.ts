@@ -256,6 +256,7 @@ export class CviDiscreteBuildService {
 
       // 3. Generate Ninja files
       try {
+        const itemBuildOptions = this.parser.getNativeBuildOptions(item.absolutePath, workspacePath, isCustom ? customConfig : mode);
         this.generator.generate({
           projectRef: item,
           project,
@@ -277,7 +278,8 @@ export class CviDiscreteBuildService {
           embedProjectUirs,
           iconFile,
           manifestEmbed,
-          manifestPath
+          manifestPath,
+          compilerDefines: itemBuildOptions.compilerDefines
         });
       } catch (err: any) {
         this.output.appendLine(`[X] Ninja generation failed for ${item.name}: ${err?.message || err}`);

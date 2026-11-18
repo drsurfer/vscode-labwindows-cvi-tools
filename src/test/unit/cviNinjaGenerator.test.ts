@@ -576,4 +576,108 @@ describe('CviNinjaGenerator Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
+
+  test('injects user Compiler Defines into build.ninja cvi_defines variable', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_defines_test_'));
+    const dummyPrjPath = path.join(tempDir, 'defines_test.prj');
+
+    const project: any = {
+      path: dummyPrjPath,
+      name: 'defines_test',
+      targetType: 'Executable',
+      folders: [],
+      files: []
+    };
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'defines_test',
+      relativePath: 'defines_test.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'defines_test.exe'),
+      compilerDefines: '/DWIN32_LEAN_AND_MEAN /DANTIGRAVITY /DCONTVAL=4 -DMSG="Hello World"'
+    });
+
+    const ninjaContent = fs.readFileSync(path.join(tempDir, 'build.ninja'), 'utf-8');
+    assert.ok(ninjaContent.includes('-DWIN32_LEAN_AND_MEAN="1"'), 'cvi_defines must contain -DWIN32_LEAN_AND_MEAN="1"');
+    assert.ok(ninjaContent.includes('-DANTIGRAVITY="1"'), 'cvi_defines must contain -DANTIGRAVITY="1"');
+    assert.ok(ninjaContent.includes('-DCONTVAL="4"'), 'cvi_defines must contain -DCONTVAL="4"');
+    assert.ok(ninjaContent.includes('-DMSG="Hello World"'), 'cvi_defines must contain -DMSG="Hello World"');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('handles empty or undefined compilerDefines without emitting extra defines', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_empty_defines_test_'));
+    const dummyPrjPath = path.join(tempDir, 'empty_defines.prj');
+
+    const project: any = {
+      path: dummyPrjPath,
+      name: 'empty_defines',
+      targetType: 'Executable',
+      folders: [],
+      files: []
+    };
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'empty_defines',
+      relativePath: 'empty_defines.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'empty_defines.exe'),
+      compilerDefines: ''
+    });
+
+    const ninjaContent = fs.readFileSync(path.join(tempDir, 'build.ninja'), 'utf-8');
+    assert.ok(ninjaContent.includes('cvi_defines ='), 'build.ninja must have cvi_defines');
+    assert.ok(!ninjaContent.includes('-D="1"'), 'cvi_defines must not contain empty symbol flag');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
 });
