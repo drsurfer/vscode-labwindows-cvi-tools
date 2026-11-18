@@ -128,6 +128,7 @@ export class CviWorkspaceService implements vscode.Disposable {
       await this.registerNativeWorkspace(filePath, this.workspace);
     }
     await this.syncEditorEncoding();
+    this.synchronizeLibrariesForWorkspace();
     this.output.appendLine(`[CVI] Loaded ${extension === '.cws' ? 'workspace' : 'project'}: ${filePath}`);
     this.changeEmitter.fire();
     if (extension === '.cws') {
@@ -153,6 +154,42 @@ export class CviWorkspaceService implements vscode.Disposable {
     if (filesConfig.get<string>('encoding') !== targetEncoding) {
       await filesConfig.update('encoding', targetEncoding, vscode.ConfigurationTarget.Workspace);
       this.output.appendLine(`[CVI] Synchronized VS Code workspace files.encoding to ${targetEncoding}.`);
+    }
+  }
+
+  synchronizeLibrariesForWorkspace(): void {
+    if (!this.workspace) {
+      return;
+    }
+    const autoDebugLibraries = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoDebugLibraries', true);
+    if (!autoDebugLibraries) {
+      return;
+    }
+    const mode = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildMode', 'debug');
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+
+    let anyChanged = false;
+    for (const projectRef of this.workspace.projects) {
+      if (!projectRef.exists) {
+        continue;
+      }
+      let isDebug = mode === 'debug' || mode === 'debug64';
+      let is64 = mode === 'debug64' || mode === 'release64';
+      if (customConfig) {
+        const customConfigs = this.parser.getCustomConfigurations(projectRef.absolutePath);
+        const match = customConfigs.find((c) => c.name.toLowerCase() === customConfig.toLowerCase());
+        if (match) {
+          isDebug = !match.isRelease;
+          is64 = Boolean(match.is64Bit);
+        }
+      }
+      const res = this.parser.synchronizeProjectLibraries(projectRef.absolutePath, isDebug, is64);
+      if (res.changed) {
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) {
+      this.refresh();
     }
   }
 

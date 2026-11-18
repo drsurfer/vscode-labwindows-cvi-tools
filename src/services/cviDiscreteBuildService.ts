@@ -14,6 +14,7 @@ import { CviNinjaGenerator } from './cviNinjaGenerator';
 import { CviBuildStepService } from './cviBuildStepService';
 import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
+import { normalizeOutputText } from '../utils/textUtils';
 
 interface ParsedNinjaDiagnostic {
   severity: 'error' | 'warning' | 'note';
@@ -171,6 +172,41 @@ export class CviDiscreteBuildService {
     this.traceOutput.appendLine(` Parallelism (Ninja -j)  : ${concurrency} thread(s) (Host logical cores: ${hostCores})`);
     this.traceOutput.appendLine(bar);
     this.traceOutput.appendLine('');
+
+    const autoDebugLibraries = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoDebugLibraries', true);
+    if (autoDebugLibraries) {
+      let anyChanged = false;
+      for (const item of order) {
+        let isItemDebug = !isRelease;
+        let isItem64 = is64;
+        if (isCustom) {
+          const customConfigs = this.parser.getCustomConfigurations(item.absolutePath);
+          const match = customConfigs.find((c) => c.name.toLowerCase() === customConfig.toLowerCase());
+          if (match) {
+            isItemDebug = !match.isRelease;
+            isItem64 = Boolean(match.is64Bit);
+          }
+        }
+        const result = this.parser.synchronizeProjectLibraries(item.absolutePath, isItemDebug, isItem64);
+        if (result.changed) {
+          anyChanged = true;
+          const msgParts: string[] = [];
+          if (result.included.length > 0) {
+            msgParts.push(`included: ${result.included.join(', ')}`);
+          }
+          if (result.excluded.length > 0) {
+            msgParts.push(`excluded: ${result.excluded.join(', ')}`);
+          }
+          if (result.convertedPaths.length > 0) {
+            msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
+          }
+          this.output.appendLine(`[CVI] Auto libraries sync (${item.name} - ${displayLabel}): ${msgParts.join(' | ')}`);
+        }
+      }
+      if (anyChanged) {
+        this.workspaces.refresh();
+      }
+    }
 
     const allDiagnostics: ParsedNinjaDiagnostic[] = [];
 
@@ -527,7 +563,7 @@ export class CviDiscreteBuildService {
         if (this._abortRequested) {
           return;
         }
-        const text = d.toString();
+        const text = normalizeOutputText(d.toString());
         stdout += text;
         this.output.append(text);
         this.traceOutput.append(text);
@@ -537,7 +573,7 @@ export class CviDiscreteBuildService {
         if (this._abortRequested) {
           return;
         }
-        const text = d.toString();
+        const text = normalizeOutputText(d.toString());
         stderr += text;
         this.output.append(text);
         this.traceOutput.append(text);

@@ -309,7 +309,13 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
 
   private fileItem(node: FileNode): vscode.TreeItem {
     const showFullFilePaths = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showFullFilePaths', false);
-    const label = showFullFilePaths ? node.file.absolutePath : path.basename(node.file.absolutePath);
+    let label = showFullFilePaths ? node.file.absolutePath : path.basename(node.file.absolutePath);
+    if (node.file.type === 'Library' || /\.lib$/i.test(node.file.absolutePath)) {
+      const mode = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildMode', 'debug');
+      const is64 = mode === 'debug64' || mode === 'release64';
+      const bitness = detectLibraryBitness(node.file.absolutePath, is64);
+      label = `${label} (${bitness})`;
+    }
     const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
     item.description = statusDescription(node.file);
     item.tooltip = [
@@ -386,4 +392,58 @@ function iconForFile(file: CviProjectFile): string {
     case '.fp': return 'symbol-method';
     default: return 'file';
   }
+}
+
+export function detectLibraryBitness(filePath: string, fallbackIs64 = false): '32 bit' | '64 bit' {
+  if (fs.existsSync(filePath)) {
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      const header = Buffer.alloc(8);
+      fs.readSync(fd, header, 0, 8, 0);
+      if (header.toString('ascii') === '!<arch>\n') {
+        let offset = 8;
+        const stats = fs.fstatSync(fd);
+        while (offset + 60 <= stats.size) {
+          const memberHeader = Buffer.alloc(60);
+          fs.readSync(fd, memberHeader, 0, 60, offset);
+          const name = memberHeader.toString('ascii', 0, 16).trim();
+          const sizeStr = memberHeader.toString('ascii', 48, 58).trim();
+          const size = parseInt(sizeStr, 10);
+          offset += 60;
+          if (name !== '/' && name !== '//') {
+            const objHeader = Buffer.alloc(4);
+            fs.readSync(fd, objHeader, 0, 4, offset);
+            const machine = objHeader.readUInt16LE(0);
+            if (machine === 0 && objHeader.readUInt16LE(2) === 0xffff) {
+              const importHeader = Buffer.alloc(20);
+              fs.readSync(fd, importHeader, 0, 20, offset);
+              const impMachine = importHeader.readUInt16LE(6);
+              fs.closeSync(fd);
+              if (impMachine === 0x8664) return '64 bit';
+              if (impMachine === 0x014c) return '32 bit';
+            } else {
+              fs.closeSync(fd);
+              if (machine === 0x8664) return '64 bit';
+              if (machine === 0x014c) return '32 bit';
+            }
+            break;
+          }
+          offset += (size + 1) & ~1;
+        }
+      }
+      fs.closeSync(fd);
+    } catch {
+      // ignore read error and fall back to path heuristic
+    }
+  }
+
+  const norm = filePath.replace(/\\/g, '/').toLowerCase();
+  if (/(?<=[/])msvc64(?=[/])/i.test(norm) || /\b(x64|win64|64bit)\b/i.test(norm) || /64(_debug)?\.lib$/i.test(norm)) {
+    return '64 bit';
+  }
+  if (/(?<=[/])msvc(?=[/])/i.test(norm) || /\b(x86|win32|32bit)\b/i.test(norm) || /32(_debug)?\.lib$/i.test(norm)) {
+    return '32 bit';
+  }
+
+  return fallbackIs64 ? '64 bit' : '32 bit';
 }

@@ -231,6 +231,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         home.update();
         quickActions.update();
       }
+      if (event.affectsConfiguration('labwindowsCvi.buildMode') || event.affectsConfiguration('labwindowsCvi.customBuildConfiguration')) {
+        workspaces.synchronizeLibrariesForWorkspace();
+        workspaces.refresh();
+      }
       if (event.affectsConfiguration('labwindowsCvi.activeInstallation') || event.affectsConfiguration('labwindowsCvi.autoConfigureCppTools') || event.affectsConfiguration('labwindowsCvi.autoAddCviFolderToWorkspace') || event.affectsConfiguration('labwindowsCvi.useCppToolsConfigurationProvider') || event.affectsConfiguration('labwindowsCvi.intelliSenseCompilerPath') || event.affectsConfiguration('labwindowsCvi.additionalIncludePaths')) {
         void cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace).finally(() => {
           cppTools.requestSync(workspaces.currentWorkspace);

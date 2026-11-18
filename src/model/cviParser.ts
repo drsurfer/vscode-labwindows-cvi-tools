@@ -13,6 +13,10 @@ export interface DebugLibrarySwitchResult {
   excluded: string[];
 }
 
+export interface LibrarySyncResult extends DebugLibrarySwitchResult {
+  convertedPaths: Array<{ file: string; from: string; to: string }>;
+}
+
 export interface CviVersionInfoSettings {
   numericFileVersion: string;
   numericProductVersion: string;
@@ -2246,7 +2250,7 @@ export class CviParser {
     writeText(projectPath, section.document.toString());
   }
 
-  setDebugLibraryExclusions(projectPath: string, isDebug: boolean): DebugLibrarySwitchResult {
+  synchronizeProjectLibraries(projectPath: string, isDebug: boolean, is64: boolean): LibrarySyncResult {
     const document = IniDocument.parse(readText(projectPath));
     const fileSections = document.sections.filter((section) => /^File \d{4}$/i.test(section.name));
 
@@ -2256,38 +2260,75 @@ export class CviParser {
       baseName: string;
       isCandidateDebug: boolean;
       stem: string;
+      inLibraryFolder: boolean;
     }
 
     const libEntries: LibEntry[] = [];
+    let changed = false;
+    const included: string[] = [];
+    const excluded: string[] = [];
+    const convertedPaths: Array<{ file: string; from: string; to: string }> = [];
+
     for (const section of fileSections) {
       const fileType = unquote(section.get('File Type')) ?? 'Other';
       const folder = unquote(section.get('Folder')) ?? defaultFolderForType(fileType);
-      if (fileType !== 'Library' || folder !== 'Library Files') {
-        continue;
-      }
 
-      const rawPath = unquote(section.get('Path Rel Path')) ?? reconstructValue(section, 'Path') ?? '';
+      const rawRelPath = unquote(section.get('Path Rel Path'));
+      const rawAbsPath = reconstructValue(section, 'Path');
+      const rawPath = rawRelPath ?? rawAbsPath ?? '';
       const fileName = path.basename(fromCviPath(rawPath));
-      if (!/\.lib$/i.test(fileName)) {
+      const isLib = fileType === 'Library' || /\.lib$/i.test(fileName);
+      if (!isLib) {
         continue;
       }
 
+      const inLibraryFolder = folder === 'Library Files' || fileType === 'Library';
       const baseName = fileName.replace(/\.lib$/i, '');
       const isCandidateDebug = /_debug$/i.test(baseName);
       const stem = isCandidateDebug ? baseName.replace(/_debug$/i, '') : baseName;
 
-      libEntries.push({ section, fileName, baseName, isCandidateDebug, stem });
+      libEntries.push({ section, fileName, baseName, isCandidateDebug, stem, inLibraryFolder });
+
+      // Path conversion for 32/64 bit (msvc vs msvc64)
+      let pathChanged = false;
+      const originalPath = rawRelPath ?? rawAbsPath ?? '';
+      if (is64) {
+        if (rawRelPath && /(?<=[/\\])msvc(?=[/\\])/i.test(rawRelPath)) {
+          const newRel = rawRelPath.replace(/(?<=[/\\])msvc(?=[/\\])/gi, 'msvc64');
+          section.set('Path Rel Path', quote(newRel));
+          pathChanged = true;
+        }
+        if (rawAbsPath && /(?<=[/\\])msvc(?=[/\\])/i.test(rawAbsPath)) {
+          const newAbs = rawAbsPath.replace(/(?<=[/\\])msvc(?=[/\\])/gi, 'msvc64');
+          setPossiblyLongValue(section, 'Path', fromCviPath(newAbs));
+          pathChanged = true;
+        }
+      } else {
+        if (rawRelPath && /(?<=[/\\])msvc64(?=[/\\])/i.test(rawRelPath)) {
+          const newRel = rawRelPath.replace(/(?<=[/\\])msvc64(?=[/\\])/gi, 'msvc');
+          section.set('Path Rel Path', quote(newRel));
+          pathChanged = true;
+        }
+        if (rawAbsPath && /(?<=[/\\])msvc64(?=[/\\])/i.test(rawAbsPath)) {
+          const newAbs = rawAbsPath.replace(/(?<=[/\\])msvc64(?=[/\\])/gi, 'msvc');
+          setPossiblyLongValue(section, 'Path', fromCviPath(newAbs));
+          pathChanged = true;
+        }
+      }
+
+      if (pathChanged) {
+        changed = true;
+        const updatedPath = unquote(section.get('Path Rel Path')) ?? reconstructValue(section, 'Path') ?? '';
+        convertedPaths.push({ file: fileName, from: originalPath, to: updatedPath });
+      }
     }
 
-    const stemsWithDebug = new Set(libEntries.filter((e) => e.isCandidateDebug).map((e) => e.stem.toLowerCase()));
-    const stemsWithRelease = new Set(libEntries.filter((e) => !e.isCandidateDebug).map((e) => e.stem.toLowerCase()));
+    const libraryFolderEntries = libEntries.filter((e) => e.inLibraryFolder);
+    const stemsWithDebug = new Set(libraryFolderEntries.filter((e) => e.isCandidateDebug).map((e) => e.stem.toLowerCase()));
+    const stemsWithRelease = new Set(libraryFolderEntries.filter((e) => !e.isCandidateDebug).map((e) => e.stem.toLowerCase()));
     const pairedStems = new Set([...stemsWithDebug].filter((stem) => stemsWithRelease.has(stem)));
 
-    let changed = false;
-    const included: string[] = [];
-    const excluded: string[] = [];
-
-    for (const entry of libEntries) {
+    for (const entry of libraryFolderEntries) {
       if (!pairedStems.has(entry.stem.toLowerCase())) {
         continue;
       }
@@ -2310,7 +2351,11 @@ export class CviParser {
       writeText(projectPath, document.toString());
     }
 
-    return { changed, included, excluded };
+    return { changed, included, excluded, convertedPaths };
+  }
+
+  setDebugLibraryExclusions(projectPath: string, isDebug: boolean, is64 = false): DebugLibrarySwitchResult {
+    return this.synchronizeProjectLibraries(projectPath, isDebug, is64);
   }
 
   setCompileIntoObjectFile(projectPath: string, sectionName: string, enabled: boolean): void {

@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.43",
+  "version": "0.0.44",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -2054,8 +2054,8 @@
         },
         "labwindowsCvi.autoDebugLibraries": {
           "type": "boolean",
-          "default": false,
-          "description": "Enable automatic debug libraries management: in debug builds, includes _debug.lib files and excludes non-debug counterparts in the 'Library Files' folder; in release builds, includes non-debug .lib files and excludes _debug.lib files."
+          "default": true,
+          "description": "Enable automatic debug libraries management: in debug builds, includes _debug.lib files and excludes non-debug counterparts in the 'Library Files' folder; in release builds, includes non-debug .lib files and excludes _debug.lib files. Also automatically switches /msvc/ and /msvc64/ library paths based on target bitness."
         },
         "labwindowsCvi.sanitizeOnSave": {
           "type": "string",

@@ -14,6 +14,7 @@ import { CviDiscreteBuildService } from './cviDiscreteBuildService';
 import { CviBuildStepService } from './cviBuildStepService';
 import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
+import { normalizeOutputText } from '../utils/textUtils';
 
 
 type CviBuildLogDetail = 'compact' | 'normal' | 'verbose';
@@ -254,6 +255,7 @@ export class CviBuildService {
       await config.update('customBuildConfiguration', '', target);
       vscode.window.showInformationMessage(`Active configuration: ${selected.label}.`);
     }
+    this.workspaces.synchronizeLibrariesForWorkspace();
     this.workspaces.refresh();
   }
 
@@ -328,12 +330,13 @@ export class CviBuildService {
       this.traceOutput.appendLine(`[CVI] Build order: ${order.map((item) => item.name).join(' -> ')}`);
       this.traceOutput.appendLine('');
 
-      const autoDebugLibraries = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoDebugLibraries', false);
+      const autoDebugLibraries = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoDebugLibraries', true);
       if (autoDebugLibraries) {
         const isDebug = this.buildMode === 'debug' || this.buildMode === 'debug64';
+        const is64 = this.buildMode === 'debug64' || this.buildMode === 'release64';
         let anyChanged = false;
         for (const item of order) {
-          const result = this.parser.setDebugLibraryExclusions(item.absolutePath, isDebug);
+          const result = this.parser.synchronizeProjectLibraries(item.absolutePath, isDebug, is64);
           if (result.changed) {
             anyChanged = true;
             const msgParts: string[] = [];
@@ -343,7 +346,10 @@ export class CviBuildService {
             if (result.excluded.length > 0) {
               msgParts.push(`excluded: ${result.excluded.join(', ')}`);
             }
-            this.output.appendLine(`[CVI] Auto debug libraries (${item.name} - ${this.buildMode}): ${msgParts.join(' | ')}`);
+            if (result.convertedPaths.length > 0) {
+              msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
+            }
+            this.output.appendLine(`[CVI] Auto libraries sync (${item.name} - ${this.buildMode}): ${msgParts.join(' | ')}`);
           }
         }
         if (anyChanged) {
@@ -734,6 +740,9 @@ export class CviBuildService {
             const customValue = item.isCustom ? item.customName : '';
             await vscode.workspace.getConfiguration('labwindowsCvi').update('customBuildConfiguration', customValue, vscode.ConfigurationTarget.Workspace);
             
+            this.workspaces.synchronizeLibrariesForWorkspace();
+            this.workspaces.refresh();
+            
             let ok = false;
             if (useNinja && this.discreteBuilds) {
               ok = await this.discreteBuilds.build(actionChoice.rebuild, ref);
@@ -762,6 +771,8 @@ export class CviBuildService {
       // Restore everything as it was before the batch
       await vscode.workspace.getConfiguration('labwindowsCvi').update('buildMode', originalMode, vscode.ConfigurationTarget.Workspace);
       await vscode.workspace.getConfiguration('labwindowsCvi').update('customBuildConfiguration', originalCustomConfig, vscode.ConfigurationTarget.Workspace);
+      this.workspaces.synchronizeLibrariesForWorkspace();
+      this.workspaces.refresh();
       this._isBuilding = false;
       this._buildingProject = undefined;
       void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', false);
@@ -1470,13 +1481,15 @@ end
       this.activeChildProcess = child;
       child.stdout.on('data', (data: Buffer) => {
         if (this._abortRequested) return;
-        stdout += data.toString();
-        this.traceOutput.append(data.toString());
+        const text = normalizeOutputText(data.toString());
+        stdout += text;
+        this.traceOutput.append(text);
       });
       child.stderr.on('data', (data: Buffer) => {
         if (this._abortRequested) return;
-        stderr += data.toString();
-        this.traceOutput.append(data.toString());
+        const text = normalizeOutputText(data.toString());
+        stderr += text;
+        this.traceOutput.append(text);
       });
       child.on('error', (error) => finish(null, error));
       child.on('close', (code) => finish(code));

@@ -3,6 +3,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { CviMacroContext, buildCviProcessEnv } from './cviMacroService';
+import { normalizeOutputText } from '../utils/textUtils';
 
 export interface ExecuteStepOptions {
   stepType: 'custom' | 'pre' | 'post';
@@ -119,7 +120,7 @@ export class CviBuildStepService {
           fs.readSync(fd, buffer, 0, buffer.length, outOffset);
           fs.closeSync(fd);
           outOffset = stat.size;
-          outputChannel.append(buffer.toString('utf8'));
+          outputChannel.append(normalizeOutputText(buffer.toString('utf8')));
         }
       } catch {
         // file might be locked temporarily by cmd.exe; retry on next interval

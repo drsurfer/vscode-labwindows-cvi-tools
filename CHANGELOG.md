@@ -1,4 +1,26 @@
 # Changelog
+
+All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
+
+## [0.0.44] - 2026-11-18
+
+### Fixed & Improved
+- **Automatic `.lib` Inclusion/Exclusion Management (Debug vs Release)**:
+  - Fixed dormant library management: enabled `labwindowsCvi.autoDebugLibraries: true` by default and made it pervasive across Ninja, Compile.exe, project load, mode switching, and batch build.
+  - Automatically includes candidate `_debug.lib` files (`Exclude = False`) and excludes release counterparts (`Exclude = True`) in Debug configurations (`debug`, `debug64`, or custom configs with `isRelease: false`).
+  - Automatically includes release `.lib` files (`Exclude = False`) and excludes `_debug.lib` files (`Exclude = True`) in Release configurations (`release`, `release64`, or custom configs with `isRelease: true`).
+  - Preserves unpaired third-party and SDK libraries without accidental exclusion.
+- **Automatic 32-bit vs 64-bit Library Path Conversion (`/msvc/` $\leftrightarrow$ `/msvc64/`)**:
+  - Automatically converts `/msvc/` or `\msvc\` to `/msvc64/` or `\msvc64\` in `Path Rel Path` and `Path` for 64-bit builds, and vice-versa for 32-bit builds.
+  - Automatically executed on project load, build mode switch, before each batch build step (restored to original mode on batch completion), and before each build run.
+- **TreeView Library Bitness Annotation**:
+  - Implemented binary COFF machine inspection (`!<arch>\n` AR archive headers for AMD64 `0x8664` vs i386 `0x014c`) and path heuristics (`msvc64`, `x64` vs `msvc`, `x86`).
+  - Appends `(32 bit)` or `(64 bit)` to library items in the project tree view (e.g. `libDev_debug.lib (32 bit)`), matching the native LabWindows/CVI IDE.
+  - Triggers instant tree view refresh on inclusion/exclusion or path bitness changes.
+- **Build Output Line Spacing Normalization**:
+  - Implemented `normalizeOutputText` to strip abnormal `\r\r\n` and double carriage return sequences emitted by Windows/Linux console tools and batch script redirection.
+  - Applied normalization to `CviBuildStepService` `.out` file polling, `CviDiscreteBuildService` (Ninja stdout/stderr), and `CviBuildService` (Compile.exe stdout/stderr).
+
 ## [0.0.43] - 2026-11-18
 
 ### Fixed & Improved
