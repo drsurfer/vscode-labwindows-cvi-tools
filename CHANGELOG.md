@@ -1,4 +1,14 @@
 # Changelog
+## [0.0.38] - 2026-11-18
+
+### Architecture Refactoring & Improvements
+- **Build Steps Environment Variable Injection**:
+  - Eliminated preliminary string regex replacement (`expandCviMacros`) on build action commands.
+  - Generated batch files (`.bat`) now preserve exact verbatim command lines as specified in `.prj` and user settings.
+  - Injected all 16 CVI variables (`CVIDIR`, `CVIPROJDIR`, `CVIPROJNAME`, `CVIPROJPATH`, `CVITARGETDIR`, `CVITARGETNAME`, `CVITARGETPATH`, `CVIBUILDCONFIG`, `CVIVXIPNPDIR`, `CVIIVIDIR`, `CVIWINDIR`, `CVISYSDIR`, `CVIPUBDOCSDIR`, `CVISHAREDDIR`, `CVITARGETFILEVER`, `CVITARGETPRODVER`) directly into the child process environment (`env` option of `child_process.spawn`).
+  - Native command-interpreter expansion: `cmd.exe` naturally expands `%CVI...%` variables, guaranteeing full support for nested batch scripts, sub-processes, and child executables.
+  - Removed all dead regex replacement code.
+
 ## [0.0.37] - 2026-11-18
 
 ### Fixed & Improved

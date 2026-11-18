@@ -1,9 +1,14 @@
 import { test, describe } from 'node:test';
 import * as assert from 'node:assert';
 import '../setup';
-import { expandCviMacros, getDefaultMacroContext, CviMacroContext } from '../../services/cviMacroService';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import * as cp from 'child_process';
+import { buildCviProcessEnv, getDefaultMacroContext, CviMacroContext } from '../../services/cviMacroService';
+import { CviBuildStepService } from '../../services/cviBuildStepService';
 
-describe('CviMacroService & Special Variables Unit Tests', () => {
+describe('CviMacroService & Process Environment Injection Unit Tests', () => {
   const context: CviMacroContext = getDefaultMacroContext({
     cviDir: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
     projectPath: 'D:\\Projects\\MegaLib\\MegaLib.prj',
@@ -19,47 +24,67 @@ describe('CviMacroService & Special Variables Unit Tests', () => {
     targetProdVer: '3.0.0.0'
   });
 
-  test('resolves all 16 CVI special variables accurately', () => {
-    assert.strictEqual(expandCviMacros('%CVIDIR%', context), 'C:\\Program Files (x86)\\National Instruments\\CVI2020');
-    assert.strictEqual(expandCviMacros('%CVIPROJDIR%', context), 'D:\\Projects\\MegaLib');
-    assert.strictEqual(expandCviMacros('%CVIPROJNAME%', context), 'MegaLib');
-    assert.strictEqual(expandCviMacros('%CVIPROJPATH%', context), 'D:\\Projects\\MegaLib\\MegaLib.prj');
-    assert.strictEqual(expandCviMacros('%CVITARGETDIR%', context), 'D:\\Projects\\MegaLib\\bin\\Debug');
-    assert.strictEqual(expandCviMacros('%CVITARGETNAME%', context), 'MegaLib_dbg');
-    assert.strictEqual(expandCviMacros('%CVITARGETPATH%', context), 'D:\\Projects\\MegaLib\\bin\\Debug\\MegaLib_dbg.lib');
-    assert.strictEqual(expandCviMacros('%CVIBUILDCONFIG%', context), 'Debug');
-    assert.strictEqual(expandCviMacros('%CVIVXIPNPDIR%', context), 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\WinNT');
-    assert.strictEqual(expandCviMacros('%CVIIVIDIR%', context), 'C:\\Program Files\\IVI Foundation\\IVI');
-    assert.strictEqual(expandCviMacros('%CVIWINDIR%', context), 'C:\\Windows');
-    assert.strictEqual(expandCviMacros('%CVISYSDIR%', context), 'C:\\Windows\\System32');
-    assert.strictEqual(expandCviMacros('%CVIPUBDOCSDIR%', context), 'C:\\Users\\Public\\Documents\\National Instruments\\CVI');
-    assert.strictEqual(expandCviMacros('%CVISHAREDDIR%', context), 'C:\\Program Files (x86)\\National Instruments\\Shared\\CVI');
-    assert.strictEqual(expandCviMacros('%CVITARGETFILEVER%', context), '2.5.1.0');
-    assert.strictEqual(expandCviMacros('%CVITARGETPRODVER%', context), '3.0.0.0');
+  test('buildCviProcessEnv populates all 16 CVI environment variables', () => {
+    const env = buildCviProcessEnv(context);
+
+    assert.strictEqual(env.CVIDIR, 'C:\\Program Files (x86)\\National Instruments\\CVI2020');
+    assert.strictEqual(env.CVIPROJDIR, 'D:\\Projects\\MegaLib');
+    assert.strictEqual(env.CVIPROJNAME, 'MegaLib');
+    assert.strictEqual(env.CVIPROJPATH, 'D:\\Projects\\MegaLib\\MegaLib.prj');
+    assert.strictEqual(env.CVITARGETDIR, 'D:\\Projects\\MegaLib\\bin\\Debug');
+    assert.strictEqual(env.CVITARGETNAME, 'MegaLib_dbg');
+    assert.strictEqual(env.CVITARGETPATH, 'D:\\Projects\\MegaLib\\bin\\Debug\\MegaLib_dbg.lib');
+    assert.strictEqual(env.CVIBUILDCONFIG, 'Debug');
+    assert.strictEqual(env.CVIVXIPNPDIR, 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\WinNT');
+    assert.strictEqual(env.CVIIVIDIR, 'C:\\Program Files\\IVI Foundation\\IVI');
+    assert.strictEqual(env.CVIWINDIR, 'C:\\Windows');
+    assert.strictEqual(env.CVISYSDIR, 'C:\\Windows\\System32');
+    assert.strictEqual(env.CVIPUBDOCSDIR, 'C:\\Users\\Public\\Documents\\National Instruments\\CVI');
+    assert.strictEqual(env.CVISHAREDDIR, 'C:\\Program Files (x86)\\National Instruments\\Shared\\CVI');
+    assert.strictEqual(env.CVITARGETFILEVER, '2.5.1.0');
+    assert.strictEqual(env.CVITARGETPRODVER, '3.0.0.0');
   });
 
-  test('resolves macros case-insensitively', () => {
-    assert.strictEqual(expandCviMacros('%cvidir%', context), 'C:\\Program Files (x86)\\National Instruments\\CVI2020');
-    assert.strictEqual(expandCviMacros('%CviProjName%', context), 'MegaLib');
-    assert.strictEqual(expandCviMacros('%cvitargetname%', context), 'MegaLib_dbg');
-    assert.strictEqual(expandCviMacros('%CviBuildConfig%', context), 'Debug');
-  });
+  test('cmd.exe natively expands injected CVI environment variables during batch execution', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_env_test_'));
+    const testPrjDir = path.join(tempDir, 'TestProject');
+    fs.mkdirSync(testPrjDir, { recursive: true });
+    const prjPath = path.join(testPrjDir, 'TestProject.prj');
+    const targetPath = path.join(testPrjDir, 'bin', 'TestTarget.exe');
 
-  test('prioritizes longer prefix macros over shorter ones', () => {
-    // %CVITARGETPATH% vs %CVITARGETNAME% vs %CVITARGETDIR%
-    const cmd = 'copy "%CVITARGETPATH%" "%CVITARGETDIR%\\%CVITARGETNAME%_copy.lib"';
-    const expected = 'copy "D:\\Projects\\MegaLib\\bin\\Debug\\MegaLib_dbg.lib" "D:\\Projects\\MegaLib\\bin\\Debug\\MegaLib_dbg_copy.lib"';
-    assert.strictEqual(expandCviMacros(cmd, context), expected);
+    const testContext = getDefaultMacroContext({
+      cviDir: 'C:\\FakeCviDir',
+      projectPath: prjPath,
+      targetPath,
+      buildConfig: 'Release'
+    });
 
-    // %CVIIVIDIR% vs %CVIDIR%
-    const cmdIvi = '"%CVIDIR%\\bin\\tool.exe" --ivi "%CVIIVIDIR%"';
-    const expectedIvi = '"C:\\Program Files (x86)\\National Instruments\\CVI2020\\bin\\tool.exe" --ivi "C:\\Program Files\\IVI Foundation\\IVI"';
-    assert.strictEqual(expandCviMacros(cmdIvi, context), expectedIvi);
-  });
+    const outputLog: string[] = [];
+    const mockOutputChannel = {
+      append: (text: string) => outputLog.push(text),
+      appendLine: (text: string) => outputLog.push(text + '\n')
+    } as any;
 
-  test('preserves non-CVI environment variables and cmd syntax', () => {
-    const cmd = 'set PATH=%PATH%;%CVIDIR%\\bin && for %%i in (*.obj) do echo %%i';
-    const expected = 'set PATH=%PATH%;C:\\Program Files (x86)\\National Instruments\\CVI2020\\bin && for %%i in (*.obj) do echo %%i';
-    assert.strictEqual(expandCviMacros(cmd, context), expected);
+    const buildStepService = new CviBuildStepService();
+    const outputFile = path.join(testPrjDir, 'env_dump.txt');
+
+    // Action uses %CVIPROJNAME% and %CVITARGETNAME% without any text replacement
+    const actions = [
+      `echo PROJ=%CVIPROJNAME% TARGET=%CVITARGETNAME% CONFIG=%CVIBUILDCONFIG% > "${outputFile}"`
+    ];
+
+    const success = await buildStepService.executeStep({
+      stepType: 'post',
+      actions,
+      context: testContext,
+      outputChannel: mockOutputChannel,
+      outputDir: path.join(testPrjDir, '.build')
+    });
+
+    assert.strictEqual(success, true);
+    assert.ok(fs.existsSync(outputFile), 'Output file should have been generated by batch step');
+
+    const content = fs.readFileSync(outputFile, 'utf8').trim();
+    assert.strictEqual(content, 'PROJ=TestProject TARGET=TestTarget CONFIG=Release');
   });
 });

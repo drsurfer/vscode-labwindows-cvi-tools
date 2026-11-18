@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import * as vscode from 'vscode';
-import { CviMacroContext, expandCviMacros } from './cviMacroService';
+import { CviMacroContext, buildCviProcessEnv } from './cviMacroService';
 
 export interface ExecuteStepOptions {
   stepType: 'custom' | 'pre' | 'post';
@@ -35,12 +35,12 @@ export class CviBuildStepService {
     fs.mkdirSync(outputDir, { recursive: true });
     const batFilePath = path.join(outputDir, `build_step_${stepType}.bat`);
 
-    // Generate batch script content
+    // Generate batch script content verbatim without any string replacement
     const lines: string[] = [
       '@echo off',
       `rem LabWindows/CVI Tools — ${stepLabel}`,
       `cd /d "%~dp0"`,
-      `cd /d "${context.projectDir}"`
+      `cd /d "%CVIPROJDIR%"`
     ];
 
     for (const action of actions) {
@@ -48,8 +48,7 @@ export class CviBuildStepService {
       if (!trimmed) {
         continue;
       }
-      const expanded = expandCviMacros(trimmed, context);
-      lines.push(expanded);
+      lines.push(trimmed);
       lines.push('if errorlevel 1 exit /b %errorlevel%');
     }
 
@@ -58,10 +57,17 @@ export class CviBuildStepService {
 
     fs.writeFileSync(batFilePath, lines.join('\r\n'), 'utf8');
 
-    // Execute via cmd.exe
+    // Build process environment with all 16 CVI variables
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...buildCviProcessEnv(context)
+    };
+
+    // Execute via cmd.exe with CWD set to CVIPROJDIR and injected environment
     return new Promise<boolean>((resolve) => {
       const child = spawn('cmd.exe', ['/d', '/c', 'call', batFilePath], {
         cwd: context.projectDir,
+        env,
         windowsHide: true
       });
 

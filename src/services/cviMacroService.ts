@@ -79,36 +79,27 @@ export function getDefaultMacroContext(partial: {
   };
 }
 
-export function expandCviMacros(command: string, context: CviMacroContext): string {
-  if (!command || !command.includes('%')) {
-    return command;
-  }
-
-  // Definition of the 16 exact CVI special variables, sorted by length descending to prevent prefix collisions
-  const macroMap: Array<[string, string]> = [
-    ['%CVITARGETFILEVER%', context.targetFileVer || '1.0.0.0'],
-    ['%CVITARGETPRODVER%', context.targetProdVer || '1.0.0.0'],
-    ['%CVIBUILDCONFIG%', context.buildConfig],
-    ['%CVITARGETPATH%', context.targetPath],
-    ['%CVITARGETNAME%', context.targetName],
-    ['%CVITARGETDIR%', context.targetDir],
-    ['%CVIPUBDOCSDIR%', context.pubDocsDir || ''],
-    ['%CVISHAREDDIR%', context.sharedDir || ''],
-    ['%CVIVXIPNPDIR%', context.vxiPnpDir || ''],
-    ['%CVIPROJPATH%', context.projectPath],
-    ['%CVIPROJNAME%', context.projectName],
-    ['%CVIPROJDIR%', context.projectDir],
-    ['%CVIIVIDIR%', context.iviDir || ''],
-    ['%CVIWINDIR%', context.winDir || ''],
-    ['%CVISYSDIR%', context.sysDir || ''],
-    ['%CVIDIR%', context.cviDir]
-  ];
-
-  let result = command;
-  for (const [macro, value] of macroMap) {
-    const escaped = macro.replace(/%/g, '\\%');
-    result = result.replace(new RegExp(escaped, 'gi'), value);
-  }
-
-  return result;
+/**
+ * Builds the complete environment variable map to inject into the execution process
+ * so that cmd.exe and any nested scripts natively expand %CVI...% variables.
+ */
+export function buildCviProcessEnv(context: CviMacroContext): Record<string, string> {
+  return {
+    CVIDIR: context.cviDir,
+    CVIPROJDIR: context.projectDir,
+    CVIPROJNAME: context.projectName,
+    CVIPROJPATH: context.projectPath,
+    CVITARGETDIR: context.targetDir,
+    CVITARGETNAME: context.targetName,
+    CVITARGETPATH: context.targetPath,
+    CVIBUILDCONFIG: context.buildConfig,
+    CVIVXIPNPDIR: context.vxiPnpDir || '',
+    CVIIVIDIR: context.iviDir || '',
+    CVIWINDIR: context.winDir || '',
+    CVISYSDIR: context.sysDir || '',
+    CVIPUBDOCSDIR: context.pubDocsDir || '',
+    CVISHAREDDIR: context.sharedDir || '',
+    CVITARGETFILEVER: context.targetFileVer || '1.0.0.0',
+    CVITARGETPRODVER: context.targetProdVer || '1.0.0.0'
+  };
 }
