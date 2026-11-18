@@ -23,6 +23,12 @@ export class CviBuildStepService {
       return true;
     }
 
+    const stepName = stepType === 'custom'
+      ? 'customBuild'
+      : stepType === 'pre'
+        ? 'preBuild'
+        : 'postBuild';
+
     const stepLabel = stepType === 'custom'
       ? 'Custom build actions'
       : stepType === 'pre'
@@ -33,40 +39,86 @@ export class CviBuildStepService {
 
     // Ensure output directory exists
     fs.mkdirSync(outputDir, { recursive: true });
-    const batFilePath = path.join(outputDir, `build_step_${stepType}.bat`);
 
-    // Generate batch script content verbatim without any string replacement
-    const lines: string[] = [
-      '@echo off',
-      `rem LabWindows/CVI Tools — ${stepLabel}`,
-      `cd /d "%~dp0"`,
-      `cd /d "%CVIPROJDIR%"`
+    // 1. Generate runner script BuildStep.bat
+    const runnerBatPath = path.join(outputDir, 'BuildStep.bat');
+    const runnerLines = [
+      '@call %1.bat > %1.out',
+      '@if %errorlevel% neq 0 (',
+      '  @echo Build Step failed for %1',
+      '  @exit %errorlevel%',
+      ')',
+      '@echo Build Step complete for %1',
+      ''
     ];
+    fs.writeFileSync(runnerBatPath, runnerLines.join('\r\n'), 'utf8');
+
+    // 2. Generate per-step batch file <stepName>.bat
+    const stepBatPath = path.join(outputDir, `${stepName}.bat`);
+    const envVars = buildCviProcessEnv(context);
+
+    const stepLines: string[] = [];
+    for (const [key, val] of Object.entries(envVars)) {
+      stepLines.push(`@set ${key}=${val}`);
+    }
+    stepLines.push('@pushd "%CVIPROJDIR%"');
+    stepLines.push('@setlocal');
+    stepLines.push('@set _some_build_step_failed=0');
 
     for (const action of actions) {
       const trimmed = String(action ?? '').trim();
       if (!trimmed) {
         continue;
       }
-      lines.push(trimmed);
-      lines.push('if errorlevel 1 exit /b %errorlevel%');
+      stepLines.push(trimmed);
+      stepLines.push('@if %errorlevel% neq 0 @set _some_build_step_failed=1');
     }
 
-    lines.push('exit /b 0');
-    lines.push('');
+    stepLines.push('@exit /b %_some_build_step_failed%');
+    stepLines.push('');
 
-    fs.writeFileSync(batFilePath, lines.join('\r\n'), 'utf8');
+    fs.writeFileSync(stepBatPath, stepLines.join('\r\n'), 'utf8');
 
-    // Build process environment with all 16 CVI variables
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      ...buildCviProcessEnv(context)
+    // 3. Prepare .out file tracking
+    const outFilePath = path.join(outputDir, `${stepName}.out`);
+    try {
+      if (fs.existsSync(outFilePath)) {
+        fs.unlinkSync(outFilePath);
+      }
+    } catch { /* ignore */ }
+
+    let outOffset = 0;
+    const drainOut = (): void => {
+      if (!fs.existsSync(outFilePath)) {
+        return;
+      }
+      try {
+        const stat = fs.statSync(outFilePath);
+        if (stat.size > outOffset) {
+          const fd = fs.openSync(outFilePath, 'r');
+          const buffer = Buffer.alloc(stat.size - outOffset);
+          fs.readSync(fd, buffer, 0, buffer.length, outOffset);
+          fs.closeSync(fd);
+          outOffset = stat.size;
+          outputChannel.append(buffer.toString('utf8'));
+        }
+      } catch {
+        // file might be locked temporarily by cmd.exe; retry on next interval
+      }
     };
 
-    // Execute via cmd.exe with CWD set to CVIPROJDIR and injected environment
+    const pollInterval = setInterval(drainOut, 100);
+
+    // 4. Build process environment with all 17 CVI variables
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...envVars
+    };
+
+    // 5. Execute runner BuildStep.bat with argument <stepName>
     return new Promise<boolean>((resolve) => {
-      const child = spawn('cmd.exe', ['/d', '/c', 'call', batFilePath], {
-        cwd: context.projectDir,
+      const child = spawn('cmd.exe', ['/d', '/c', 'BuildStep.bat', stepName], {
+        cwd: outputDir,
         env,
         windowsHide: true
       });
@@ -80,11 +132,15 @@ export class CviBuildStepService {
       });
 
       child.on('error', (err) => {
+        clearInterval(pollInterval);
+        drainOut();
         outputChannel.appendLine(`[X] Unable to execute ${stepLabel}: ${err.message}`);
         resolve(false);
       });
 
       child.on('close', (code) => {
+        clearInterval(pollInterval);
+        drainOut();
         if (code === 0) {
           outputChannel.appendLine(`[OK] ${stepLabel} completed successfully.`);
           resolve(true);

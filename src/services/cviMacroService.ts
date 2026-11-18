@@ -9,6 +9,7 @@ export interface CviMacroContext {
   targetName: string;
   targetPath: string;
   buildConfig: string;
+  buildEngine?: 'NINJA' | 'LEGACY';
   vxiPnpDir?: string;
   iviDir?: string;
   winDir?: string;
@@ -28,6 +29,7 @@ export function getDefaultMacroContext(partial: {
   projectPath: string;
   targetPath: string;
   buildConfig: string;
+  buildEngine?: 'NINJA' | 'LEGACY';
   projectDir?: string;
   projectName?: string;
   targetDir?: string;
@@ -68,6 +70,7 @@ export function getDefaultMacroContext(partial: {
     targetName,
     targetPath: normTargetPath,
     buildConfig: partial.buildConfig,
+    buildEngine: partial.buildEngine || 'NINJA',
     vxiPnpDir,
     iviDir,
     winDir,
@@ -93,6 +96,7 @@ export function buildCviProcessEnv(context: CviMacroContext): Record<string, str
     CVITARGETNAME: context.targetName,
     CVITARGETPATH: context.targetPath,
     CVIBUILDCONFIG: context.buildConfig,
+    CVIBUILDENGINE: context.buildEngine || 'NINJA',
     CVIVXIPNPDIR: context.vxiPnpDir || '',
     CVIIVIDIR: context.iviDir || '',
     CVIWINDIR: context.winDir || '',

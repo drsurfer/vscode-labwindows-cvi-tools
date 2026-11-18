@@ -367,6 +367,7 @@ export class CviBuildService {
           projectPath: item.absolutePath,
           targetPath: normTarget,
           buildConfig: effective.displayLabel,
+          buildEngine: 'LEGACY',
           targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
           targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
         });
@@ -381,6 +382,25 @@ export class CviBuildService {
         this.output.appendLine(`  Sources   : ${project ? countCompiledSources(project.files) : 0}`);
         this.output.appendLine(`  Actions   : ${nativeBuildActions ? 'native CVI .prj actions executed by compile.exe' : `extension-managed (Custom: ${settings.customBuildActions.length}, Pre: ${settings.preBuildActions.length}, Post: ${settings.postBuildActions.length})`}`);
         this.output.appendLine('');
+
+        // In Rebuild mode, clean MUST occur strictly BEFORE any build steps
+        if (rebuild) {
+          this.output.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+          if (fs.existsSync(outputDir)) {
+            try {
+              fs.rmSync(outputDir, { recursive: true, force: true });
+              this.output.appendLine(`  [OK] Cleaned ${outputDir}`);
+            } catch (err: any) {
+              this.output.appendLine(`  [!] Warning removing ${outputDir}: ${err?.message || err}`);
+            }
+          }
+          if (fs.existsSync(normTarget)) {
+            try {
+              fs.rmSync(normTarget, { force: true });
+              this.output.appendLine(`  [OK] Cleaned target: ${normTarget}`);
+            } catch { /* ignored */ }
+          }
+        }
 
         if (nativeBuildActions) {
           this.output.appendLine(`[CVI] Native CVI build steps detected for ${item.name}; compile.exe will execute the .prj pre-build, custom and post-build actions.`);
@@ -1368,7 +1388,11 @@ end
         }
         resolve(result);
       };
-      const child = spawn(compileExe, allArgs, { cwd, windowsHide: true, shell: false });
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        CVIBUILDENGINE: 'LEGACY'
+      };
+      const child = spawn(compileExe, allArgs, { cwd, env, windowsHide: true, shell: false });
       this.activeChildProcess = child;
       child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); this.traceOutput.append(data.toString()); });
       child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); this.traceOutput.append(data.toString()); });

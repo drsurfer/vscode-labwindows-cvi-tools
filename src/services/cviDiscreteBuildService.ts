@@ -204,6 +204,7 @@ export class CviDiscreteBuildService {
         projectPath: item.absolutePath,
         targetPath: normTarget,
         buildConfig: displayLabel,
+        buildEngine: 'NINJA',
         targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
         targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
       });
@@ -218,7 +219,26 @@ export class CviDiscreteBuildService {
       this.output.appendLine(`  Build Steps  : Custom (${settings.customBuildActions.length}) · Pre (${settings.preBuildActions.length}) · Post (${settings.postBuildActions.length})`);
       this.output.appendLine('');
 
-      // 1. Custom build actions: executed immediately before dependency checking begins
+      // 1. Clean phase: in Rebuild mode, clean MUST occur strictly BEFORE any build steps
+      if (rebuild) {
+        this.output.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+        if (fs.existsSync(outputDir)) {
+          try {
+            fs.rmSync(outputDir, { recursive: true, force: true });
+            this.output.appendLine(`  [OK] Cleaned ${outputDir}`);
+          } catch (err: any) {
+            this.output.appendLine(`  [!] Warning removing ${outputDir}: ${err?.message || err}`);
+          }
+        }
+        if (fs.existsSync(normTarget)) {
+          try {
+            fs.rmSync(normTarget, { force: true });
+            this.output.appendLine(`  [OK] Cleaned target: ${normTarget}`);
+          } catch { /* ignored */ }
+        }
+      }
+
+      // 2. Custom build actions: executed immediately before dependency checking begins
       if (settings.customBuildActions.length > 0) {
         const customOk = await this.buildStepService.executeStep({
           stepType: 'custom',
@@ -234,7 +254,7 @@ export class CviDiscreteBuildService {
         }
       }
 
-      // Generate Ninja files
+      // 3. Generate Ninja files
       try {
         this.generator.generate({
           projectRef: item,
@@ -264,13 +284,7 @@ export class CviDiscreteBuildService {
         return false;
       }
 
-      // If rebuild, run clean first
-      if (rebuild) {
-        this.output.appendLine(`  Cleaning previous build artifacts in ${outputDir}...`);
-        await this.runNinja(ninjaExe, ['-t', 'clean'], outputDir, `Clean ${item.name}`);
-      }
-
-      // 2. Pre-build actions: executed after dependency checking and before compilation starts,
+      // 4. Pre-build actions: executed after dependency checking and before compilation starts,
       // strictly only if the target needs rebuilding.
       let needsRebuild = rebuild;
       if (!needsRebuild) {
@@ -402,7 +416,11 @@ export class CviDiscreteBuildService {
       let stdout = '';
       let stderr = '';
 
-      const proc = cp.spawn(ninjaExe, args, { cwd, windowsHide: true });
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        CVIBUILDENGINE: 'NINJA'
+      };
+      const proc = cp.spawn(ninjaExe, args, { cwd, env, windowsHide: true });
       this.activeProcess = proc;
 
       proc.stdout.on('data', (d) => {

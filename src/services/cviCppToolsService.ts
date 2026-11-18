@@ -579,6 +579,9 @@ export class CviCppToolsService implements vscode.Disposable {
       directories.push(path.dirname(projectRef.absolutePath));
       try {
         const project = this.parser.parseProject(projectRef.absolutePath);
+        if (project.includePaths) {
+          directories.push(...project.includePaths);
+        }
         for (const file of project.files) {
           directories.push(path.dirname(file.absolutePath));
         }

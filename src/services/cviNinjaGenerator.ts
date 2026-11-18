@@ -237,6 +237,13 @@ export class CviNinjaGenerator {
 
     // CC_options.txt
     const includeDirs = this.getStandardIncludeDirectories(installation, is64, projectDir);
+    if (project.includePaths) {
+      for (const inc of project.includePaths) {
+        if (!includeDirs.some((d) => path.normalize(d).toLowerCase() === path.normalize(inc).toLowerCase())) {
+          includeDirs.push(inc);
+        }
+      }
+    }
     if (fpInfo) {
       for (const inc of fpInfo.includeDirs) {
         if (!includeDirs.some((d) => path.normalize(d).toLowerCase() === path.normalize(inc).toLowerCase())) {
@@ -553,9 +560,10 @@ export class CviNinjaGenerator {
       `arch_cpu = ${is64 ? 'x86-64' : 'i386'}`,
       `cvi_defines = ${defines}`,
       `debug_flag = ${debugFlag}`,
+      `project_includes = ${(project.includePaths || []).map((inc) => `-I "${inc.replace(/\\/g, '/')}"`).join(' ')}`,
       '',
       'rule compile_c',
-      '  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots -cvi-file-encoding=ansi -fcvi-decorate-path-names -target-cpu $arch_cpu $debug_flag -std=c99 @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in',
+      '  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots -cvi-file-encoding=ansi -fcvi-decorate-path-names -target-cpu $arch_cpu $debug_flag -std=c99 $project_includes @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in',
       '  description = CC $in',
       '  depfile = $out.d',
       '  deps = gcc',

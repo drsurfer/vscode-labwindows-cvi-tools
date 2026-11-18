@@ -519,4 +519,61 @@ describe('CviNinjaGenerator Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
+
+  test('injects custom project includePaths into build.ninja project_includes and CC_options.txt', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_inc_test_'));
+    const dummyPrjPath = path.join(tempDir, 'inc_test.prj');
+    const customIncDir = path.join(tempDir, 'MyIncludes');
+    fs.mkdirSync(customIncDir, { recursive: true });
+
+    const project: any = {
+      path: dummyPrjPath,
+      name: 'inc_test',
+      targetType: 'Executable',
+      folders: [],
+      files: [],
+      includePaths: [customIncDir]
+    };
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'inc_test',
+      relativePath: 'inc_test.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'inc_test.exe')
+    });
+
+    const ninjaContent = fs.readFileSync(path.join(tempDir, 'build.ninja'), 'utf-8');
+    assert.ok(ninjaContent.includes('project_includes ='), 'build.ninja must define project_includes');
+    assert.ok(ninjaContent.includes(customIncDir.replace(/\\/g, '/')), 'build.ninja must include custom include path');
+    assert.ok(ninjaContent.includes('$project_includes @"CC_no_dep_options.txt"'), 'compile_c must pass $project_includes');
+
+    const ccContent = fs.readFileSync(path.join(tempDir, 'CC_options.txt'), 'utf-8');
+    assert.ok(ccContent.includes(`-I "${customIncDir}"`), 'CC_options.txt must contain -I directive for custom include dir');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
 });

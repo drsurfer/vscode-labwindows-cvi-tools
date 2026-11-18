@@ -319,6 +319,57 @@ function writeExportFileList(section: IniSection, values: string[]): void {
   }
 }
 
+function parseIncludePaths(document: IniDocument, projectPath: string): string[] {
+  const section = document.getSection('Include Paths');
+  if (!section) {
+    return [];
+  }
+
+  const projectDir = path.dirname(projectPath);
+  const indexSet = new Set<number>();
+  for (const entry of section.entries()) {
+    const match = entry.key.match(/^Include Path\s+(\d+)/i);
+    if (match) {
+      indexSet.add(parseInt(match[1], 10));
+    }
+  }
+
+  const sortedIndices = Array.from(indexSet).sort((a, b) => a - b);
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  for (const index of sortedIndices) {
+    const isRelStr = section.get(`Include Path ${index} Is Rel`);
+    const relToStr = unquote(section.get(`Include Path ${index} Rel To`));
+    const relPathRaw = reconstructValue(section, `Include Path ${index} Rel Path`);
+    const relPath = relPathRaw ? unquote(relPathRaw) : undefined;
+    const isRelative = parseBoolean(isRelStr, relPath !== undefined);
+
+    let resolved: string | undefined;
+    if (isRelative && (!relToStr || relToStr.toLowerCase() === 'project') && relPath) {
+      resolved = path.resolve(projectDir, relPath);
+    } else {
+      const absValue = reconstructValue(section, `Include Path ${index}`);
+      if (absValue) {
+        resolved = fromCviPath(absValue);
+      } else if (relPath) {
+        resolved = path.resolve(projectDir, relPath);
+      }
+    }
+
+    if (resolved) {
+      const normalized = path.normalize(resolved);
+      const key = normalized.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(normalized);
+      }
+    }
+  }
+
+  return result;
+}
+
 function resolveStoredPath(section: IniSection, key: string): string {
   const value = reconstructValue(section, key) ?? '';
   return value ? fromCviPath(value) : '';
@@ -927,13 +978,16 @@ export class CviParser {
         .filter(Boolean)
       : [];
 
+    const includePaths = parseIncludePaths(document, projectPath);
+
     return {
       path: projectPath,
       name: path.basename(projectPath, path.extname(projectPath)),
       targetType: unquote(header.get('Target Type')) ?? 'Unknown',
       cviDir: reconstructValue(header, 'CVI Dir') ? fromCviPath(reconstructValue(header, 'CVI Dir')!) : undefined,
       folders,
-      files
+      files,
+      includePaths
     };
   }
 

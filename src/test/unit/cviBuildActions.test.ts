@@ -112,4 +112,72 @@ Sign = False
     assert.strictEqual(actions.postBuildActions.length, 1);
     assert.strictEqual(actions.postBuildActions[0], 'echo Fast64 done');
   });
+
+  test('CviBuildStepService generates BuildStep.bat and customBuild.bat with @set header, @pushd and error tracking', async () => {
+    const { CviBuildStepService } = await import('../../services/cviBuildStepService');
+    const { getDefaultMacroContext } = await import('../../services/cviMacroService');
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_step_runner_test_'));
+    const prjDir = path.join(tempDir, 'MyProj');
+    fs.mkdirSync(prjDir, { recursive: true });
+    const prjPath = path.join(prjDir, 'MyProj.prj');
+    const targetPath = path.join(prjDir, 'bin', 'MyProj.exe');
+    const outputDir = path.join(prjDir, '.build');
+
+    const context = getDefaultMacroContext({
+      cviDir: 'C:\\FakeCvi',
+      projectPath: prjPath,
+      targetPath,
+      buildConfig: 'Debug',
+      buildEngine: 'NINJA'
+    });
+
+    const outputLines: string[] = [];
+    const mockChannel = {
+      append: (s: string) => outputLines.push(s),
+      appendLine: (s: string) => outputLines.push(s + '\n')
+    } as any;
+
+    const stepService = new CviBuildStepService();
+    const ok = await stepService.executeStep({
+      stepType: 'custom',
+      actions: ['@echo Running Custom Action in %CVIPROJNAME%'],
+      context,
+      outputChannel: mockChannel,
+      outputDir
+    });
+
+    assert.strictEqual(ok, true);
+
+    // Verify runner script BuildStep.bat exists
+    const runnerPath = path.join(outputDir, 'BuildStep.bat');
+    assert.ok(fs.existsSync(runnerPath), 'BuildStep.bat must exist');
+    const runnerContent = fs.readFileSync(runnerPath, 'utf8');
+    assert.ok(runnerContent.includes('@call %1.bat > %1.out'));
+    assert.ok(runnerContent.includes('Build Step failed for %1'));
+    assert.ok(runnerContent.includes('Build Step complete for %1'));
+
+    // Verify customBuild.bat exists
+    const customBatPath = path.join(outputDir, 'customBuild.bat');
+    assert.ok(fs.existsSync(customBatPath), 'customBuild.bat must exist');
+    const customContent = fs.readFileSync(customBatPath, 'utf8');
+    assert.ok(customContent.includes('@set CVIBUILDENGINE=NINJA'), 'must set CVIBUILDENGINE=NINJA');
+    assert.ok(customContent.includes('@set CVIPROJNAME=MyProj'), 'must set CVIPROJNAME');
+    assert.ok(customContent.includes('@pushd "%CVIPROJDIR%"'), 'must include @pushd');
+    assert.ok(customContent.includes('@setlocal'), 'must include @setlocal');
+    assert.ok(customContent.includes('@set _some_build_step_failed=0'), 'must initialize _some_build_step_failed=0');
+    assert.ok(customContent.includes('@if %errorlevel% neq 0 @set _some_build_step_failed=1'), 'must track errors');
+    assert.ok(customContent.includes('@exit /b %_some_build_step_failed%'), 'must exit with error flag');
+
+    // Verify customBuild.out was generated and output streamed
+    const customOutPath = path.join(outputDir, 'customBuild.out');
+    assert.ok(fs.existsSync(customOutPath), 'customBuild.out must exist');
+    const combinedOutput = outputLines.join('');
+    assert.ok(combinedOutput.includes('Running Custom Action in MyProj'), 'output channel must contain streamed output');
+    assert.ok(combinedOutput.includes('Build Step complete for customBuild'), 'output channel must contain runner completion');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
 });

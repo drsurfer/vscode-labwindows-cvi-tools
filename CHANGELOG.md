@@ -1,4 +1,25 @@
 # Changelog
+## [0.0.39] - 2026-11-18
+
+### Added & Improved
+- **Project Include Paths Extraction & Propagation**:
+  - Parsed `[Include Paths]` section in `src/model/cviParser.ts` for CVI project (`.prj`) files.
+  - Automatically resolves relative paths from `%CVIPROJDIR%` (`path.resolve`) and absolute paths via `fromCviPath`.
+  - Injected custom include paths into `build.ninja` (`project_includes = -I"..."`) and passed them to `compile_c` rule.
+  - Injected custom include paths into `CC_options.txt` and propagated them to VS Code C/C++ IntelliSense provider (`cviCppToolsService.ts`).
+- **`CVIBUILDENGINE` Environment Variable**:
+  - Added `CVIBUILDENGINE` environment variable indicating the active compilation engine:
+    - `NINJA`: when built using Ninja discrete build system.
+    - `LEGACY`: when built using Compile.exe.
+  - Injected `CVIBUILDENGINE` into `@set` headers of generated step batch scripts and into process environment blocks of compilation processes.
+- **Rebuild Execution Pipeline Sequence Fix**:
+  - Restructured Rebuild lifecycle so that Clean (removal of `.build` intermediate directory and target artifact) executes strictly **before** any Build Steps.
+  - Conforming lifecycle: `Clean` $\rightarrow$ `Custom build actions` $\rightarrow$ `Dependency check & Pre-build actions` $\rightarrow$ `Compilation & Link` $\rightarrow$ `Post-build actions`.
+- **Native Build Steps Runner (`BuildStep.bat`)**:
+  - Implemented per-step script generation (`customBuild.bat`, `preBuild.bat`, `postBuild.bat`) with `@set` variables, `@pushd "%CVIPROJDIR%"`, `@setlocal`, error tracking on `%_some_build_step_failed%`, and errorlevel return.
+  - Implemented runner script `BuildStep.bat` redirecting to `%1.out` with errorlevel validation.
+  - Real-time streaming from `%1.out` to VS Code Build Output channel.
+
 ## [0.0.38] - 2026-11-18
 
 ### Architecture Refactoring & Improvements

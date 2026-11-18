@@ -189,4 +189,34 @@ describe('CviParser Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test('parses [Include Paths] section with relative and absolute paths', () => {
+    const tempDir = fs.mkdtempSync(path.join(process.cwd(), '.test_tmp_inc_'));
+    const tempPrj = path.join(tempDir, 'test_inc.prj');
+    const prjContent = [
+      '[Project Header]',
+      'Version = 2000',
+      'Target Type = "Executable"',
+      '',
+      '[Include Paths]',
+      'Include Path 1 Is Rel = True',
+      'Include Path 1 Rel To = "Project"',
+      'Include Path 1 Rel Path = "../_MegaLib"',
+      'Include Path 1 = "/d/Megaris/dev_CVI/_MegaLib"',
+      'Include Path 2 Is Rel = False',
+      'Include Path 2 = "/c/program files (x86)/national instruments/cvi2013/sdk/lib"',
+      ''
+    ].join('\r\n');
+    fs.writeFileSync(tempPrj, prjContent, 'utf8');
+
+    try {
+      const prj = parser.parseProject(tempPrj);
+      assert.ok(Array.isArray(prj.includePaths), 'includePaths should be an array');
+      assert.strictEqual(prj.includePaths.length, 2);
+      assert.strictEqual(prj.includePaths[0], path.resolve(tempDir, '../_MegaLib'));
+      assert.strictEqual(prj.includePaths[1].toLowerCase(), path.normalize('c:/program files (x86)/national instruments/cvi2013/sdk/lib').toLowerCase());
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

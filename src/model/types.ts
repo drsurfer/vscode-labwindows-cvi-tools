@@ -52,6 +52,7 @@ export interface CviProject {
   cviDir?: string;
   folders: string[];
   files: CviProjectFile[];
+  includePaths?: string[];
 }
 
 export interface CviInstallation {
