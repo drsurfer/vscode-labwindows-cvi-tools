@@ -11,6 +11,8 @@ import { CviProjectSettingsService } from './cviProjectSettingsService';
 import { CviGdbDebugService } from './cviGdbDebugService';
 import { CviPrerequisitesService } from './cviPrerequisitesService';
 import { CviNinjaGenerator } from './cviNinjaGenerator';
+import { CviBuildStepService } from './cviBuildStepService';
+import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 
 interface ParsedNinjaDiagnostic {
@@ -24,6 +26,7 @@ interface ParsedNinjaDiagnostic {
 
 export class CviDiscreteBuildService {
   private readonly generator: CviNinjaGenerator;
+  private readonly buildStepService = new CviBuildStepService();
   private _isBuilding = false;
   private _buildingProject: string | undefined = undefined;
   private _abortRequested = false;
@@ -187,14 +190,23 @@ export class CviDiscreteBuildService {
         path.join(projectDir, `${item.name}.exe`);
       const normTarget = normalizeRuntimePath(targetPath);
 
-      const settings = this.projectSettings.getSettings(item);
-      const nativeActions = this.projectSettings.hasNativeBuildActions(item);
+      const effectiveModeForActions = (isCustom ? `custom:${customConfig}` : mode) as CviBuildMode;
+      const settings = this.projectSettings.getSettings(item, effectiveModeForActions);
       const customRcPath = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customRcPath', '').trim() || undefined;
       const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, isCustom ? customConfig : mode);
       const embedProjectUirs = Boolean(targetSettings.embedProjectUirs);
       const iconFile = targetSettings.iconFile && fs.existsSync(targetSettings.iconFile) ? targetSettings.iconFile : undefined;
       const manifestEmbed = targetSettings.manifestEmbed !== false;
       const manifestPath = targetSettings.manifestPath && fs.existsSync(targetSettings.manifestPath) ? targetSettings.manifestPath : undefined;
+
+      const macroContext = getDefaultMacroContext({
+        cviDir: installation.root,
+        projectPath: item.absolutePath,
+        targetPath: normTarget,
+        buildConfig: displayLabel,
+        targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
+        targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
+      });
 
       this.output.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);
       this.output.appendLine(`  Target Path  : ${normTarget}`);
@@ -203,7 +215,24 @@ export class CviDiscreteBuildService {
       this.output.appendLine(`  Embed UIRs   : ${embedProjectUirs ? 'Yes' : 'No'}`);
       this.output.appendLine(`  Embed Manifest: ${manifestEmbed ? (manifestPath ? `Yes (${path.basename(manifestPath)})` : 'Yes (Default)') : 'No'}`);
       this.output.appendLine(`  Icon File    : ${iconFile ? path.basename(iconFile) : (project.targetType === 'Executable' ? 'Default' : 'None')}`);
+      this.output.appendLine(`  Build Steps  : Custom (${settings.customBuildActions.length}) · Pre (${settings.preBuildActions.length}) · Post (${settings.postBuildActions.length})`);
       this.output.appendLine('');
+
+      // 1. Custom build actions: executed immediately before dependency checking begins
+      if (settings.customBuildActions.length > 0) {
+        const customOk = await this.buildStepService.executeStep({
+          stepType: 'custom',
+          actions: settings.customBuildActions,
+          context: macroContext,
+          outputChannel: this.output,
+          outputDir
+        });
+        if (!customOk) {
+          this.output.appendLine(`\n[X] Custom build actions failed for ${item.name}.`);
+          vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Custom build actions failed for ${item.name}.`);
+          return false;
+        }
+      }
 
       // Generate Ninja files
       try {
@@ -222,9 +251,9 @@ export class CviDiscreteBuildService {
           outputDir,
           finalTargetPath: normTarget,
           customRcPath,
-          preBuildActions: nativeActions ? undefined : settings.preBuildActions,
-          customBuildActions: nativeActions ? undefined : settings.customBuildActions,
-          postBuildActions: nativeActions ? undefined : settings.postBuildActions,
+          preBuildActions: settings.preBuildActions,
+          customBuildActions: settings.customBuildActions,
+          postBuildActions: settings.postBuildActions,
           embedProjectUirs,
           iconFile,
           manifestEmbed,
@@ -241,7 +270,30 @@ export class CviDiscreteBuildService {
         await this.runNinja(ninjaExe, ['-t', 'clean'], outputDir, `Clean ${item.name}`);
       }
 
-      // Run ninja
+      // 2. Pre-build actions: executed after dependency checking and before compilation starts,
+      // strictly only if the target needs rebuilding.
+      let needsRebuild = rebuild;
+      if (!needsRebuild) {
+        const dryRun = await this.runNinjaDryRun(ninjaExe, outputDir);
+        needsRebuild = dryRun.hasWork;
+      }
+
+      if (needsRebuild && settings.preBuildActions.length > 0) {
+        const preOk = await this.buildStepService.executeStep({
+          stepType: 'pre',
+          actions: settings.preBuildActions,
+          context: macroContext,
+          outputChannel: this.output,
+          outputDir
+        });
+        if (!preOk) {
+          this.output.appendLine(`\n[X] Pre-build actions failed for ${item.name}.`);
+          vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Pre-build actions failed for ${item.name}.`);
+          return false;
+        }
+      }
+
+      // 3. Run ninja
       const runResult = await this.runNinja(ninjaExe, ['-j', String(concurrency)], outputDir, `Build ${item.name}`);
       allDiagnostics.push(...runResult.diagnostics);
 
@@ -252,7 +304,7 @@ export class CviDiscreteBuildService {
         return false;
       }
 
-      // If debug target, inject DWARF symbols for GDB
+      // 4. If debug target, inject DWARF symbols for GDB
       if (!isRelease && project.targetType !== 'Static Library') {
         const intermediateTarget = path.join(outputDir, path.basename(normTarget));
         if (fs.existsSync(intermediateTarget)) {
@@ -261,6 +313,22 @@ export class CviDiscreteBuildService {
         if (fs.existsSync(normTarget)) {
           this.output.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
           await this.gdbService.enableDwarfSymbols(normTarget);
+        }
+      }
+
+      // 5. Post-build actions: executed at the end of build, strictly only if compile and link succeeded
+      if (settings.postBuildActions.length > 0) {
+        const postOk = await this.buildStepService.executeStep({
+          stepType: 'post',
+          actions: settings.postBuildActions,
+          context: macroContext,
+          outputChannel: this.output,
+          outputDir
+        });
+        if (!postOk) {
+          this.output.appendLine(`\n[X] Post-build actions failed for ${item.name}.`);
+          vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Post-build actions failed for ${item.name}.`);
+          return false;
         }
       }
 
@@ -372,6 +440,22 @@ export class CviDiscreteBuildService {
           stderr: err.message,
           diagnostics: []
         });
+      });
+    });
+  }
+
+  private async runNinjaDryRun(ninjaExe: string, cwd: string): Promise<{ hasWork: boolean }> {
+    return new Promise((resolve) => {
+      let stdout = '';
+      const proc = cp.spawn(ninjaExe, ['-n'], { cwd, windowsHide: true });
+      proc.stdout.on('data', (d) => { stdout += d.toString(); });
+      proc.stderr.on('data', (d) => { stdout += d.toString(); });
+      proc.on('close', () => {
+        const noWork = stdout.toLowerCase().includes('no work to do');
+        resolve({ hasWork: !noWork });
+      });
+      proc.on('error', () => {
+        resolve({ hasWork: true });
       });
     });
   }

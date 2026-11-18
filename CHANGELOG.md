@@ -1,4 +1,26 @@
 # Changelog
+## [0.0.37] - 2026-11-18
+
+### Fixed & Improved
+- **Build Steps (.prj Parsing & Scope Management)**:
+  - Corrected `.prj` parser for Custom, Pre-Build, and Post-Build actions: properly unescapes CVI string escaping (`\\` -> `\` and `\"` -> `"`) and preserves exact formatting and multi-line (`Line0001`, `Line0002`) serialization.
+  - Fixed `applyProjectSettings` in `BuildSettingsPanel`: settings and build actions now save strictly to the selected configuration scope (e.g. `Debug64`, `Release64`, or custom configs) rather than defaulting to 32-bit `debug`.
+  - Preserved active page/tab in `BuildSettingsPanel` across configuration scope changes, preventing unwanted jumping back to the "Overview" page.
+  - Updated `quickActionsView.ts` to compute action counts based on the active build configuration.
+- **Build Steps Lifecycle Engine & Batch File Execution**:
+  - Implemented full execution pipeline for Custom, Pre-Build, and Post-Build actions conforming to official LabWindows/CVI specifications for both **Ninja** and **Compile.exe**:
+    - **Custom build actions**: execute immediately before dependency checking begins.
+    - **Pre-build actions**: execute after dependency checking and before compilation starts, strictly only if the target requires rebuilding (`rebuild` flag or `ninja -n` dry-run indicates pending work).
+    - **Post-build actions**: execute upon build completion, strictly only if compilation and link succeeded.
+  - Implemented `CviBuildStepService`: generates temporary batch scripts (`build_step_<type>.bat`), resets initial working directory to `%CVIPROJDIR%` before each step, streams stdout/stderr in real time to the "Build Output" channel, and halts on error.
+- **Comprehensive CVI Special Variables Macro Expansion**:
+  - Implemented `CviMacroService` with complete case-insensitive resolution of all 16 mandatory CVI special variables:
+    `%CVIDIR%`, `%CVIPROJDIR%`, `%CVIPROJNAME%`, `%CVIPROJPATH%`, `%CVITARGETDIR%`, `%CVITARGETNAME%`, `%CVITARGETPATH%`, `%CVIBUILDCONFIG%`, `%CVIVXIPNPDIR%`, `%CVIIVIDIR%`, `%CVIWINDIR%`, `%CVISYSDIR%`, `%CVIPUBDOCSDIR%`, `%CVISHAREDDIR%`, `%CVITARGETFILEVER%`, and `%CVITARGETPRODVER%`.
+  - Added length-descending macro matching to avoid prefix collisions, and safeguarded non-CVI command-line environment variables.
+- **UI Uniformity (English Only)**:
+  - Translated all remaining Italian residues in the "Build Process" section to technical English (`Compile.exe (Legacy Method)`, concurrency limit descriptions).
+  - Verified 100% technical English across all webviews, dialogs, and output logs.
+
 ## [0.0.36] - 2026-11-18
 
 ### Fixed & Improved

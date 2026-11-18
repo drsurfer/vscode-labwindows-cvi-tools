@@ -531,7 +531,7 @@ export class BuildOptionsPanel implements vscode.Disposable {
             </label>
             <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
               <input type="radio" name="buildEngine" id="buildEngineCompile" value="compileDriver" ${!isNinja ? 'checked' : ''} style="margin:0;" />
-              <span><strong>Compile.exe</strong> (metodo legacy)</span>
+              <span><strong>Compile.exe</strong> (Legacy Method)</span>
             </label>
           </div>
         </div>
@@ -543,7 +543,7 @@ export class BuildOptionsPanel implements vscode.Disposable {
             <span style="font-size:12px; color:var(--vscode-descriptionForeground);">core(s)</span>
           </div>
           <span style="font-size:11px; color:var(--vscode-descriptionForeground); margin-top:4px;">
-            Range valido: da 1 a ${hostCores} (default: ${hostCores} core logici rilevati sulla macchina). Consente esclusivamente di ridurre il numero di core rispetto al massimo disponibile. Il valore zero (0) è escluso.
+            Valid range: 1 to ${hostCores} (default: ${hostCores} logical CPU cores detected on this system). Only allows reducing concurrency below the maximum available cores. Zero (0) is excluded.
           </span>
         </div>
       </div>

@@ -99,8 +99,8 @@ export class CviProjectSettingsService {
     return result;
   }
 
-  hasNativeBuildActions(projectRef: CviWorkspaceProjectRef): boolean {
-    return this.parser.getProjectBuildActions(projectRef.absolutePath, this.buildMode).nativeSectionsPresent;
+  hasNativeBuildActions(projectRef: CviWorkspaceProjectRef, mode: CviBuildMode = this.buildMode): boolean {
+    return this.parser.getProjectBuildActions(projectRef.absolutePath, mode).nativeSectionsPresent;
   }
 
   dependencyKey(projectRef: CviWorkspaceProjectRef): string {

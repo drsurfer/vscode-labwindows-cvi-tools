@@ -11,6 +11,8 @@ import { CviProjectSettingsService } from './cviProjectSettingsService';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviGdbDebugService } from './cviGdbDebugService';
 import { CviDiscreteBuildService } from './cviDiscreteBuildService';
+import { CviBuildStepService } from './cviBuildStepService';
+import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 
 
@@ -76,6 +78,7 @@ export class CviBuildService {
   }
 
   private currentReport: CviBuildReport | undefined;
+  private readonly buildStepService = new CviBuildStepService();
   private _isBuilding = false;
   private _buildingProject: string | undefined = undefined;
   private activeChildProcess?: any;
@@ -349,36 +352,67 @@ export class CviBuildService {
         const item = order[i];
         progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
         const cwd = path.dirname(item.absolutePath);
-        const settings = this.projectSettings.getSettings(item);
-        const project = this.workspaces.getProject(item);
         const { args: compilerArgs, effective } = this.compilerArgumentsForProject(item, rebuild, ref);
+        const effectiveModeForActions = (effective.customName ? `custom:${effective.customName}` : effective.mode) as CviBuildMode;
+        const settings = this.projectSettings.getSettings(item, effectiveModeForActions);
+        const project = this.workspaces.getProject(item);
         const targetPath = this.parser.getTargetPath(item.absolutePath, effective.customName || effective.mode);
-        const nativeBuildActions = this.projectSettings.hasNativeBuildActions(item);
+        const normTarget = targetPath ? normalizeRuntimePath(targetPath) : path.join(cwd, `${item.name}.exe`);
+        const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, effective.customName || effective.mode);
+        const nativeBuildActions = this.projectSettings.hasNativeBuildActions(item, effectiveModeForActions);
+        const outputDir = path.join(cwd, '.build', item.name, (effective.customName || effective.mode).replace(/[^a-zA-Z0-9_\-]/g, '_'));
+
+        const macroContext = getDefaultMacroContext({
+          cviDir: installation.root,
+          projectPath: item.absolutePath,
+          targetPath: normTarget,
+          buildConfig: effective.displayLabel,
+          targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
+          targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
+        });
 
         this.appendSection('PROJECT / TOOLCHAIN');
         this.output.appendLine(`  Project   : ${item.name}`);
         this.output.appendLine(`  Project   : ${item.absolutePath}`);
         this.output.appendLine(`  Config    : ${effective.displayLabel}`);
-        this.output.appendLine(`  Target    : ${targetPath ? normalizeRuntimePath(targetPath) : '<not resolved from .prj>'}`);
+        this.output.appendLine(`  Target    : ${normTarget}`);
         this.output.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
         this.output.appendLine(`  Compiler  : ${installation.compileExe}`);
         this.output.appendLine(`  Sources   : ${project ? countCompiledSources(project.files) : 0}`);
-        this.output.appendLine(`  Actions   : ${nativeBuildActions ? 'native CVI .prj actions executed by compile.exe' : 'extension-managed pre/custom/post actions'}`);
+        this.output.appendLine(`  Actions   : ${nativeBuildActions ? 'native CVI .prj actions executed by compile.exe' : `extension-managed (Custom: ${settings.customBuildActions.length}, Pre: ${settings.preBuildActions.length}, Post: ${settings.postBuildActions.length})`}`);
         this.output.appendLine('');
 
         if (nativeBuildActions) {
           this.output.appendLine(`[CVI] Native CVI build steps detected for ${item.name}; compile.exe will execute the .prj pre-build, custom and post-build actions.`);
           this.output.appendLine('');
         } else {
-          if (!await this.projectSettings.runActions(settings.preBuildActions, `Pre-build actions — ${item.name}`, cwd)) {
-            failedAt = `Pre-build actions — ${item.name}`;
-            this.recordSyntheticFailure(failedAt, 'A pre-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
-            return false;
+          if (settings.customBuildActions.length > 0) {
+            const customOk = await this.buildStepService.executeStep({
+              stepType: 'custom',
+              actions: settings.customBuildActions,
+              context: macroContext,
+              outputChannel: this.output,
+              outputDir
+            });
+            if (!customOk) {
+              failedAt = `Custom build actions — ${item.name}`;
+              this.recordSyntheticFailure(failedAt, 'A custom build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
+              return false;
+            }
           }
-          if (!await this.projectSettings.runActions(settings.customBuildActions, `Custom build actions — ${item.name}`, cwd)) {
-            failedAt = `Custom build actions — ${item.name}`;
-            this.recordSyntheticFailure(failedAt, 'A custom build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
-            return false;
+          if (settings.preBuildActions.length > 0) {
+            const preOk = await this.buildStepService.executeStep({
+              stepType: 'pre',
+              actions: settings.preBuildActions,
+              context: macroContext,
+              outputChannel: this.output,
+              outputDir
+            });
+            if (!preOk) {
+              failedAt = `Pre-build actions — ${item.name}`;
+              this.recordSyntheticFailure(failedAt, 'A pre-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
+              return false;
+            }
           }
         }
 
@@ -391,16 +425,24 @@ export class CviBuildService {
         report.projectBuilt += 1;
 
         if ((effective.mode === 'debug' || effective.mode === 'debug64') && targetPath && project?.targetType !== 'Static Library') {
-          const normTarget = normalizeRuntimePath(targetPath);
           if (fs.existsSync(normTarget)) {
             await this.gdbService.enableDwarfSymbols(normTarget);
           }
         }
 
-        if (!nativeBuildActions && !await this.projectSettings.runActions(settings.postBuildActions, `Post-build actions — ${item.name}`, cwd)) {
-          failedAt = `Post-build actions — ${item.name}`;
-          this.recordSyntheticFailure(failedAt, 'A post-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
-          return false;
+        if (!nativeBuildActions && settings.postBuildActions.length > 0) {
+          const postOk = await this.buildStepService.executeStep({
+            stepType: 'post',
+            actions: settings.postBuildActions,
+            context: macroContext,
+            outputChannel: this.output,
+            outputDir
+          });
+          if (!postOk) {
+            failedAt = `Post-build actions — ${item.name}`;
+            this.recordSyntheticFailure(failedAt, 'A post-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
+            return false;
+          }
         }
       }
 

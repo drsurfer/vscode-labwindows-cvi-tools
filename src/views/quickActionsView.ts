@@ -237,10 +237,11 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
     if (!workspace || !ref?.exists) {
       return undefined;
     }
-    const settings = this.projectSettings.getSettings(ref);
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const effectiveMode: CviBuildMode = (customConfig ? `custom:${customConfig}` : this.builds.buildMode) as CviBuildMode;
+    const settings = this.projectSettings.getSettings(ref, effectiveMode);
     const actionCounts = [settings.preBuildActions.length, settings.customBuildActions.length, settings.postBuildActions.length];
     const actionTotal = actionCounts.reduce((sum, count) => sum + count, 0);
-    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
     return {
       workspaceName: workspace.name,
       projectCount: workspace.projects.length,

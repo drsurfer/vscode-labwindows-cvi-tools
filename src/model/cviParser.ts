@@ -213,6 +213,25 @@ function setPossiblyLongStringValue(section: IniSection, key: string, value: str
   section.replaceKeyLines(key, lines);
 }
 
+function reconstructActionValue(section: IniSection, key: string): string | undefined {
+  const raw = reconstructValue(section, key);
+  if (raw === undefined) {
+    return undefined;
+  }
+  // In CVI .prj files, string commands in build actions escape \ as \\ and " as \"
+  return raw.replace(/\\\\/g, '\\').replace(/\\"/g, '"');
+}
+
+function setPossiblyLongActionValue(section: IniSection, key: string, value: string): void {
+  // In CVI .prj files, string commands in build actions escape \ as \\ and " as \"
+  const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const chunks = splitCviLongValue(escaped, 80);
+  const lines = chunks.length === 1
+    ? [`${key} = "${chunks[0]}"`]
+    : chunks.map((chunk, index) => `${key} Line${String(index + 1).padStart(4, '0')} = "${chunk}"`);
+  section.replaceKeyLines(key, lines);
+}
+
 function configSuffix(mode: string): string {
   const norm = mode.startsWith('custom:') ? mode.slice(7).trim() : mode.trim();
   switch (norm.toLowerCase()) {
@@ -498,12 +517,13 @@ function resolveProjectFilePath(projectPath: string, section: IniSection): { abs
 }
 
 function modeSuffix(mode: CviBuildMode): string {
-  switch (String(mode).toLowerCase()) {
+  const norm = String(mode).startsWith('custom:') ? String(mode).slice(7).trim() : String(mode).trim();
+  switch (norm.toLowerCase()) {
     case 'debug': return 'Debug';
     case 'release': return 'Release';
     case 'debug64': return 'Debug64';
     case 'release64': return 'Release64';
-    default: return String(mode);
+    default: return norm;
   }
 }
 
@@ -1868,7 +1888,7 @@ export class CviParser {
       }
       const sortedIndices = Array.from(indices).sort((a, b) => a - b);
       const actions = sortedIndices
-        .map((index) => reconstructValue(section, `Build Action${index}`) ?? '')
+        .map((index) => reconstructActionValue(section, `Build Action${index}`) ?? '')
         .filter(Boolean);
       return { actions, present: true };
     };
@@ -1895,7 +1915,7 @@ export class CviParser {
       }
       const section = document.ensureSection(sectionName, 'Signing Info');
       section.deleteMatching(/^\s*Build Action\d+(?:\s*Line\d{4})?\s*=/i);
-      normalized.forEach((value, index) => setPossiblyLongStringValue(section, `Build Action${index + 1}`, value));
+      normalized.forEach((value, index) => setPossiblyLongActionValue(section, `Build Action${index + 1}`, value));
       if (!section.lines.some((line) => line.trim() === '')) {
         section.lines.push('');
       }
