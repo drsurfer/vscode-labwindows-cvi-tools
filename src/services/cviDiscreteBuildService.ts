@@ -25,6 +25,8 @@ export class CviDiscreteBuildService {
   private readonly generator: CviNinjaGenerator;
   private _isBuilding = false;
   private _buildingProject: string | undefined = undefined;
+  private _abortRequested = false;
+  private activeProcess?: cp.ChildProcess;
   private readonly _onDidChangeBuilding = new vscode.EventEmitter<{ isBuilding: boolean; projectPath?: string; label?: string }>();
   public readonly onDidChangeBuilding = this._onDidChangeBuilding.event;
 
@@ -54,7 +56,25 @@ export class CviDiscreteBuildService {
     return vscode.workspace.getConfiguration('labwindowsCvi').get<CviBuildMode>('buildMode', 'debug');
   }
 
-  async build(rebuild = false, projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
+  cancelBuild(): void {
+    if (!this._isBuilding) {
+      return;
+    }
+    this._abortRequested = true;
+    if (this.activeProcess?.pid) {
+      try {
+        if (process.platform === 'win32') {
+          cp.spawn('taskkill', ['/pid', String(this.activeProcess.pid), '/T', '/F']);
+        } else {
+          this.activeProcess.kill('SIGTERM');
+        }
+      } catch { /* ignored */ }
+    }
+    this.output.appendLine('[CVI Ninja] Build cancelled by user.');
+    vscode.window.showWarningMessage('LabWindows/CVI (Ninja): Build cancelled by user.');
+  }
+
+  async build(rebuild = false, projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<boolean> {
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No active LabWindows/CVI project is available for discrete build.');
@@ -79,8 +99,9 @@ export class CviDiscreteBuildService {
       return false;
     }
 
-    const title = `${rebuild ? 'Rebuilding (Ninja)' : 'Building (Ninja)'} ${ref.name}`;
+    const title = `${rebuild ? 'Rebuilding (Ninja)' : 'Building (Ninja)'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`;
     this._isBuilding = true;
+    this._abortRequested = false;
     this._buildingProject = ref.absolutePath;
     this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: title });
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', true);
@@ -90,15 +111,19 @@ export class CviDiscreteBuildService {
         {
           location: vscode.ProgressLocation.Notification,
           title: `LabWindows/CVI: ${title}...`,
-          cancellable: false
+          cancellable: true
         },
-        async (progress) => {
-          return await this.executeBuild(rebuild, ref, installation, ninjaExe, progress);
+        async (progress, token) => {
+          token.onCancellationRequested(() => {
+            this.cancelBuild();
+          });
+          return await this.executeBuild(rebuild, ref, installation, ninjaExe, progress, singleProjectOnly);
         }
       );
     } finally {
       this._isBuilding = false;
       this._buildingProject = undefined;
+      this._abortRequested = false;
       void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', false);
       this._onDidChangeBuilding.fire({ isBuilding: false });
     }
@@ -109,9 +134,10 @@ export class CviDiscreteBuildService {
     ref: CviWorkspaceProjectRef,
     installation: CviInstallation,
     ninjaExe: string,
-    progress?: vscode.Progress<{ message?: string; increment?: number }>
+    progress?: vscode.Progress<{ message?: string; increment?: number }>,
+    singleProjectOnly = false
   ): Promise<boolean> {
-    const order = this.projectSettings.getBuildOrder(ref);
+    const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
     const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
     const isCustom = customConfig.length > 0;
     const mode = this.buildMode;
@@ -122,7 +148,7 @@ export class CviDiscreteBuildService {
     this.output.show(true);
     const bar = '='.repeat(80);
     this.output.appendLine(bar);
-    this.output.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}`);
+    this.output.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
     this.output.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
     this.output.appendLine(` Ninja Executable        : ${ninjaExe}`);
     this.output.appendLine(bar);
@@ -131,6 +157,10 @@ export class CviDiscreteBuildService {
     const allDiagnostics: ParsedNinjaDiagnostic[] = [];
 
     for (let i = 0; i < order.length; i++) {
+      if (this._abortRequested) {
+        this.output.appendLine('\n[!] Discrete build aborted.');
+        return false;
+      }
       const item = order[i];
       progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
 
@@ -236,43 +266,47 @@ export class CviDiscreteBuildService {
     return true;
   }
 
-  async clean(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+  async clean(projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<void> {
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No active LabWindows/CVI project is available to clean.');
       return;
     }
 
-    const projectDir = path.dirname(ref.absolutePath);
-    const buildRoot = path.join(projectDir, '.build', ref.name);
-
+    const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
     this.output.show(true);
-    this.output.appendLine(`Cleaning discrete build artifacts for ${ref.name} in ${buildRoot}...`);
+    let totalRemoved = 0;
 
-    let removed = 0;
-    if (fs.existsSync(buildRoot)) {
-      try {
-        fs.rmSync(buildRoot, { recursive: true, force: true });
-        removed++;
-        this.output.appendLine(`[OK] Removed directory: ${buildRoot}`);
-      } catch (err: any) {
-        this.output.appendLine(`[X] Error removing ${buildRoot}: ${err?.message || err}`);
+    for (const item of order) {
+      const projectDir = path.dirname(item.absolutePath);
+      const buildRoot = path.join(projectDir, '.build', item.name);
+
+      this.output.appendLine(`Cleaning discrete build artifacts for ${item.name} in ${buildRoot}...`);
+
+      if (fs.existsSync(buildRoot)) {
+        try {
+          fs.rmSync(buildRoot, { recursive: true, force: true });
+          totalRemoved++;
+          this.output.appendLine(`[OK] Removed directory: ${buildRoot}`);
+        } catch (err: any) {
+          this.output.appendLine(`[X] Error removing ${buildRoot}: ${err?.message || err}`);
+        }
+      }
+
+      // Also remove target output if exists
+      const mode = this.buildMode;
+      const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+      const targetPath = this.parser.getTargetPath(item.absolutePath, customConfig || mode);
+      if (targetPath && fs.existsSync(targetPath)) {
+        try {
+          fs.rmSync(targetPath, { force: true });
+          this.output.appendLine(`[OK] Removed target executable: ${targetPath}`);
+          totalRemoved++;
+        } catch { /* ignored */ }
       }
     }
 
-    // Also remove target output if exists
-    const mode = this.buildMode;
-    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-    const targetPath = this.parser.getTargetPath(ref.absolutePath, customConfig || mode);
-    if (targetPath && fs.existsSync(targetPath)) {
-      try {
-        fs.rmSync(targetPath, { force: true });
-        this.output.appendLine(`[OK] Removed target executable: ${targetPath}`);
-        removed++;
-      } catch { /* ignored */ }
-    }
-
-    vscode.window.showInformationMessage(`Clean (Ninja) completed for ${ref.name}: ${removed} item(s) cleaned.`);
+    vscode.window.showInformationMessage(`Clean (Ninja) completed: ${totalRemoved} item(s) cleaned.`);
   }
 
   private async runNinja(
@@ -291,6 +325,7 @@ export class CviDiscreteBuildService {
       let stderr = '';
 
       const proc = cp.spawn(ninjaExe, args, { cwd, windowsHide: true });
+      this.activeProcess = proc;
 
       proc.stdout.on('data', (d) => {
         const text = d.toString();
@@ -307,6 +342,7 @@ export class CviDiscreteBuildService {
       });
 
       proc.on('close', (code) => {
+        this.activeProcess = undefined;
         const fullOutput = `${stdout}\n${stderr}`;
         const diagnostics = this.parseDiagnostics(fullOutput, cwd);
         resolve({
@@ -318,6 +354,7 @@ export class CviDiscreteBuildService {
       });
 
       proc.on('error', (err) => {
+        this.activeProcess = undefined;
         this.output.appendLine(`[NINJA ERROR] ${err.message}`);
         resolve({
           success: false,

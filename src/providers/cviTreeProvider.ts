@@ -246,7 +246,7 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
       folderPath
     }));
 
-    // 3. Direct files in their exact sequence within project.files (no sorting)
+    // 3. Direct files sorted case-insensitively (A-Z)
     const directFiles: FileNode[] = [];
     for (const file of project.files) {
       const folder = normalizeLogicalFolder(file.folder);
@@ -254,6 +254,12 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
         directFiles.push({ kind: 'file', ref, file });
       }
     }
+
+    directFiles.sort((a, b) => {
+      const nameA = path.basename(a.file.absolutePath);
+      const nameB = path.basename(b.file.absolutePath);
+      return nameA.localeCompare(nameB, undefined, { sensitivity: 'base', numeric: true });
+    });
 
     return [...folderNodes, ...directFiles];
   }

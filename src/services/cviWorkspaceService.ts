@@ -124,6 +124,9 @@ export class CviWorkspaceService implements vscode.Disposable {
     this.workspace = extension === '.cws' ? this.parser.parseWorkspace(filePath) : this.parser.parseStandaloneProject(filePath);
     await this.context.workspaceState.update(LAST_WORKSPACE_KEY, filePath);
     await this.addRecentItem(filePath);
+    if (extension === '.cws') {
+      await this.registerNativeWorkspace(filePath, this.workspace);
+    }
     await this.syncEditorEncoding();
     this.output.appendLine(`[CVI] Loaded ${extension === '.cws' ? 'workspace' : 'project'}: ${filePath}`);
     this.changeEmitter.fire();
@@ -372,69 +375,53 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async promptOpenRecent(): Promise<void> {
-    const recents = this.getRecentItems();
-    if (recents.length === 0) {
-      vscode.window.showInformationMessage('No recent LabWindows/CVI workspaces or projects found.');
-      return;
-    }
+    await vscode.commands.executeCommand('workbench.action.openRecent');
+  }
 
-    interface RecentPickItem extends vscode.QuickPickItem {
-      filePath?: string;
-      isClear?: boolean;
-    }
+  private async registerNativeWorkspace(filePath: string, workspace: CviWorkspace): Promise<void> {
+    const workspaceDir = path.dirname(filePath);
+    const label = `${workspace.name} (workspace LabWindows)`;
 
-    const items: RecentPickItem[] = recents.map((item) => ({
-      label: item.type === 'workspace' ? `$(folder) ${item.name}.cws` : `$(file-code) ${item.name}.prj`,
-      description: item.type === 'workspace' ? 'Workspace' : 'Project',
-      detail: item.path,
-      filePath: item.path,
-      buttons: [
-        {
-          iconPath: new vscode.ThemeIcon('close'),
-          tooltip: 'Remove from recent list'
+    // 1. Sync companion .code-workspace file
+    const codeWorkspacePath = path.join(workspaceDir, `${label}.code-workspace`);
+    try {
+      const content = {
+        folders: [
+          {
+            name: label,
+            path: '.'
+          }
+        ],
+        settings: {
+          'files.encoding': getConfiguredCviEncoding()
         }
-      ]
-    }));
+      };
+      fs.writeFileSync(codeWorkspacePath, JSON.stringify(content, null, 2), 'utf8');
+      this.output.appendLine(`[CVI] Synchronized native workspace file: ${codeWorkspacePath}`);
+    } catch (err: any) {
+      this.output.appendLine(`[CVI] Warning: unable to write .code-workspace file: ${err?.message || err}`);
+    }
 
-    items.push({
-      label: '',
-      kind: vscode.QuickPickItemKind.Separator
-    });
-    items.push({
-      label: '$(trash) Clear Recent Workspaces & Projects',
-      description: 'Remove all recent history',
-      isClear: true
-    });
+    // 2. Ensure folder in VS Code workspace folders is labeled with (workspace LabWindows)
+    try {
+      const currentFolders = vscode.workspace.workspaceFolders ?? [];
+      const dirNormalized = path.normalize(workspaceDir).toLowerCase();
+      const existingIndex = currentFolders.findIndex((f) => path.normalize(f.uri.fsPath).toLowerCase() === dirNormalized);
 
-    const quickPick = vscode.window.createQuickPick<RecentPickItem>();
-    quickPick.title = 'LabWindows/CVI: Recent Workspaces and Projects';
-    quickPick.placeholder = 'Select a workspace or project to open';
-    quickPick.items = items;
-
-    quickPick.onDidTriggerItemButton(async (e) => {
-      if (e.item.filePath) {
-        await this.removeRecentItem(e.item.filePath);
-        quickPick.items = quickPick.items.filter((i) => i.filePath !== e.item.filePath);
+      if (existingIndex >= 0) {
+        if (currentFolders[existingIndex].name !== label) {
+          vscode.workspace.updateWorkspaceFolders(existingIndex, 1, {
+            uri: currentFolders[existingIndex].uri,
+            name: label
+          });
+        }
+      } else {
+        vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, {
+          uri: vscode.Uri.file(workspaceDir),
+          name: label
+        });
       }
-    });
-
-    quickPick.onDidAccept(async () => {
-      const selected = quickPick.selectedItems[0];
-      quickPick.hide();
-      if (!selected) {
-        return;
-      }
-      if (selected.isClear) {
-        await this.clearRecentItems();
-        return;
-      }
-      if (selected.filePath) {
-        await this.openProjectOrWorkspace(selected.filePath);
-      }
-    });
-
-    quickPick.onDidHide(() => quickPick.dispose());
-    quickPick.show();
+    } catch { /* ignored */ }
   }
 
   async moveFileBefore(projectRef: CviWorkspaceProjectRef, sectionName: string, targetSectionName?: string, targetFolder?: string): Promise<void> {

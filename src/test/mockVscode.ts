@@ -63,6 +63,9 @@ export class MockEventEmitter<T> {
   fire(data: T): void {
     for (const l of this.listeners) l(data);
   }
+  dispose(): void {
+    this.listeners = [];
+  }
 }
 
 export function createMockVscode(configOverrides: Record<string, any> = {}) {
@@ -77,6 +80,27 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
   return {
     Disposable: MockDisposable,
     EventEmitter: MockEventEmitter,
+    TreeItemCollapsibleState: {
+      None: 0,
+      Collapsed: 1,
+      Expanded: 2
+    },
+    TreeItem: class MockTreeItem {
+      label: string;
+      collapsibleState?: number;
+      description?: string;
+      tooltip?: string;
+      contextValue?: string;
+      iconPath?: any;
+      command?: any;
+      constructor(label: string, collapsibleState?: number) {
+        this.label = label;
+        this.collapsibleState = collapsibleState;
+      }
+    },
+    ThemeIcon: class MockThemeIcon {
+      constructor(public id: string) {}
+    },
     window: {
       createOutputChannel: (name: string) => {
         const ch = new MockOutputChannel(name);
@@ -95,7 +119,8 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
           if (key in config) return config[key] as T;
           return defaultValue as T;
         }
-      })
+      }),
+      onDidChangeConfiguration: () => new MockDisposable()
     },
     debug: {
       onDidStartDebugSession: () => new MockDisposable(),

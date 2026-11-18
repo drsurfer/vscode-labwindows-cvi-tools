@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.34",
+  "version": "0.0.35",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -147,7 +147,7 @@
       },
       {
         "command": "labwindowsCvi.selectBuildMode",
-        "title": "LabWindows/CVI: Select Build Mode",
+        "title": "LabWindows/CVI: Select Configuration",
         "icon": "$(symbol-enum)"
       },
       {
@@ -158,6 +158,23 @@
       {
         "command": "labwindowsCvi.rebuild",
         "title": "LabWindows/CVI: Rebuild Active Project"
+      },
+      {
+        "command": "labwindowsCvi.buildProjectOnly",
+        "title": "LabWindows/CVI: Build Active Project Only (No Dependencies)"
+      },
+      {
+        "command": "labwindowsCvi.rebuildProjectOnly",
+        "title": "LabWindows/CVI: Rebuild Active Project Only (No Dependencies)"
+      },
+      {
+        "command": "labwindowsCvi.cleanProjectOnly",
+        "title": "LabWindows/CVI: Clean Active Project Only (No Dependencies)"
+      },
+      {
+        "command": "labwindowsCvi.cancelBuild",
+        "title": "LabWindows/CVI: Cancel Build",
+        "icon": "$(stop-circle)"
       },
       {
         "command": "labwindowsCvi.toggleBuildEngine",

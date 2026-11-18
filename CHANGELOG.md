@@ -1,4 +1,24 @@
 # Changelog
+## [0.0.35] - 2026-11-18
+
+### Added & Improved
+- **TreeView Actions Reorganization (3-Level Structured Hierarchy)**:
+  - Streamlined TreeView Actions by removing the redundant top-level workspace summary node.
+  - Organized actions into two primary categories: **Build** and **Run**.
+  - **Build category**: Includes `Configuration` (renamed from `Build mode`), `Target type`, `Build options...`, `Target Settings...`, `Build` (with dependency graph), `Rebuild` (with dependency graph), `Clean` (with dependency graph), collapsible `Project only` sub-menu (automatically disabled when the workspace has only one project, featuring `Build Project`, `Rebuild Project`, and `Clean Project`), `Cancel build`, `Batch build`, `Build Steps`, and `Project Dependencies`.
+  - **Run category**: Features dynamic target debugging `Debug <projectName>`, `Command line`, `Working directory`, and `Environment`.
+  - Added build process cancellation support (`Cancel build`) terminating the active `compile.exe` or `ninja.exe` process tree cleanly on Windows.
+- **Natural Case-Insensitive File Ordering**:
+  - Implemented case-insensitive natural alphabetical ordering (`localeCompare(..., undefined, { sensitivity: 'base', numeric: true })`) for files at project root and inside all subfolders.
+  - Preserved custom user-defined drag-and-drop ordering for logical folders.
+- **Native VS Code Recents Integration & HomePage Redesign**:
+  - Removed custom "Recent workspaces" and "Recent projects" panels from HomePage in favor of native VS Code workspace management.
+  - Registered LabWindows workspaces with the label `<name> (workspace LabWindows)` in native VS Code Recents (`File > Open Recent`).
+  - Redesigned the "LabWindows/CVI installation & build engine" section with full responsive styling, clear installation path presentation, and two dedicated radio buttons: `Compile.Exe (legacy method)` and `Ninja build`.
+  - Deprecated "Prerequisite Check" tree node from Actions view (retained on HomePage and Command Palette).
+- **Code Hygiene & Pre-Release Cleanup**:
+  - Cleaned up obsolete imports, dead code, orphan event listeners, and aligned command contributions in `package.json`.
+
 ## [0.0.34] - 2026-11-17
 
 ### Fixed & Improved

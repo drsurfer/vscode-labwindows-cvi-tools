@@ -271,9 +271,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     register('labwindowsCvi.debugWithVsCode', (node?: ProjectNode) => builds.debugWithVsCode(node?.ref)),
     register('labwindowsCvi.openWorkspaceInCvi', () => builds.openWorkspaceInCvi()),
     register('labwindowsCvi.setActiveProject', (node?: ProjectNode) => workspaces.setActiveProject(node?.ref)),
-    register('labwindowsCvi.buildProject', (node?: ProjectNode) => node ? builds.build(false, node.ref) : undefined),
-    register('labwindowsCvi.rebuildProject', (node?: ProjectNode) => node ? builds.build(true, node.ref) : undefined),
-    register('labwindowsCvi.cleanProject', (node?: ProjectNode) => node ? builds.clean(node.ref) : undefined),
+    register('labwindowsCvi.buildProject', (node?: ProjectNode) => builds.build(false, node?.ref, true)),
+    register('labwindowsCvi.rebuildProject', (node?: ProjectNode) => builds.build(true, node?.ref, true)),
+    register('labwindowsCvi.cleanProject', (node?: ProjectNode) => builds.clean(node?.ref, true)),
+    register('labwindowsCvi.buildProjectOnly', (node?: ProjectNode) => builds.build(false, node?.ref, true)),
+    register('labwindowsCvi.rebuildProjectOnly', (node?: ProjectNode) => builds.build(true, node?.ref, true)),
+    register('labwindowsCvi.cleanProjectOnly', (node?: ProjectNode) => builds.clean(node?.ref, true)),
+    register('labwindowsCvi.cancelBuild', () => builds.cancelBuild()),
     register('labwindowsCvi.toggleBuildEngine', async (targetEngine?: string) => {
       const config = vscode.workspace.getConfiguration('labwindowsCvi');
       const current = config.get<string>('buildEngine', 'ninja');

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { CviBuildMode } from '../model/types';
+import { CviBuildMode, modeDescription } from '../model/types';
 import { CviBuildService } from '../services/cviBuildService';
 import { CviProjectSettingsService } from '../services/cviProjectSettingsService';
 import { CviWorkspaceService } from '../services/cviWorkspaceService';
@@ -17,17 +17,17 @@ interface QuickActionsSummary {
   environment: string;
   buildSteps: string;
   dependencies: string;
-  files: string;
-  hasMissingFiles: boolean;
 }
 
-interface QuickActionNode {
+export interface QuickActionNode {
+  id?: string;
   label: string;
   description?: string;
   tooltip?: string;
   icon?: string;
   command?: vscode.Command;
   contextValue?: string;
+  collapsibleState?: vscode.TreeItemCollapsibleState;
 }
 
 export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode>, vscode.Disposable {
@@ -54,10 +54,11 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
   }
 
   getTreeItem(element: QuickActionNode): vscode.TreeItem {
-    const item = new vscode.TreeItem(element.label, vscode.TreeItemCollapsibleState.None);
+    const collapsibleState = element.collapsibleState ?? vscode.TreeItemCollapsibleState.None;
+    const item = new vscode.TreeItem(element.label, collapsibleState);
     item.description = element.description;
     item.tooltip = element.tooltip ?? [element.label, element.description].filter(Boolean).join(' — ');
-    item.contextValue = element.contextValue ?? 'cviQuickActionSummary';
+    item.contextValue = element.contextValue ?? (element.collapsibleState ? 'cviQuickActionGroup' : 'cviQuickActionSummary');
     if (element.icon) {
       item.iconPath = new vscode.ThemeIcon(element.icon);
     }
@@ -65,7 +66,7 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
     return item;
   }
 
-  getChildren(): QuickActionNode[] {
+  getChildren(element?: QuickActionNode): QuickActionNode[] {
     const workspace = this.workspaces.currentWorkspace;
     const ref = this.workspaces.activeProjectRef;
     if (!workspace) {
@@ -86,36 +87,89 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
     if (!summary) {
       return [];
     }
-    const items: QuickActionNode[] = [];
-    if (this.builds.isBuilding) {
-      items.push(action('Build in progress…', 'labwindowsCvi.showFullBuildTrace', 'sync~spin', 'Compiling target…', 'Click to view build trace'));
+
+    // Root level: return Top-Level "Build" and "Run" categories
+    if (!element) {
+      return [
+        {
+          id: 'category_build',
+          label: 'Build',
+          icon: 'tools',
+          collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
+          contextValue: 'cviQuickActionCategory',
+          tooltip: 'Build settings, dependency graph actions, and compilation tools'
+        },
+        {
+          id: 'category_run',
+          label: 'Run',
+          icon: 'play',
+          collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
+          contextValue: 'cviQuickActionCategory',
+          tooltip: 'Debugging and runtime launch options'
+        }
+      ];
     }
-    items.push(
-      action(summary.projectName, 'labwindowsCvi.openProjectFile', 'project', `${summary.workspaceName} · ${summary.projectCount} project${summary.projectCount === 1 ? '' : 's'}`, 'Click to open project file (.prj)'),
-      action('Target type', 'labwindowsCvi.selectTargetType', 'symbol-enum', summary.targetType, 'Click to switch CVI target type (Executable, DLL, Static Library)'),
-      action(
-        'Build mode',
-        'labwindowsCvi.selectBuildMode',
-        'settings-gear',
-        summary.customConfig
-          ? `${summary.customConfig} (${modeDescription(summary.buildMode)})`
-          : modeDescription(summary.buildMode),
-        'Click to switch build mode or custom configuration (Manage Configurations…)'
-      ),
-      action('Command line', 'labwindowsCvi.quickActions.editCommandLine', 'terminal', summary.commandLine, 'Click to edit runtime command-line arguments'),
-      action('Working directory', 'labwindowsCvi.quickActions.editWorkingDirectory', 'folder', summary.workingDirectory, 'Click to edit runtime working directory'),
-      action('Environment', 'labwindowsCvi.quickActions.editEnvironment', 'symbol-key', summary.environment, 'Click to edit runtime environment options'),
-      action('Build steps', 'labwindowsCvi.editTargetSettings', 'list-ordered', summary.buildSteps, 'Click to configure pre-build, custom, and post-build actions', ['build']),
-      action('Dependencies', 'labwindowsCvi.editTargetSettings', 'references', summary.dependencies, 'Click to configure project dependencies', ['dependencies']),
-      action('Project files', 'workbench.view.extension.labwindowsCvi', summary.hasMissingFiles ? 'warning' : 'pass', summary.files, 'Click to explore project files in CVI workspace view'),
-      action('Target settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear'),
-      action('Build options…', 'labwindowsCvi.editBuildOptions', 'tools'),
-      action('Build', 'labwindowsCvi.build', 'zap', undefined, 'Build active project using configured build engine (Ninja or Compile.exe)'),
-      action('Run options…', 'labwindowsCvi.chooseRunAction', 'list-selection'),
-      action('Debug in VS Code', 'labwindowsCvi.debugWithVsCode', 'debug'),
-      action('Prerequisites check', 'labwindowsCvi.checkPrerequisites', 'checklist', undefined, 'Analyze LabWindows/CVI, C/C++ extension, Ninja and GDB prerequisites')
-    );
-    return items;
+
+    // Children of "Build" category
+    if (element.id === 'category_build') {
+      const configLabel = summary.customConfig
+        ? `${summary.customConfig} (${modeDescription(summary.buildMode)})`
+        : modeDescription(summary.buildMode);
+
+      const isSingleProject = summary.projectCount <= 1;
+      const projectOnlyNode: QuickActionNode = isSingleProject
+        ? {
+            id: 'group_project_only',
+            label: 'Project only',
+            description: '(Disabled: single project)',
+            icon: 'lock',
+            collapsibleState: vscode.TreeItemCollapsibleState.None,
+            tooltip: 'Project only actions are disabled in single-project workspaces'
+          }
+        : {
+            id: 'group_project_only',
+            label: 'Project only',
+            icon: 'folder',
+            collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+            tooltip: 'Build, rebuild, or clean active project only (ignoring dependencies)'
+          };
+
+      return [
+        action('Configuration', 'labwindowsCvi.selectBuildMode', 'settings-gear', configLabel, 'Click to switch configuration (Debug, Release, x64, custom)'),
+        action('Target type', 'labwindowsCvi.selectTargetType', 'symbol-enum', summary.targetType, 'Click to switch CVI target type (Executable, DLL, Static Library)'),
+        action('Build options…', 'labwindowsCvi.editBuildOptions', 'tools', undefined, 'Click to configure compiler flags, warnings, defines, and stack sizes'),
+        action('Target Settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, DLL exports, icons, manifests, version info'),
+        action('Build', 'labwindowsCvi.build', this.builds.isBuilding ? 'sync~spin' : 'zap', this.builds.isBuilding ? 'building…' : undefined, 'Build active project respecting dependency graph'),
+        action('Rebuild', 'labwindowsCvi.rebuild', 'sync', undefined, 'Clean and rebuild active project respecting dependency graph'),
+        action('Clean', 'labwindowsCvi.clean', 'trash', undefined, 'Clean active project and its dependencies'),
+        projectOnlyNode,
+        action('Cancel build', 'labwindowsCvi.cancelBuild', 'stop-circle', this.builds.isBuilding ? '(Running)' : undefined, 'Cancel currently running build task/process'),
+        action('Batch build', 'labwindowsCvi.batchBuild', 'tasklist', undefined, 'Build or rebuild multiple configurations sequentially'),
+        action('Build Steps', 'labwindowsCvi.editTargetSettings', 'list-ordered', summary.buildSteps, 'Click to configure pre-build, custom, and post-build actions', ['build']),
+        action('Project Dependencies', 'labwindowsCvi.editTargetSettings', 'references', summary.dependencies, 'Click to configure project dependencies', ['dependencies'])
+      ];
+    }
+
+    // Children of "Project only" sub-menu
+    if (element.id === 'group_project_only') {
+      return [
+        action('Build Project', 'labwindowsCvi.buildProjectOnly', 'zap', undefined, 'Build active project only (ignoring dependencies)'),
+        action('Rebuild Project', 'labwindowsCvi.rebuildProjectOnly', 'sync', undefined, 'Rebuild active project only (ignoring dependencies)'),
+        action('Clean Project', 'labwindowsCvi.cleanProjectOnly', 'trash', undefined, 'Clean active project only (ignoring dependencies)')
+      ];
+    }
+
+    // Children of "Run" category
+    if (element.id === 'category_run') {
+      return [
+        action(`Debug ${summary.projectName}`, 'labwindowsCvi.debugWithVsCode', 'debug', undefined, `Build and debug ${summary.projectName} with native VS Code debugger (GDB)`),
+        action('Command line', 'labwindowsCvi.quickActions.editCommandLine', 'terminal', summary.commandLine, 'Click to edit runtime command-line arguments'),
+        action('Working directory', 'labwindowsCvi.quickActions.editWorkingDirectory', 'folder', summary.workingDirectory, 'Click to edit runtime working directory'),
+        action('Environment', 'labwindowsCvi.quickActions.editEnvironment', 'symbol-key', summary.environment, 'Click to edit runtime environment options')
+      ];
+    }
+
+    return [];
   }
 
   async editCommandLine(): Promise<void> {
@@ -183,12 +237,9 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
     if (!workspace || !ref?.exists) {
       return undefined;
     }
-    const project = this.workspaces.getProject(ref);
     const settings = this.projectSettings.getSettings(ref);
     const actionCounts = [settings.preBuildActions.length, settings.customBuildActions.length, settings.postBuildActions.length];
     const actionTotal = actionCounts.reduce((sum, count) => sum + count, 0);
-    const missingFiles = project?.files.filter((file) => !file.exists).length ?? 0;
-    const totalFiles = project?.files.length ?? 0;
     const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
     return {
       workspaceName: workspace.name,
@@ -197,14 +248,12 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
       projectPath: ref.absolutePath,
       buildMode: this.builds.buildMode,
       customConfig: customConfig || undefined,
-      targetType: project?.targetType || 'Unknown',
+      targetType: this.workspaces.getProject(ref)?.targetType || 'Unknown',
       commandLine: settings.run.arguments.trim() ? settings.run.arguments.trim() : 'None',
       workingDirectory: settings.run.workingDirectory.trim() ? settings.run.workingDirectory.trim() : 'Default',
       environment: settings.run.environmentOptions.trim() ? settings.run.environmentOptions.trim() : 'Default',
       buildSteps: actionTotal === 0 ? 'Empty' : `Pre ${actionCounts[0]} · Custom ${actionCounts[1]} · Post ${actionCounts[2]}`,
-      dependencies: settings.dependencies.length === 0 ? 'None' : String(settings.dependencies.length),
-      files: missingFiles === 0 ? `${totalFiles} · no missing file` : `${totalFiles} · ${missingFiles} missing`,
-      hasMissingFiles: missingFiles > 0
+      dependencies: (settings.dependencies?.length ?? 0) === 0 ? 'None' : String(settings.dependencies.length)
     };
   }
 }
@@ -222,13 +271,4 @@ function action(label: string, command: string, icon: string, description?: stri
     contextValue: 'cviQuickActionCommand',
     command: { command, title: label, arguments: commandArgs }
   };
-}
-
-function modeDescription(mode: CviBuildMode): string {
-  switch (mode) {
-    case 'release': return 'Release x86';
-    case 'debug64': return 'Debug x64';
-    case 'release64': return 'Release x64';
-    default: return 'Debug x86';
-  }
 }

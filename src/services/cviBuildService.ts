@@ -78,8 +78,28 @@ export class CviBuildService {
   private currentReport: CviBuildReport | undefined;
   private _isBuilding = false;
   private _buildingProject: string | undefined = undefined;
+  private activeChildProcess?: any;
   private readonly _onDidChangeBuilding = new vscode.EventEmitter<{ isBuilding: boolean; projectPath?: string; label?: string }>();
   public readonly onDidChangeBuilding = this._onDidChangeBuilding.event;
+
+  cancelBuild(): void {
+    if (!this.isBuilding) {
+      return;
+    }
+    this.output.appendLine('[CVI] Cancelling build operation...');
+    this.discreteBuilds?.cancelBuild();
+    if (this.activeChildProcess?.pid) {
+      try {
+        if (process.platform === 'win32') {
+          spawn('taskkill', ['/pid', String(this.activeChildProcess.pid), '/T', '/F']);
+        } else {
+          this.activeChildProcess.kill('SIGTERM');
+        }
+      } catch (err: any) {
+        this.output.appendLine(`[CVI] Error stopping compiler process: ${err?.message || err}`);
+      }
+    }
+  }
 
   public get isBuilding(): boolean {
     return this._isBuilding || (this.discreteBuilds?.isBuilding ?? false);
@@ -232,7 +252,7 @@ export class CviBuildService {
     this.workspaces.refresh();
   }
 
-  async build(rebuild = false, projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
+  async build(rebuild = false, projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<boolean> {
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing active CVI project is available for build.');
@@ -244,7 +264,7 @@ export class CviBuildService {
     }
 
     if (this.buildEngine === 'ninja' && this.discreteBuilds) {
-      return await this.discreteBuilds.build(rebuild, ref);
+      return await this.discreteBuilds.build(rebuild, ref, singleProjectOnly);
     }
 
     const installation = await this.requireCompiler();
@@ -252,7 +272,7 @@ export class CviBuildService {
       return false;
     }
 
-    const title = `${rebuild ? 'Rebuilding' : 'Building'} ${ref.name}`;
+    const title = `${rebuild ? 'Rebuilding' : 'Building'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`;
     this._isBuilding = true;
     this._buildingProject = ref.absolutePath;
     this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: title });
@@ -263,10 +283,13 @@ export class CviBuildService {
         {
           location: vscode.ProgressLocation.Notification,
           title: `LabWindows/CVI: ${title}...`,
-          cancellable: false
+          cancellable: true
         },
-        async (progress) => {
-          return await this.executeBuild(rebuild, ref, installation, progress);
+        async (progress, token) => {
+          token.onCancellationRequested(() => {
+            this.cancelBuild();
+          });
+          return await this.executeBuild(rebuild, ref, installation, progress, singleProjectOnly);
         }
       );
     } finally {
@@ -281,13 +304,14 @@ export class CviBuildService {
     rebuild: boolean,
     ref: CviWorkspaceProjectRef,
     installation: CviInstallation,
-    progress?: vscode.Progress<{ message?: string; increment?: number }>
+    progress?: vscode.Progress<{ message?: string; increment?: number }>,
+    singleProjectOnly = false
   ): Promise<boolean> {
-    const report = this.beginOutput(`${rebuild ? 'Rebuild' : 'Build'} ${ref.name}`);
+    const report = this.beginOutput(`${rebuild ? 'Rebuild' : 'Build'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`);
     let success = false;
     let failedAt = '';
     try {
-      const order = this.projectSettings.getBuildOrder(ref);
+      const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
       report.projectTotal = order.length;
 
       this.appendSection('BUILD ORDER');
@@ -388,7 +412,7 @@ export class CviBuildService {
     }
   }
 
-  async clean(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+  async clean(projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<void> {
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing active CVI project is available to clean.');
@@ -400,13 +424,14 @@ export class CviBuildService {
     }
 
     if (this.buildEngine === 'ninja' && this.discreteBuilds) {
-      await this.discreteBuilds.clean(ref);
+      await this.discreteBuilds.clean(ref, singleProjectOnly);
       return;
     }
 
+    const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
     this._isBuilding = true;
     this._buildingProject = ref.absolutePath;
-    this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Cleaning ${ref.name}` });
+    this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Cleaning ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}` });
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', true);
 
     try {
@@ -417,48 +442,50 @@ export class CviBuildService {
           cancellable: false
         },
         async () => {
-          const report = this.beginOutput(`Clean ${ref.name}`);
+          const report = this.beginOutput(`Clean ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`);
           let success = true;
+          let totalRemoved = 0;
           try {
-            const project = this.workspaces.getProject(ref);
-            const effective = this.resolveProjectEffectiveBuildConfig(ref, ref);
-            const target = this.parser.getTargetPath(ref.absolutePath, effective.customName || effective.mode);
-            const candidates = new Set<string>();
-            if (target) {
-              candidates.add(target);
-              candidates.add(replaceExtension(target, '.cdb'));
-              candidates.add(replaceExtension(target, '.pdb'));
-              if (project?.targetType === 'Dynamic Link Library') {
-                candidates.add(replaceExtension(target, '.lib'));
+            for (const item of order) {
+              const project = this.workspaces.getProject(item);
+              const effective = this.resolveProjectEffectiveBuildConfig(item, ref);
+              const target = this.parser.getTargetPath(item.absolutePath, effective.customName || effective.mode);
+              const candidates = new Set<string>();
+              if (target) {
+                candidates.add(target);
+                candidates.add(replaceExtension(target, '.cdb'));
+                candidates.add(replaceExtension(target, '.pdb'));
+                if (project?.targetType === 'Dynamic Link Library') {
+                  candidates.add(replaceExtension(target, '.lib'));
+                }
+              }
+
+              this.appendSection(`CLEAN GENERATED TARGET — ${item.name}`);
+              this.output.appendLine(`  Project   : ${item.name}`);
+              this.output.appendLine(`  Target    : ${target ? normalizeRuntimePath(target) : '<not resolved from .prj>'}`);
+              this.output.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
+              this.output.appendLine('');
+
+              for (const candidate of candidates) {
+                if (!fs.existsSync(candidate)) {
+                  continue;
+                }
+                try {
+                  fs.rmSync(candidate, { force: true });
+                  this.output.appendLine(`  [OK] Deleted: ${candidate}`);
+                  totalRemoved += 1;
+                } catch (error) {
+                  success = false;
+                  const message = error instanceof Error ? error.message : String(error);
+                  this.output.appendLine(`  [X] Unable to delete ${candidate}: ${message}`);
+                  this.recordSyntheticFailure(`Clean ${item.name}`, `Unable to delete ${candidate}: ${message}`);
+                }
               }
             }
-
-            this.appendSection('CLEAN GENERATED TARGET');
-            this.output.appendLine(`  Project   : ${ref.name}`);
-            this.output.appendLine(`  Target    : ${target ? normalizeRuntimePath(target) : '<not resolved from .prj>'}`);
-            this.output.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
-            this.output.appendLine('');
-
-            let removed = 0;
-            for (const candidate of candidates) {
-              if (!fs.existsSync(candidate)) {
-                continue;
-              }
-              try {
-                fs.rmSync(candidate, { force: true });
-                this.output.appendLine(`  [OK] Deleted: ${candidate}`);
-                removed += 1;
-              } catch (error) {
-                success = false;
-                const message = error instanceof Error ? error.message : String(error);
-                this.output.appendLine(`  [X] Unable to delete ${candidate}: ${message}`);
-                this.recordSyntheticFailure(`Clean ${ref.name}`, `Unable to delete ${candidate}: ${message}`);
-              }
-            }
-            if (removed === 0) {
+            if (totalRemoved === 0) {
               this.output.appendLine('  No generated target file was found. Source files and referenced libraries were not modified.');
             }
-            vscode.window.showInformationMessage(`Clean completed for ${ref.name}: ${removed} generated file(s) removed.`);
+            vscode.window.showInformationMessage(`Clean completed: ${totalRemoved} generated file(s) removed.`);
           } finally {
             this.finishOutput(report, success, success ? '' : `Clean ${ref.name}`);
           }
@@ -1282,6 +1309,7 @@ end
       const finish = (code: number | null, launchError?: Error): void => {
         if (closed) return;
         closed = true;
+        this.activeChildProcess = undefined;
         clearInterval(timer);
         drainLog();
         const durationMs = Date.now() - started;
@@ -1299,6 +1327,7 @@ end
         resolve(result);
       };
       const child = spawn(compileExe, allArgs, { cwd, windowsHide: true, shell: false });
+      this.activeChildProcess = child;
       child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); this.traceOutput.append(data.toString()); });
       child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); this.traceOutput.append(data.toString()); });
       child.on('error', (error) => finish(null, error));

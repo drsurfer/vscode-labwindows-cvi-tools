@@ -126,21 +126,6 @@ export class HomePanel implements vscode.Disposable {
         await vscode.env.openExternal(vscode.Uri.parse(message.value));
         return;
       }
-      if (message.command === 'openRecentPath' && typeof message.value === 'string') {
-        await this.workspaces.openProjectOrWorkspace(message.value);
-        this.update();
-        return;
-      }
-      if (message.command === 'removeRecentPath' && typeof message.value === 'string') {
-        await this.workspaces.removeRecentItem(message.value);
-        this.update();
-        return;
-      }
-      if (message.command === 'clearRecentItems') {
-        await this.workspaces.clearRecentItems();
-        this.update();
-        return;
-      }
       await vscode.commands.executeCommand(message.command);
       this.update();
     });
@@ -228,19 +213,14 @@ export class HomePanel implements vscode.Disposable {
     const workspace = this.workspaces.currentWorkspace;
     const activeProject = this.workspaces.activeProjectRef;
     const installation = this.installations.getActiveInstallation(workspace?.cviDir);
+    const installationLabel = installation
+      ? (installation.version ? `LabWindows/CVI ${installation.version}` : (installation.label || 'LabWindows/CVI'))
+      : 'No LabWindows/CVI installation selected';
     const mode = this.builds.buildMode;
     const activeProjectDetails = activeProject ? this.workspaces.getProject(activeProject) : undefined;
     const extensionVersion = String(this.context.extension?.packageJSON?.version ?? '0.0.0');
     const showAtStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showHomeOnStartup', true);
     const buildEngine = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildEngine', 'ninja');
-
-    const rawRecents = this.workspaces.getRecentItems();
-    const recentItems = rawRecents.map((item) => ({
-      path: item.path,
-      name: item.name,
-      type: item.type,
-      formattedTime: formatRelativeTime(item.lastOpened)
-    }));
 
     this.panel.webview.html = renderHtml({
       workspace: workspace?.path,
@@ -250,6 +230,7 @@ export class HomePanel implements vscode.Disposable {
       projectPath: activeProject?.absolutePath,
       targetType: activeProjectDetails?.targetType,
       installation: installation?.root,
+      installationLabel,
       compiler: installation?.compileExe,
       ide: installation?.ideExe,
       mode,
@@ -258,7 +239,6 @@ export class HomePanel implements vscode.Disposable {
       hasProject: Boolean(activeProject?.absolutePath),
       logoSvg: this.loadLogoSvg(),
       cspSource: this.panel.webview.cspSource,
-      recentItems,
       buildEngine
     });
   }
@@ -272,6 +252,7 @@ interface HomeState {
   projectPath?: string;
   targetType?: string;
   installation?: string;
+  installationLabel?: string;
   compiler?: string;
   ide?: string;
   mode: string;
@@ -280,7 +261,6 @@ interface HomeState {
   hasProject: boolean;
   logoSvg: string;
   cspSource: string;
-  recentItems: Array<{ path: string; name: string; type: 'workspace' | 'project'; formattedTime: string }>;
   buildEngine: string;
 }
 
@@ -294,6 +274,7 @@ function renderHtml(state: HomeState): string {
   const projectName = escapeHtml(state.projectName ?? 'No project loaded');
   const projectPath = escapeHtml(state.projectPath ?? 'Load or create a CVI project to enable build, run and file-generation actions.');
   const installation = escapeHtml(state.installation ?? 'No LabWindows/CVI installation selected');
+  const installationLabel = escapeHtml(state.installationLabel ?? 'LabWindows/CVI');
   const compiler = escapeHtml(state.compiler ? path.basename(state.compiler) : 'compile.exe not detected');
   const ide = escapeHtml(state.ide ? path.basename(state.ide) : 'cvi.exe not detected');
   const mode = escapeHtml(state.mode);
@@ -640,6 +621,12 @@ function renderHtml(state: HomeState): string {
       flex: 1;
       min-width: 250px;
     }
+    .installation-binaries {
+      display: flex;
+      gap: 6px;
+      margin-top: 4px;
+      flex-wrap: wrap;
+    }
     .installation-actions {
       display: flex;
       gap: 8px;
@@ -647,66 +634,41 @@ function renderHtml(state: HomeState): string {
       align-items: center;
       margin-top: 0;
     }
-    .engine-banner {
-      background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.08));
+    .build-engine-selector {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      margin: 14px 0 16px;
+      padding: 12px 16px;
+      background: var(--vscode-editor-inactiveSelectionBackground, rgba(128, 128, 128, 0.08));
       border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
       border-radius: 6px;
-      padding: 12px 14px;
-    }
-    .engine-banner-content {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
       flex-wrap: wrap;
     }
-    .engine-badge-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .engine-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 3px 9px;
-      border-radius: 4px;
+    .build-engine-selector-title {
       font-size: 13px;
       font-weight: 600;
-      width: fit-content;
+      color: var(--vscode-foreground);
+      margin-right: 4px;
     }
-    .engine-badge-ninja {
-      background: rgba(78, 201, 176, 0.15);
-      color: #4ec9b0;
-      border: 1px solid rgba(78, 201, 176, 0.4);
-    }
-    .engine-badge-legacy {
-      background: rgba(204, 167, 0, 0.15);
-      color: #cca700;
-      border: 1px solid rgba(204, 167, 0, 0.4);
-    }
-    .engine-subtitle {
-      font-size: 12px;
-      color: var(--vscode-descriptionForeground);
-    }
-    .engine-action-controls {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .engine-toggle {
+    .radio-option {
       display: inline-flex;
       align-items: center;
       gap: 8px;
       font-size: 13px;
       cursor: pointer;
       user-select: none;
+      font-weight: 500;
     }
-    .engine-toggle input[type="checkbox"] {
+    .radio-option input[type="radio"] {
       width: 16px;
       height: 16px;
       cursor: pointer;
-      accent-color: #3794ff;
+      accent-color: var(--vscode-button-background, #007acc);
+      margin: 0;
+    }
+    .radio-option:hover {
+      color: var(--vscode-focusBorder, #007acc);
     }
     .advanced-tools-accordion {
       font-size: 12px;
@@ -731,15 +693,6 @@ function renderHtml(state: HomeState): string {
       flex-wrap: wrap;
       margin-top: 8px;
     }
-    .recent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 10px; margin-top: 10px; }
-    .recent-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
-    .recent-card:hover { border-color: var(--vscode-focusBorder, #007acc); background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.05)); }
-    .recent-content { flex: 1; min-width: 0; }
-    .recent-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-    .recent-card .icon-btn { padding: 4px 8px; font-size: 14px; line-height: 1; background: transparent; border: 1px solid transparent; color: var(--vscode-descriptionForeground); }
-    .recent-card .icon-btn:hover { color: var(--vscode-foreground); border-color: var(--vscode-panel-border); background: var(--vscode-button-secondaryBackground); }
-    .recent-badge-ws { background: #007acc; color: #fff; }
-    .recent-badge-prj { background: #16825d; color: #fff; }
     .mini-btn { font-size: 11px; padding: 2px 8px; }
 
     @media (max-width: 860px) {
@@ -850,41 +803,6 @@ function renderHtml(state: HomeState): string {
           </div>
         </section>
 
-        <!-- RECENT WORKSPACES & PROJECTS -->
-        <section class="section">
-          <div class="section-heading">
-            <h2>Recent workspaces and projects</h2>
-            <div>
-              <span>${state.recentItems.length} item${state.recentItems.length === 1 ? '' : 's'}</span>
-              ${state.recentItems.length > 0 ? '<button class="secondary mini-btn" data-command="clearRecentItems" title="Clear all recent entries" style="margin-left: 10px;">Clear all</button>' : ''}
-            </div>
-          </div>
-          ${state.recentItems.length === 0 ? `
-            <article class="card">
-              <p class="muted">No recent LabWindows/CVI workspaces or projects. Opened .cws and .prj files will appear here for fast access.</p>
-            </article>` : `
-            <div class="recent-grid">
-              ${state.recentItems.map((item) => `
-                <article class="card recent-card" data-recent-path="${escapeHtml(item.path)}" title="Click to open ${escapeHtml(item.name)}">
-                  <div class="recent-content">
-                    <div class="card-header" style="margin-bottom: 4px;">
-                      <div class="tile-icon ${item.type === 'workspace' ? 'recent-badge-ws' : 'recent-badge-prj'}" style="width: 28px; height: 28px; font-size: 10px; border-radius: 6px;">${item.type === 'workspace' ? 'WS' : 'PRJ'}</div>
-                      <div class="title-stack">
-                        <strong>${escapeHtml(item.name)}</strong>
-                        <small>${escapeHtml(item.formattedTime)} · ${item.type === 'workspace' ? 'Workspace (.cws)' : 'Project (.prj)'}</small>
-                      </div>
-                    </div>
-                    <div class="path" style="margin: 4px 0 0; font-size: 11px; padding: 4px 7px;">${escapeHtml(item.path)}</div>
-                  </div>
-                  <div class="recent-actions">
-                    <button class="secondary recent-open-btn" data-open-path="${escapeHtml(item.path)}" title="Open ${escapeHtml(item.name)}">Open</button>
-                    <button class="secondary icon-btn" data-remove-path="${escapeHtml(item.path)}" title="Remove from recent list">&times;</button>
-                  </div>
-                </article>
-              `).join('')}
-            </div>`}
-        </section>
-
         <!-- LIBRARIES AND REUSABLE TOOLS -->
         <section class="section">
           <div class="section-heading">
@@ -939,10 +857,14 @@ function renderHtml(state: HomeState): string {
                   <div class="tile-icon">CFG</div>
                   <div class="title-stack">
                     <small>Selected installation</small>
-                    <strong>${installation}</strong>
+                    <strong>${installationLabel}</strong>
                   </div>
                 </div>
-                <div class="path">${compiler} · ${ide}</div>
+                <div class="path">${installation}</div>
+                <div class="installation-binaries">
+                  <span class="tag">${compiler}</span>
+                  <span class="tag">${ide}</span>
+                </div>
               </div>
               <div class="installation-actions">
                 <button data-command="labwindowsCvi.configureInstallation">Select installation</button>
@@ -950,26 +872,16 @@ function renderHtml(state: HomeState): string {
               </div>
             </div>
 
-            <div class="engine-banner">
-              <div class="engine-banner-content">
-                <div class="engine-badge-stack">
-                  <span class="engine-badge ${isNinja ? 'engine-badge-ninja' : 'engine-badge-legacy'}">
-                    ${isNinja ? '⚡ Ninja (Discrete Engine)' : '⚙️ Compile.exe (Monolithic Driver)'}
-                  </span>
-                  <span class="engine-subtitle">
-                    ${isNinja ? 'Fast discrete builds via Clang 3.3, Resource Compiler (rc.exe) and Cvilink' : 'Legacy NI batch build driver (Compile.exe)'}
-                  </span>
-                </div>
-                <div class="engine-action-controls">
-                  <label class="engine-toggle" title="Toggle active build engine">
-                    <input type="checkbox" id="toggleNinjaEngine" ${isNinja ? 'checked' : ''} />
-                    <span>Use Ninja</span>
-                  </label>
-                  <button class="secondary mini-btn" data-command="labwindowsCvi.toggleBuildEngine" title="Toggle between Ninja discrete build and Compile.exe driver">
-                    ${isNinja ? 'Switch to Compile.exe' : 'Switch to Ninja'}
-                  </button>
-                </div>
-              </div>
+            <div class="build-engine-selector">
+              <span class="build-engine-selector-title">Build engine:</span>
+              <label class="radio-option" title="Use official NI monolithic batch build driver (Compile.exe)">
+                <input type="radio" name="buildEngineRadio" value="compileDriver" ${!isNinja ? 'checked' : ''} />
+                <span>Compile.Exe (legacy method)</span>
+              </label>
+              <label class="radio-option" title="Use fast discrete build engine via Ninja, Clang 3.3, Resource Compiler, and Cvilink">
+                <input type="radio" name="buildEngineRadio" value="ninja" ${isNinja ? 'checked' : ''} />
+                <span>Ninja build</span>
+              </label>
             </div>
 
             <details class="advanced-tools-accordion">
@@ -1011,46 +923,17 @@ function renderHtml(state: HomeState): string {
       });
     });
 
-    // Recent items click handlers
-    document.querySelectorAll('[data-open-path]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const p = btn.getAttribute('data-open-path');
-        if (p) {
-          vscode.postMessage({ command: 'openRecentPath', value: p });
+    // Build engine radio change handler
+    document.querySelectorAll('input[name="buildEngineRadio"]').forEach((radio) => {
+      radio.addEventListener('change', (e) => {
+        if (e.target.checked) {
+          vscode.postMessage({
+            command: 'setBuildEngine',
+            value: e.target.value
+          });
         }
       });
     });
-
-    document.querySelectorAll('[data-remove-path]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const p = btn.getAttribute('data-remove-path');
-        if (p) {
-          vscode.postMessage({ command: 'removeRecentPath', value: p });
-        }
-      });
-    });
-
-    document.querySelectorAll('.recent-card').forEach((card) => {
-      card.addEventListener('click', () => {
-        const p = card.getAttribute('data-recent-path');
-        if (p) {
-          vscode.postMessage({ command: 'openRecentPath', value: p });
-        }
-      });
-    });
-
-        // Toggle Ninja build engine checkbox
-    const toggleNinjaCheckbox = document.getElementById('toggleNinjaEngine');
-    if (toggleNinjaCheckbox) {
-      toggleNinjaCheckbox.addEventListener('change', (e) => {
-        vscode.postMessage({
-          command: 'setBuildEngine',
-          value: e.target.checked ? 'ninja' : 'compileDriver'
-        });
-      });
-    }
 
     // Show at startup checkbox
     const showAtStartupCheckbox = document.getElementById('showAtStartup');
@@ -1083,27 +966,4 @@ function makeNonce(): string {
 }
 
 
-function formatRelativeTime(timestamp: number): string {
-  const diffMs = Date.now() - timestamp;
-  const diffSec = Math.floor(diffMs / 1000);
-  if (diffSec < 60) {
-    return 'Just now';
-  }
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) {
-    return `${diffMin}m ago`;
-  }
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) {
-    return `${diffHr}h ago`;
-  }
-  const diffDays = Math.floor(diffHr / 24);
-  if (diffDays === 1) {
-    return 'Yesterday';
-  }
-  if (diffDays < 7) {
-    return `${diffDays}d ago`;
-  }
-  const date = new Date(timestamp);
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
+
