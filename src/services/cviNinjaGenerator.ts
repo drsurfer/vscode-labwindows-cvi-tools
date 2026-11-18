@@ -223,7 +223,10 @@ export class CviNinjaGenerator {
     // CC_no_dep_options.txt: -force-include-file mappings
     const noDepTokens: string[] = [];
     for (const f of project.files) {
-      if (f.type === 'CSource' || f.type === 'Include') {
+      const ext = path.extname(f.absolutePath).toLowerCase();
+      const isHeaderOrSource = f.type === 'CSource' || f.type === 'Include' ||
+        ['.h', '.hh', '.hpp', '.inc', '.c', '.inl'].includes(ext);
+      if (isHeaderOrSource) {
         const rel = path.basename(f.absolutePath);
         noDepTokens.push(`-force-include-file "${rel}";"${f.absolutePath}"`);
       }
@@ -238,6 +241,20 @@ export class CviNinjaGenerator {
 
     // CC_options.txt
     const includeDirs = this.getStandardIncludeDirectories(installation, is64, projectDir);
+
+    // Add all project directories/subdirectories where project files reside
+    const projectSubdirs = new Set<string>();
+    projectSubdirs.add(projectDir);
+    for (const f of project.files) {
+      if (!f.excluded) {
+        projectSubdirs.add(path.dirname(f.absolutePath));
+      }
+    }
+    for (const dir of projectSubdirs) {
+      if (!includeDirs.some((d) => path.normalize(d).toLowerCase() === path.normalize(dir).toLowerCase())) {
+        includeDirs.push(dir);
+      }
+    }
     if (project.includePaths) {
       for (const inc of project.includePaths) {
         if (!includeDirs.some((d) => path.normalize(d).toLowerCase() === path.normalize(inc).toLowerCase())) {

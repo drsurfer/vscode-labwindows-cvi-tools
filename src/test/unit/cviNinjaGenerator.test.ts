@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { CviParser } from '../../model/cviParser';
 import { CviNinjaGenerator } from '../../services/cviNinjaGenerator';
-import { CviInstallation, CviWorkspaceProjectRef } from '../../model/types';
+import { CviInstallation, CviWorkspaceProjectRef, CviProject } from '../../model/types';
 
 describe('CviNinjaGenerator Unit Tests', () => {
   const parser = new CviParser();
@@ -675,6 +675,73 @@ describe('CviNinjaGenerator Unit Tests', () => {
     const ninjaContent = fs.readFileSync(path.join(tempDir, 'build.ninja'), 'utf-8');
     assert.ok(ninjaContent.includes('cvi_defines ='), 'build.ninja must have cvi_defines');
     assert.ok(!ninjaContent.includes('-D="1"'), 'cvi_defines must not contain empty symbol flag');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('maps .hh and header files in CC_no_dep_options.txt and includes project subfolders in CC_options.txt', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_hh_test_'));
+    const dummyPrjPath = path.join(tempDir, 'test_hh.prj');
+    const subDirPath = path.join(tempDir, 'UIconv');
+    fs.mkdirSync(subDirPath, { recursive: true });
+    const hhFilePath = path.join(subDirPath, 'panel.hh');
+    fs.writeFileSync(hhFilePath, '// panel header');
+
+    const project: CviProject = {
+      name: 'test_hh',
+      path: dummyPrjPath,
+      targetType: 'Executable',
+      folders: [],
+      files: [
+        {
+          sectionName: 'File 0001',
+          id: 1,
+          type: 'Other',
+          folder: 'UIconv',
+          absolutePath: hhFilePath,
+          excluded: false,
+          compileIntoObjectFile: false,
+          exists: true
+        }
+      ]
+    };
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'test_hh',
+      relativePath: 'test_hh.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'test_hh.exe')
+    });
+
+    const ccNoDep = fs.readFileSync(path.join(tempDir, 'CC_no_dep_options.txt'), 'utf-8');
+    assert.ok(ccNoDep.includes('-force-include-file "panel.hh";'), 'CC_no_dep_options.txt must map panel.hh even if type is Other');
+
+    const ccOptions = fs.readFileSync(path.join(tempDir, 'CC_options.txt'), 'utf-8');
+    assert.ok(ccOptions.includes(subDirPath), 'CC_options.txt must include project subfolder UIconv');
 
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });

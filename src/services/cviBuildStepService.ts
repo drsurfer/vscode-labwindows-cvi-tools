@@ -60,10 +60,10 @@ export class CviBuildStepService {
     // 1. Generate runner script BuildStep.bat
     const runnerBatPath = path.join(outputDir, 'BuildStep.bat');
     const runnerLines = [
-      '@call %1.bat > %1.out',
+      '@call %1.bat > %1.out 2>&1',
       '@if %errorlevel% neq 0 (',
       '  @echo Build Step failed for %1',
-      '  @exit %errorlevel%',
+      '  @exit /b %errorlevel%',
       ')',
       '@echo Build Step complete for %1',
       ''
@@ -91,6 +91,8 @@ export class CviBuildStepService {
       stepLines.push('@if %errorlevel% neq 0 @set _some_build_step_failed=1');
     }
 
+    stepLines.push('@endlocal');
+    stepLines.push('@popd');
     stepLines.push('@exit /b %_some_build_step_failed%');
     stepLines.push('');
 
@@ -163,10 +165,15 @@ export class CviBuildStepService {
         resolve(false);
       });
 
-      child.on('close', (code) => {
+      child.on('close', async (code: number | null) => {
         this.activeChild = undefined;
         clearInterval(pollInterval);
-        drainOut();
+        for (let attempt = 0; attempt < 5; attempt++) {
+          drainOut();
+          if (attempt < 4) {
+            await new Promise((r) => setTimeout(r, 40));
+          }
+        }
         if (this._abortRequested) {
           resolve(false);
           return;

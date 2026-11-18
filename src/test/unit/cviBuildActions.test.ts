@@ -153,7 +153,8 @@ Sign = False
     const runnerPath = path.join(outputDir, 'BuildStep.bat');
     assert.ok(fs.existsSync(runnerPath), 'BuildStep.bat must exist');
     const runnerContent = fs.readFileSync(runnerPath, 'utf8');
-    assert.ok(runnerContent.includes('@call %1.bat > %1.out'));
+    assert.ok(runnerContent.includes('@call %1.bat > %1.out 2>&1'), 'must redirect stderr 2>&1');
+    assert.ok(runnerContent.includes('@exit /b %errorlevel%'), 'runner must use exit /b');
     assert.ok(runnerContent.includes('Build Step failed for %1'));
     assert.ok(runnerContent.includes('Build Step complete for %1'));
 
@@ -167,6 +168,8 @@ Sign = False
     assert.ok(customContent.includes('@setlocal'), 'must include @setlocal');
     assert.ok(customContent.includes('@set _some_build_step_failed=0'), 'must initialize _some_build_step_failed=0');
     assert.ok(customContent.includes('@if %errorlevel% neq 0 @set _some_build_step_failed=1'), 'must track errors');
+    assert.ok(customContent.includes('@endlocal'), 'must include @endlocal');
+    assert.ok(customContent.includes('@popd'), 'must include @popd');
     assert.ok(customContent.includes('@exit /b %_some_build_step_failed%'), 'must exit with error flag');
 
     // Verify customBuild.out was generated and output streamed
