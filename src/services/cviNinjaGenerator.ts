@@ -28,6 +28,12 @@ export interface NinjaGenerationOptions {
   manifestPath?: string;
 }
 
+export interface ResolvedFunctionPanels {
+  objectsAndLibs: string[];
+  sourceFiles: string[];
+  includeDirs: string[];
+}
+
 export class CviNinjaGenerator {
   constructor(private readonly parser: CviParser) {}
 
@@ -40,6 +46,9 @@ export class CviNinjaGenerator {
 
     const targetType = options.targetType || project.targetType || 'Executable';
     const isLib = targetType === 'Static Library';
+
+    // 0. Resolve Function Panel (Instrument Driver) dependencies
+    const fpInfo = this.resolveFunctionPanels(options);
 
     // 1 & 2. Manifest and Resources (not applicable for Static Libraries)
     let rcPath = '';
@@ -56,16 +65,16 @@ export class CviNinjaGenerator {
     // 3. Generate CC_options.txt & CC_no_dep_options.txt
     const ccOptionsPath = path.join(outputDir, 'CC_options.txt');
     const ccNoDepPath = path.join(outputDir, 'CC_no_dep_options.txt');
-    this.generateCompilerOptions(ccOptionsPath, ccNoDepPath, options);
+    this.generateCompilerOptions(ccOptionsPath, ccNoDepPath, options, fpInfo);
 
     // 4. Generate link_options.txt
     const intermediateTarget = path.join(outputDir, path.basename(options.finalTargetPath));
     const linkOptionsPath = path.join(outputDir, 'link_options.txt');
-    this.generateLinkOptions(linkOptionsPath, intermediateTarget, rcPath, options);
+    this.generateLinkOptions(linkOptionsPath, intermediateTarget, rcPath, options, fpInfo);
 
     // 5. Generate build.ninja
     const ninjaFile = path.join(outputDir, 'build.ninja');
-    this.generateNinjaFile(ninjaFile, intermediateTarget, rcPath, options);
+    this.generateNinjaFile(ninjaFile, intermediateTarget, rcPath, options, fpInfo);
 
     return { ninjaFile, intermediateTarget };
   }
@@ -200,7 +209,12 @@ export class CviNinjaGenerator {
     fs.writeFileSync(rcPath, lines.join('\n'), 'utf-8');
   }
 
-  private generateCompilerOptions(ccOptionsPath: string, ccNoDepPath: string, options: NinjaGenerationOptions): void {
+  private generateCompilerOptions(
+    ccOptionsPath: string,
+    ccNoDepPath: string,
+    options: NinjaGenerationOptions,
+    fpInfo?: ResolvedFunctionPanels
+  ): void {
     const { installation, effectiveConfig, projectRef, project } = options;
     const is64 = effectiveConfig.is64Bit;
     const projectDir = path.dirname(projectRef.absolutePath);
@@ -213,10 +227,23 @@ export class CviNinjaGenerator {
         noDepTokens.push(`-force-include-file "${rel}";"${f.absolutePath}"`);
       }
     }
+    if (fpInfo) {
+      for (const src of fpInfo.sourceFiles) {
+        const rel = path.basename(src);
+        noDepTokens.push(`-force-include-file "${rel}";"${src}"`);
+      }
+    }
     fs.writeFileSync(ccNoDepPath, noDepTokens.join(' ') + '\n', 'utf-8');
 
     // CC_options.txt
     const includeDirs = this.getStandardIncludeDirectories(installation, is64, projectDir);
+    if (fpInfo) {
+      for (const inc of fpInfo.includeDirs) {
+        if (!includeDirs.some((d) => path.normalize(d).toLowerCase() === path.normalize(inc).toLowerCase())) {
+          includeDirs.push(inc);
+        }
+      }
+    }
     const triple = is64 ? 'amd64-pc-win32' : 'i386-pc-win32';
     const stackAlign = is64 ? '16' : '8';
 
@@ -311,7 +338,8 @@ export class CviNinjaGenerator {
     linkOptionsPath: string,
     intermediateTarget: string,
     rcPath: string,
-    options: NinjaGenerationOptions
+    options: NinjaGenerationOptions,
+    fpInfo?: ResolvedFunctionPanels
   ): void {
     const { project, projectRef, installation, effectiveConfig, outputDir } = options;
     const is64 = effectiveConfig.is64Bit;
@@ -329,9 +357,22 @@ export class CviNinjaGenerator {
           lines.push(`-in:${path.join(outputDir, objName)}`);
         }
       }
+      if (fpInfo) {
+        for (const src of fpInfo.sourceFiles) {
+          const objName = `${path.basename(src, path.extname(src))}.obj`;
+          lines.push(`-in:${path.join(outputDir, objName)}`);
+        }
+      }
       for (const f of project.files) {
         if (!f.excluded && f.type === 'Object') {
           lines.push(`-in:${f.absolutePath}`);
+        }
+      }
+      if (fpInfo) {
+        for (const obj of fpInfo.objectsAndLibs) {
+          if (obj.toLowerCase().endsWith('.obj')) {
+            lines.push(`-in:${obj}`);
+          }
         }
       }
       fs.writeFileSync(linkOptionsPath, lines.join('\n') + '\n', 'utf-8');
@@ -383,11 +424,24 @@ export class CviNinjaGenerator {
         lines.push(`-in:${path.join(outputDir, objName)}`);
       }
     }
+    if (fpInfo) {
+      for (const src of fpInfo.sourceFiles) {
+        const objName = `${path.basename(src, path.extname(src))}.obj`;
+        lines.push(`-in:${path.join(outputDir, objName)}`);
+      }
+    }
 
     // Input library / object files defined in .prj
     for (const f of project.files) {
       if (!f.excluded && (f.type === 'Library' || f.type === 'Object')) {
         lines.push(`-more:${f.absolutePath}`);
+      }
+    }
+
+    // Function Panel (Instrument Driver) objects and libraries
+    if (fpInfo) {
+      for (const objOrLib of fpInfo.objectsAndLibs) {
+        lines.push(`-more:${objOrLib}`);
       }
     }
 
@@ -438,7 +492,8 @@ export class CviNinjaGenerator {
     ninjaFile: string,
     intermediateTarget: string,
     rcPath: string,
-    options: NinjaGenerationOptions
+    options: NinjaGenerationOptions,
+    fpInfo?: ResolvedFunctionPanels
   ): void {
     const { installation, effectiveConfig, project, outputDir, finalTargetPath } = options;
     const is64 = effectiveConfig.is64Bit;
@@ -558,6 +613,21 @@ export class CviNinjaGenerator {
         }
       }
     }
+
+    if (fpInfo) {
+      for (const src of fpInfo.sourceFiles) {
+        const objName = `${path.basename(src, path.extname(src))}.obj`;
+        const objTarget = escapeNinja(path.join(outputDir, objName));
+        const srcTarget = escapeNinja(src);
+        objFiles.push(objTarget);
+
+        if (preBuildEdge) {
+          lines.push(`build ${objTarget}: compile_c ${srcTarget} || ${preBuildEdge}`);
+        } else {
+          lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
+        }
+      }
+    }
     lines.push('');
 
     let linkDeps = '';
@@ -619,5 +689,134 @@ export class CviNinjaGenerator {
     lines.push('');
 
     fs.writeFileSync(ninjaFile, lines.join('\n'), 'utf-8');
+  }
+
+  /**
+   * Discovers and resolves Function Panel (.fp) Instrument Driver dependencies.
+   * Resolves precompiled .obj / .lib binaries, local .c source files, and embedded
+   * secondary .fp references (e.g. toolbar.fp referencing cktoolbr.fp, inifile.fp, toolbox.fp).
+   */
+  public resolveFunctionPanels(options: NinjaGenerationOptions): ResolvedFunctionPanels {
+    const { project, projectRef, installation, effectiveConfig } = options;
+    const is64 = effectiveConfig.is64Bit;
+    const archDir = is64 ? 'msvc64' : 'msvc';
+    const projectDir = path.dirname(projectRef.absolutePath);
+
+    const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+    const niShared = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI');
+
+    const searchDirs: string[] = [
+      projectDir,
+      path.join(installation.root, 'toolslib', 'toolbox'),
+      path.join(installation.root, 'toolslib', 'custctrl'),
+      path.join(installation.root, 'toolslib', 'custctrl', 'custsupp'),
+      path.join(installation.root, 'toolslib', 'reportgen'),
+      path.join(installation.root, 'toolslib', 'printing'),
+      path.join(installation.root, 'toolslib', 'datasock'),
+      path.join(installation.root, 'toolslib', 'localui'),
+      path.join(installation.root, 'toolslib', 'activex', 'excel'),
+      path.join(installation.root, 'toolslib', 'activex', 'word'),
+      path.join(installation.root, 'instr'),
+      path.join(niShared, 'toolslib', 'custctrl'),
+      path.join(niShared, 'toolslib', 'custctrl', 'custsupp'),
+      path.join(niShared, 'instr')
+    ];
+
+    const objectsAndLibs: string[] = [];
+    const sourceFiles: string[] = [];
+    const includeDirs: string[] = [];
+    const visitedFp = new Set<string>();
+    const queue: string[] = [];
+
+    // Enqueue all active .fp files from project
+    for (const f of project.files) {
+      if (!f.excluded && (f.type === 'Function Panel' || f.absolutePath.toLowerCase().endsWith('.fp'))) {
+        queue.push(f.absolutePath);
+      }
+    }
+
+    while (queue.length > 0) {
+      const currentFp = queue.shift()!;
+      const norm = path.normalize(currentFp).toLowerCase();
+      if (visitedFp.has(norm)) {
+        continue;
+      }
+      visitedFp.add(norm);
+
+      const fpDir = path.dirname(currentFp);
+      const baseName = path.basename(currentFp, path.extname(currentFp));
+      includeDirs.push(fpDir);
+
+      // Check precompiled binaries in fpDir
+      const candidateObjArch = path.join(fpDir, archDir, `${baseName}.obj`);
+      const candidateLibArch = path.join(fpDir, archDir, `${baseName}.lib`);
+      const candidateObj = path.join(fpDir, `${baseName}.obj`);
+      const candidateLib = path.join(fpDir, `${baseName}.lib`);
+      const candidateC = path.join(fpDir, `${baseName}.c`);
+
+      if (fs.existsSync(candidateObjArch)) {
+        objectsAndLibs.push(candidateObjArch);
+      } else if (fs.existsSync(candidateLibArch)) {
+        objectsAndLibs.push(candidateLibArch);
+      } else if (fs.existsSync(candidateObj)) {
+        objectsAndLibs.push(candidateObj);
+      } else if (fs.existsSync(candidateLib)) {
+        objectsAndLibs.push(candidateLib);
+      } else if (fs.existsSync(candidateC)) {
+        sourceFiles.push(candidateC);
+      }
+
+      // Check if currentFp exists on disk and scan for child .fp references
+      if (fs.existsSync(currentFp)) {
+        try {
+          const content = fs.readFileSync(currentFp).toString('latin1');
+          const fpMatches = content.match(/[A-Za-z0-9_\-]+\.fp/gi);
+          if (fpMatches) {
+            for (const childFpName of fpMatches) {
+              if (childFpName.toLowerCase() === path.basename(currentFp).toLowerCase()) {
+                continue;
+              }
+              // Locate child .fp file
+              let childPath: string | undefined;
+              const localCandidates = [
+                path.join(fpDir, childFpName),
+                path.join(fpDir, 'custsupp', childFpName),
+                ...searchDirs.map((d) => path.join(d, childFpName))
+              ];
+              for (const cand of localCandidates) {
+                if (fs.existsSync(cand)) {
+                  childPath = cand;
+                  break;
+                }
+              }
+              if (childPath && !visitedFp.has(path.normalize(childPath).toLowerCase())) {
+                queue.push(childPath);
+              }
+            }
+          }
+        } catch {
+          // Ignore read errors
+        }
+      }
+    }
+
+    const unique = (arr: string[]): string[] => {
+      const seen = new Set<string>();
+      const res: string[] = [];
+      for (const item of arr) {
+        const k = path.normalize(item).toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          res.push(item);
+        }
+      }
+      return res;
+    };
+
+    return {
+      objectsAndLibs: unique(objectsAndLibs),
+      sourceFiles: unique(sourceFiles),
+      includeDirs: unique(includeDirs)
+    };
   }
 }

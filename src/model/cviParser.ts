@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { IniDocument, IniSection } from './iniDocument';
 import { CviBuildMode, CviProject, CviProjectFile, CviRunOptions, CviWorkspace, CviWorkspaceProjectRef } from './types';
@@ -1153,7 +1154,13 @@ export class CviParser {
     const disabledWarningIds = parseWarningIdList(warningListStr).map((n) => Math.abs(n));
     const errorWarningIds = parseWarningIdList(errorListStr).filter((n) => n > 0);
 
-    const concurrentCompiles = Number(config.get('Number of Concurrent Compiles') ?? '0');
+    const hostCores = Math.max(1, os.cpus()?.length || 4);
+    let concurrentCompiles = Number(config.get('Number of Concurrent Compiles') ?? '0');
+    if (!concurrentCompiles || concurrentCompiles < 1) {
+      concurrentCompiles = hostCores;
+    } else if (concurrentCompiles > hostCores) {
+      concurrentCompiles = hostCores;
+    }
     const rawUninit = unquote(config.get('Uninitialized Locals Compile Warning')) ?? 'Aggressive';
     const uninitLocals: 'None' | 'Conservative' | 'Aggressive' = rawUninit === 'None' || rawUninit === 'Conservative' ? rawUninit : 'Aggressive';
 
@@ -1250,7 +1257,9 @@ export class CviParser {
     setBoolean(config, 'Enable Unreachable Code Warning', options.enableUnreachableCodeWarning);
     setBoolean(config, 'Enable Assignment In Conditional Warning', options.enableAssignmentInConditionalWarning);
     if (typeof options.concurrentCompiles === 'number') {
-      config.set('Number of Concurrent Compiles', String(options.concurrentCompiles));
+      const hostCores = Math.max(1, os.cpus()?.length || 4);
+      const val = Math.max(1, Math.min(hostCores, options.concurrentCompiles));
+      config.set('Number of Concurrent Compiles', String(val));
     }
 
     writeText(projectPath, document.toString());

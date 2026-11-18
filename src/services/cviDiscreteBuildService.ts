@@ -1,5 +1,6 @@
 import * as cp from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
@@ -145,12 +146,21 @@ export class CviDiscreteBuildService {
     const isRelease = mode === 'release' || mode === 'release64';
     const displayLabel = isCustom ? customConfig : modeDescription(mode);
 
+    const hostCores = Math.max(1, os.cpus()?.length || 4);
+    const workspacePath = this.workspaces.currentWorkspace?.path;
+    const buildOptions = this.parser.getNativeBuildOptions(ref.absolutePath, workspacePath, isCustom ? customConfig : mode);
+    let concurrency = buildOptions.concurrentCompiles;
+    if (!concurrency || concurrency < 1 || concurrency > hostCores) {
+      concurrency = hostCores;
+    }
+
     this.output.show(true);
     const bar = '='.repeat(80);
     this.output.appendLine(bar);
     this.output.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
     this.output.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
     this.output.appendLine(` Ninja Executable        : ${ninjaExe}`);
+    this.output.appendLine(` Parallelism (Ninja -j)  : ${concurrency} thread(s) (Host logical cores: ${hostCores})`);
     this.output.appendLine(bar);
     this.output.appendLine('');
 
@@ -232,7 +242,7 @@ export class CviDiscreteBuildService {
       }
 
       // Run ninja
-      const runResult = await this.runNinja(ninjaExe, [], outputDir, `Build ${item.name}`);
+      const runResult = await this.runNinja(ninjaExe, ['-j', String(concurrency)], outputDir, `Build ${item.name}`);
       allDiagnostics.push(...runResult.diagnostics);
 
       if (!runResult.success) {

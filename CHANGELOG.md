@@ -1,4 +1,21 @@
 # Changelog
+## [0.0.36] - 2026-11-18
+
+### Fixed & Improved
+- **Function Panel (`.fp`) Instrument Driver Resolution in Ninja Discrete Build**:
+  - Implemented automatic resolution of `.fp` dependencies: resolves precompiled binaries (`.obj` and `.lib` in `msvc`/`msvc64` or alongside the `.fp`), local C source files (`.c`), and include directories.
+  - Added recursive dependency scanning of embedded `.fp` references in binary files (e.g. `toolbar.fp` recursively resolving `cktoolbr.fp`, `inifile.fp`, and `toolbox.fp`), matching official NI CVI `Compile.exe` behavior.
+  - Eliminated `unresolved external symbol` / "Undefined symbol" linker errors when using Instrument Drivers with Ninja.
+  - Added compile edges in `build.ninja` and input object flags in `link_options.txt` for custom drivers implemented via local `.c` files.
+- **Ninja Explicit Concurrency & Parallelism (`-j <N>`)**:
+  - Discrete build engine now explicitly passes the `-j <N>` flag to `ninja` based on the validated `"Number of concurrent compiles"` setting.
+  - Detailed diagnostic reporting in the build output channel displaying active `-j` threads and detected host logical CPU cores.
+- **Build Options Redesign: "Build Process" Section**:
+  - Renamed the section card from "Build Process & Multi-Threading" to **"Build Process"**.
+  - Positioned a clean radio selector to switch build engines directly from Build Options (`Ninja` vs `Compile.exe (metodo legacy)`), automatically synchronized with the global `labwindowsCvi.buildEngine` configuration.
+  - Redesigned the "Number of concurrent compiles" input with a default value equal to the host logical CPU cores (`os.cpus().length`).
+  - Enforced strict validation and client/server clamping to `[1, maxCores]`, strictly excluding zero (`0`) and only permitting concurrency reduction.
+
 ## [0.0.35] - 2026-11-18
 
 ### Added & Improved

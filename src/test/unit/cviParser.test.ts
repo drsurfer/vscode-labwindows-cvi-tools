@@ -159,4 +159,34 @@ describe('CviParser Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test('concurrentCompiles defaults to host logical cores and is clamped to [1, maxCores]', () => {
+    if (!fs.existsSync(testPrjPath)) {
+      return;
+    }
+    const tempDir = fs.mkdtempSync(path.join(path.dirname(testPrjPath), '.test_tmp_concur_'));
+    const tempPrj = path.join(tempDir, 'test_concur.prj');
+    fs.copyFileSync(testPrjPath, tempPrj);
+
+    try {
+      const opts = parser.getNativeBuildOptions(tempPrj, undefined, 'debug');
+      const maxCores = Math.max(1, require('os').cpus()?.length || 4);
+      assert.ok(opts.concurrentCompiles >= 1, 'Default concurrentCompiles should be at least 1');
+      assert.ok(opts.concurrentCompiles <= maxCores, 'Default concurrentCompiles should not exceed maxCores');
+
+      // Test setting invalid 0 -> should clamp to 1
+      opts.concurrentCompiles = 0;
+      parser.setNativeBuildOptions(tempPrj, undefined, 'debug', opts);
+      const reloaded1 = parser.getNativeBuildOptions(tempPrj, undefined, 'debug');
+      assert.ok(reloaded1.concurrentCompiles >= 1, 'concurrentCompiles should never be 0');
+
+      // Test setting excessive 999 -> should clamp to maxCores
+      opts.concurrentCompiles = 999;
+      parser.setNativeBuildOptions(tempPrj, undefined, 'debug', opts);
+      const reloaded2 = parser.getNativeBuildOptions(tempPrj, undefined, 'debug');
+      assert.strictEqual(reloaded2.concurrentCompiles, maxCores, 'concurrentCompiles should be clamped to maxCores');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

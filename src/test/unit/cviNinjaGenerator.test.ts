@@ -350,4 +350,173 @@ describe('CviNinjaGenerator Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
+
+  test('resolves and links Function Panel (.fp) files including recursive dependencies', () => {
+    const cviRoot = 'C:\\Program Files (x86)\\National Instruments\\CVI2020';
+    if (!fs.existsSync(cviRoot)) {
+      return;
+    }
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_fp_test_'));
+    const dummyPrjPath = path.join(tempDir, 'fp_test.prj');
+    fs.writeFileSync(dummyPrjPath, '[Project]\n');
+
+    const asynctmrFp = path.join(cviRoot, 'toolslib', 'toolbox', 'asynctmr.fp');
+    const toolbarFp = path.join(cviRoot, 'toolslib', 'custctrl', 'toolbar.fp');
+
+    const project: any = {
+      name: 'fp_test',
+      path: dummyPrjPath,
+      targetType: 'Executable',
+      folders: [],
+      files: [
+        {
+          sectionName: 'File 0001',
+          id: 1,
+          type: 'Function Panel',
+          folder: 'Instrument Files',
+          absolutePath: asynctmrFp,
+          excluded: false,
+          compileIntoObjectFile: false,
+          exists: true
+        },
+        {
+          sectionName: 'File 0002',
+          id: 2,
+          type: 'Function Panel',
+          folder: 'Instrument Files',
+          absolutePath: toolbarFp,
+          excluded: false,
+          compileIntoObjectFile: false,
+          exists: true
+        }
+      ]
+    };
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'fp_test',
+      relativePath: 'fp_test.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: cviRoot,
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    const options: any = {
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'fp_test.exe')
+    };
+
+    const fpInfo = generator.resolveFunctionPanels(options);
+    assert.ok(fpInfo.objectsAndLibs.length >= 2, 'Should resolve precompiled objects for FP files');
+
+    // Should resolve asynctmr.obj and toolbar.obj
+    const hasAsynctmr = fpInfo.objectsAndLibs.some(p => p.toLowerCase().endsWith('asynctmr.obj'));
+    const hasToolbar = fpInfo.objectsAndLibs.some(p => p.toLowerCase().endsWith('toolbar.obj'));
+    const hasCktoolbr = fpInfo.objectsAndLibs.some(p => p.toLowerCase().endsWith('cktoolbr.obj'));
+    assert.ok(hasAsynctmr, 'asynctmr.obj must be resolved');
+    assert.ok(hasToolbar, 'toolbar.obj must be resolved');
+    assert.ok(hasCktoolbr, 'cktoolbr.obj must be resolved recursively from toolbar.fp');
+
+    // Run generate to verify link_options.txt
+    generator.generate(options);
+    const linkContent = fs.readFileSync(path.join(tempDir, 'link_options.txt'), 'utf-8');
+    assert.ok(linkContent.includes('asynctmr.obj'), 'link_options.txt must contain asynctmr.obj');
+    assert.ok(linkContent.includes('toolbar.obj'), 'link_options.txt must contain toolbar.obj');
+    assert.ok(linkContent.includes('cktoolbr.obj'), 'link_options.txt must contain cktoolbr.obj');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('resolves custom .fp instrument driver with local .c source file', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_custom_fp_test_'));
+    const dummyPrjPath = path.join(tempDir, 'custom_fp_test.prj');
+    fs.writeFileSync(dummyPrjPath, '[Project]\n');
+
+    const customFp = path.join(tempDir, 'my_inst.fp');
+    const customC = path.join(tempDir, 'my_inst.c');
+    fs.writeFileSync(customFp, 'fake fp binary');
+    fs.writeFileSync(customC, 'void my_func(void) {}\n');
+
+    const project: any = {
+      name: 'custom_fp_test',
+      path: dummyPrjPath,
+      targetType: 'Executable',
+      folders: [],
+      files: [
+        {
+          sectionName: 'File 0001',
+          id: 1,
+          type: 'Function Panel',
+          folder: 'Instrument Files',
+          absolutePath: customFp,
+          excluded: false,
+          compileIntoObjectFile: false,
+          exists: true
+        }
+      ]
+    };
+
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'custom_fp_test',
+      relativePath: 'custom_fp_test.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    const options: any = {
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'custom_fp_test.exe')
+    };
+
+    const fpInfo = generator.resolveFunctionPanels(options);
+    assert.strictEqual(fpInfo.sourceFiles.length, 1, 'Should find 1 source file for custom .fp');
+    assert.ok(fpInfo.sourceFiles[0].toLowerCase().endsWith('my_inst.c'), 'Source file should be my_inst.c');
+
+    generator.generate(options);
+
+    const ninjaContent = fs.readFileSync(path.join(tempDir, 'build.ninja'), 'utf-8');
+    assert.ok(ninjaContent.includes('my_inst.obj: compile_c'), 'build.ninja must have compile_c rule for my_inst.c');
+
+    const linkContent = fs.readFileSync(path.join(tempDir, 'link_options.txt'), 'utf-8');
+    assert.ok(linkContent.includes('my_inst.obj'), 'link_options.txt must link my_inst.obj');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
 });

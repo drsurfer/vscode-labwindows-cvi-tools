@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviBuildOptions, CviParser } from '../model/cviParser';
@@ -132,7 +133,13 @@ export class BuildOptionsPanel implements vscode.Disposable {
 
     if (message.command === 'save') {
       try {
-        const payload: CviBuildOptions = message.options;
+        const payload: CviBuildOptions & { buildEngine?: string } = message.options;
+        if (payload.buildEngine === 'ninja' || payload.buildEngine === 'compileDriver') {
+          const currentEngine = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildEngine');
+          if (currentEngine !== payload.buildEngine) {
+            await vscode.workspace.getConfiguration('labwindowsCvi').update('buildEngine', payload.buildEngine, vscode.ConfigurationTarget.Global);
+          }
+        }
         const customConfigs = this.parser.getCustomConfigurations(ref.absolutePath, workspacePath);
         const modes: Array<CviBuildMode | string> =
           this.selectedScope === 'all'
@@ -157,6 +164,13 @@ export class BuildOptionsPanel implements vscode.Disposable {
     const options = this.parser.getNativeBuildOptions(ref.absolutePath, workspacePath, mode);
     const customConfigs = this.parser.getCustomConfigurations(ref.absolutePath, workspacePath);
     const is64 = mode.endsWith('64') || (typeof mode === 'string' && mode.startsWith('custom:') && (customConfigs.find(c => `custom:${c.name}` === mode)?.is64Bit ?? false));
+    const hostCores = Math.max(1, os.cpus()?.length || 4);
+    const buildEngine = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildEngine', 'ninja');
+    const isNinja = buildEngine === 'ninja';
+    let currentConcurrent = options.concurrentCompiles || hostCores;
+    if (currentConcurrent < 1 || currentConcurrent > hostCores) {
+      currentConcurrent = hostCores;
+    }
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -504,13 +518,34 @@ export class BuildOptionsPanel implements vscode.Disposable {
       </div>
     </div>
 
-    <!-- BUILD PROCESS & CONCURRENCY -->
+    <!-- BUILD PROCESS -->
     <div class="card" style="grid-column: 1 / -1;">
-      <div class="card-title">Build Process & Multi-Threading</div>
-      <div class="form-group">
-        <label for="concurrentCompiles">Number of concurrent compiles:</label>
-        <input type="number" id="concurrentCompiles" min="0" max="32" value="${options.concurrentCompiles ?? 0}" style="max-width:200px;" />
-        <span style="font-size:11px; color:var(--vscode-descriptionForeground);">0 = Automatic (utilizes all logical CPU cores). Set a value between 1 and 32 to cap concurrent compiler processes during builds.</span>
+      <div class="card-title">Build Process</div>
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label style="font-weight:600; margin-bottom:8px;">Build engine:</label>
+          <div style="display:flex; align-items:center; gap:24px; flex-wrap:wrap;">
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
+              <input type="radio" name="buildEngine" id="buildEngineNinja" value="ninja" ${isNinja ? 'checked' : ''} style="margin:0;" />
+              <span><strong>Ninja</strong> (Discrete Build Engine)</span>
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
+              <input type="radio" name="buildEngine" id="buildEngineCompile" value="compileDriver" ${!isNinja ? 'checked' : ''} style="margin:0;" />
+              <span><strong>Compile.exe</strong> (metodo legacy)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="concurrentCompiles" style="font-weight:600;">Number of concurrent compiles:</label>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <input type="number" id="concurrentCompiles" min="1" max="${hostCores}" value="${currentConcurrent}" style="max-width:130px;" oninput="validateConcurrency(this, ${hostCores})" onchange="validateConcurrency(this, ${hostCores})" />
+            <span style="font-size:12px; color:var(--vscode-descriptionForeground);">core(s)</span>
+          </div>
+          <span style="font-size:11px; color:var(--vscode-descriptionForeground); margin-top:4px;">
+            Range valido: da 1 a ${hostCores} (default: ${hostCores} core logici rilevati sulla macchina). Consente esclusivamente di ridurre il numero di core rispetto al massimo disponibile. Il valore zero (0) è escluso.
+          </span>
+        </div>
       </div>
     </div>
 
@@ -824,7 +859,20 @@ export class BuildOptionsPanel implements vscode.Disposable {
       document.getElementById('macrosModal').style.display = 'none';
     }
 
+    function validateConcurrency(el, maxCores) {
+      let val = parseInt(el.value, 10);
+      if (isNaN(val) || val < 1) {
+        val = 1;
+      } else if (val > maxCores) {
+        val = maxCores;
+      }
+      el.value = val;
+    }
+
     function save() {
+      const selectedEngine = document.querySelector('input[name="buildEngine"]:checked')?.value || 'ninja';
+      const concurrentVal = Math.max(1, Math.min(${hostCores}, parseInt(document.getElementById('concurrentCompiles').value, 10) || ${hostCores}));
+
       const payload = {
         callingConvention: document.getElementById('callingConvention').value,
         stackReserve: Number(document.getElementById('stackReserve').value) || 1048576,
@@ -850,7 +898,8 @@ export class BuildOptionsPanel implements vscode.Disposable {
         enablePointerMismatchWarning: document.getElementById('enablePointerMismatch').checked,
         enableUnreachableCodeWarning: document.getElementById('enableUnreachableCode').checked,
         enableAssignmentInConditionalWarning: document.getElementById('enableAssignmentInConditional').checked,
-        concurrentCompiles: Number(document.getElementById('concurrentCompiles').value) || 0
+        concurrentCompiles: concurrentVal,
+        buildEngine: selectedEngine
       };
 
       vscode.postMessage({ command: 'save', options: payload });
@@ -858,7 +907,7 @@ export class BuildOptionsPanel implements vscode.Disposable {
 
     document.querySelectorAll('input, select, textarea').forEach(el => {
       if (el.id === 'scopeSelect' || el.id === 'warningSearch' || el.id === 'warningFilterLevel') return;
-      if (el.type === 'checkbox' || el.tagName === 'SELECT') {
+      if (el.type === 'checkbox' || el.type === 'radio' || el.tagName === 'SELECT') {
         el.addEventListener('change', () => triggerAutoSave(50));
       } else {
         el.addEventListener('input', () => triggerAutoSave(350));
