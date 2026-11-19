@@ -2,6 +2,17 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.47] - 2026-11-19
+
+### Fixed & Improved
+- **Robust Spurious Memory Allocation Fix in Resource Tracking**:
+  - Implemented GDB Python command `cvi_dump_resources` in `cvi_gdb_exit_trap.gdb` using a single persistent buffer allocated in the inferior once. Subsequent resource dump invocations during single-stepping copy the path via `write_memory` rather than allocating a new string literal buffer on every step.
+  - Upgraded `parseResourceDump` in `cviResourceModel.ts` to structurally identify internal GDB infcall artifacts via `hasNoUserOrigin` (`!lineNumber`, `!variableName`, and zero user callstack frames) coupled with a dynamic size envelope matching the dump path length ($\pm 64$ bytes) and known sentinels (`51`, `65`, `512`). This ensures 100% robustness against variations in compiler alignment (8, 16, 32-bit), redzones, or temp path lengths while strictly preserving genuine user memory allocations.
+- **Variables View `_UP_@` Variable Filtering**:
+  - Intercepted DAP `variables` response in `CviDebugOutputService` (`DebugAdapterTracker`) to filter out compiler-internal CVI Runtime Checking / User Protection symbols (`_UP_@...`) and failed `-var-create: unable to create variable object` artifacts. The Locals / Variables panel now displays only genuine user variables.
+- **Output Channel Renaming**:
+  - Renamed `"LabWindows/CVI - Build Trace"` to `"LabWindows/CVI Build Trace"` across all services, extension activation, webviews, and configuration settings.
+
 ## [0.0.46] - 2026-11-19
 
 ### Added & Improved

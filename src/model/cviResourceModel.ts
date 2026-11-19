@@ -81,7 +81,12 @@ export function extractVariableNameFromSource(sourceFile?: string, lineNumber?: 
   return undefined;
 }
 
-export function parseResourceDump(content: string, workspaceRoot?: string, defaultSourceFile?: string): CviResourceSnapshot {
+export function parseResourceDump(
+  content: string,
+  workspaceRoot?: string,
+  defaultSourceFile?: string,
+  expectedArtifactLength?: number
+): CviResourceSnapshot {
   const items: CviResourceItem[] = [];
   const lines = content.split(/\r?\n/);
 
@@ -103,8 +108,22 @@ export function parseResourceDump(content: string, workspaceRoot?: string, defau
         currentItem.category = categorizeItem(currentItem.typeLabel || '', currentItem.details || '');
       }
 
-      // Exclude internal GDB infcall path string artifacts (65-byte blocks with no variable assignment)
-      if (currentItem.category === 'memory' && currentItem.sizeBytes === 65 && !currentItem.variableName) {
+      // Exclude internal GDB infcall path string artifacts:
+      // These are allocations created by GDB to pass the dump file path to __CVI_Resource_DumpToFile.
+      // They are characterized by having NO source line, NO call stack in user code, NO variable assignment,
+      // and a size matching the dump path string or its compiler-alignment / debug-header variations.
+      const hasNoUserOrigin = !currentItem.lineNumber &&
+        (!currentItem.callStack || currentItem.callStack.length === 0) &&
+        !currentItem.variableName;
+
+      const matchesArtifactSize = (
+        currentItem.sizeBytes === 51 ||
+        currentItem.sizeBytes === 65 ||
+        currentItem.sizeBytes === 512 ||
+        (expectedArtifactLength !== undefined && Math.abs((currentItem.sizeBytes || 0) - expectedArtifactLength) <= 64)
+      );
+
+      if (currentItem.category === 'memory' && hasNoUserOrigin && matchesArtifactSize) {
         currentItem = null;
         currentCallStack = [];
         return;

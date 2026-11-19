@@ -87,4 +87,20 @@ describe('CviDebugOutputService Unit Tests', () => {
     service.processDapOutput('26\tif (InitCVIRTE (0, argv, 0) == 0)\n', 'console');
     assert.strictEqual(mockChannel.lines.length, prevCount, 'None of the GDB startup banners or breakpoint console lines should appear in Debug Output');
   });
+
+  test('filters out CVI internal User Protection _UP_@ variables and failed var-create artifacts', () => {
+    const rawVariables = [
+      { name: 'normalVar', value: '42', type: 'int', variablesReference: 0 },
+      { name: '_UP_@bounds_check', value: '-var-create: unable to create variable object', type: 'void*', variablesReference: 0 },
+      { name: '_UP_@stack_guard', value: '0x0', type: 'unsigned int', variablesReference: 0 },
+      { name: '___cvi_stoppoint', value: '0x401000', type: 'void*', variablesReference: 0 },
+      { name: 'badVar@fail', value: '-var-create: unable to create variable object', type: 'int', variablesReference: 0 },
+      { name: 'userString', value: '"Hello"', type: 'char*', variablesReference: 0 }
+    ];
+
+    const filtered = service.filterInternalVariables(rawVariables);
+    assert.strictEqual(filtered.length, 2, 'Expected only normalVar and userString to remain');
+    assert.strictEqual(filtered[0].name, 'normalVar');
+    assert.strictEqual(filtered[1].name, 'userString');
+  });
 });

@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.46",
+  "version": "0.0.47",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -2037,7 +2037,7 @@
             "Show phases, projects, timings, structured diagnostics, hints and final status without full compile.exe logs.",
             "Show normal report plus compile.exe commands and captured raw output in the main output channel."
           ],
-          "description": "Controls how much information the structured LabWindows/CVI build report shows in the main output channel. Full raw output is always preserved in LabWindows/CVI - Build Trace."
+          "description": "Controls how much information the structured LabWindows/CVI build report shows in the main output channel. Full raw output is always preserved in LabWindows/CVI Build Trace."
         },
         "labwindowsCvi.fileEncoding": {
           "type": "string",

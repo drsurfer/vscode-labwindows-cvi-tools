@@ -1058,15 +1058,58 @@ for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
         break
     except Exception:
         pass
+
+class _CviDumpResourcesCmd(gdb.Command):
+    """Dump CVI active resources into file using a single persistent buffer to prevent heap bloat."""
+    def __init__(self):
+        super().__init__("cvi_dump_resources", gdb.COMMAND_USER)
+        self.buf_addr = None
+
+    def invoke(self, arg, from_tty):
+        path_str = arg.strip().strip('"').strip("'")
+        if not path_str:
+            return
+        if self.buf_addr is None:
+            for alloc_fn in ["malloc", "_malloc", "CVI_Alloc"]:
+                try:
+                    res = gdb.parse_and_eval("(void*)" + alloc_fn + "(512)")
+                    self.buf_addr = int(res)
+                    break
+                except Exception:
+                    pass
+        if self.buf_addr:
+            try:
+                raw = (path_str + '\\0').encode('utf-8')
+                gdb.selected_inferior().write_memory(self.buf_addr, raw)
+                for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
+                    try:
+                        gdb.parse_and_eval("(int)" + dump_fn + "((const char*)" + str(self.buf_addr) + ")")
+                        return
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        # Fallback to direct string evaluation if memory write is unsupported
+        for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
+            try:
+                gdb.parse_and_eval('(int)' + dump_fn + '("' + path_str + '")')
+                return
+            except Exception:
+                pass
+
+try:
+    _CviDumpResourcesCmd()
+except Exception:
+    pass
 end
 `;
 
       // Silently hook main return and CloseCVIRTE for leak detection dump
       if (mainRetAddr) {
         this.output.appendLine(`[CVI Debug] Configured silent exit leak trap at main return: ${mainRetAddr}`);
-        gdbTrapScript += `break *${mainRetAddr}\ncommands\nsilent\ncall (int)${dumpSymbol}("${dumpPathNormalized}")\ncontinue\nend\n`;
+        gdbTrapScript += `break *${mainRetAddr}\ncommands\nsilent\ncvi_dump_resources "${dumpPathNormalized}"\ncontinue\nend\n`;
       }
-      gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncall (int)${dumpSymbol}("${dumpPathNormalized}")\ncontinue\nend\n`;
+      gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncvi_dump_resources "${dumpPathNormalized}"\ncontinue\nend\n`;
 
       const breakOnRuntimeErrors = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.breakOnRuntimeErrors', true);
       if (breakOnRuntimeErrors) {
@@ -1245,7 +1288,7 @@ end
     this.output.appendLine(`  Log detail: ${detail}`);
     this.output.appendLine('');
     this.output.appendLine('  Full compile.exe commands, CVI log files and raw tool output are available in:');
-    this.output.appendLine('  Output -> LabWindows/CVI - Build Trace');
+    this.output.appendLine('  Output -> LabWindows/CVI Build Trace');
     this.output.appendLine('');
 
     this.traceOutput.appendLine('='.repeat(80));
@@ -1292,7 +1335,7 @@ end
       this.output.appendLine('  Next steps:');
       this.output.appendLine('    1. Fix the first ERROR block above; later diagnostics may be consequences.');
       this.output.appendLine('    2. Open View -> Problems for clickable CVI build diagnostics when a source location is available.');
-      this.output.appendLine('    3. Use Output -> LabWindows/CVI - Build Trace for full compile.exe commands, raw output and retained CVI log paths.');
+      this.output.appendLine('    3. Use Output -> LabWindows/CVI Build Trace for full compile.exe commands, raw output and retained CVI log paths.');
     }
     this.output.appendLine('='.repeat(80));
 
@@ -1609,7 +1652,7 @@ end
       this.output.appendLine('');
     });
     this.output.appendLine('  Full command, complete CVI log path and unfiltered output:');
-    this.output.appendLine('  Output -> LabWindows/CVI - Build Trace');
+    this.output.appendLine('  Output -> LabWindows/CVI Build Trace');
     this.output.appendLine('');
   }
 

@@ -1,7 +1,7 @@
 # PROJECT HANDOVER: LabWindows/CVI Tools for Visual Studio Code
 ## Recap Tecnico, Analisi Architetturale e Post-Mortem di Sviluppo
 
-> **Versione Progetto:** `0.0.46` (Novembre 2026)  
+> **Versione Progetto:** `0.0.47` (Novembre 2026)  
 > **Target:** Sviluppo, manutenzione ed evoluzione dell'estensione VS Code per National Instruments LabWindows™/CVI™  
 > **Scopo del Documento:** Fornire a un subentrante o a una nuova sessione di refactoring una panoramica esaustiva dell'architettura interna, delle soluzioni ingegneristiche ai problemi critici Win32/GDB/Ninja/CVI, degli errori da non ripetere e della roadmap dei debiti tecnici aggiornata alla release v0.0.44.
 
@@ -10,7 +10,7 @@
 ## 1. Architettura e Stato Attuale (v0.0.44)
 
 ### 1.1 Panoramica Generale dell'Estensione
-L'estensione `labwindows-cvi-tools` (versione **0.0.46**) costituisce un ambiente di sviluppo integrato completo per progetti ANSI C sviluppati per l'ecosistema **National Instruments LabWindows™/CVI™**. L'estensione supera i limiti storici dell'IDE proprietario NI (CVI 2013..2020+) permettendo di gestire workspace (`.cws`) e progetti (`.prj`), offrendo una duplice pipeline di build (motore discreto ultraveloce con **Ninja** affiancato al driver legacy **Compile.exe**), un'infrastruttura completa di esecuzione delle **Build Steps** con espansione nativa delle macro CVI, una toolchain nativa pre-bundled (`bin/toolchain/`) che azzera i prerequisiti esterni, e un sottosistema avanzato di **Native Debugging (GDB/DWARF 4)** con intercettazione di memory leak, errori di runtime e telemetria dei thread kernel Win32.
+L'estensione `labwindows-cvi-tools` (versione **0.0.47**) costituisce un ambiente di sviluppo integrato completo per progetti ANSI C sviluppati per l'ecosistema **National Instruments LabWindows™/CVI™**. L'estensione supera i limiti storici dell'IDE proprietario NI (CVI 2013..2020+) permettendo di gestire workspace (`.cws`) e progetti (`.prj`), offrendo una duplice pipeline di build (motore discreto ultraveloce con **Ninja** affiancato al driver legacy **Compile.exe**), un'infrastruttura completa di esecuzione delle **Build Steps** con espansione nativa delle macro CVI, una toolchain nativa pre-bundled (`bin/toolchain/`) che azzera i prerequisiti esterni, e un sottosistema avanzato di **Native Debugging (GDB/DWARF 4)** con intercettazione di memory leak, errori di runtime e telemetria dei thread kernel Win32.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐

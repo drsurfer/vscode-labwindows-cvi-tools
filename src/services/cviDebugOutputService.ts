@@ -111,6 +111,11 @@ export class CviDebugOutputService implements vscode.Disposable {
 
           return {
             onDidSendMessage: (message: any) => {
+              // Filter out CVI compiler-internal User Protection / RTC variables (_UP_@...) from Variables response
+              if (message.type === 'response' && message.command === 'variables' && Array.isArray(message.body?.variables)) {
+                message.body.variables = this.filterInternalVariables(message.body.variables);
+              }
+
               if (message.type === 'event' && message.event === 'output') {
                 const outText = message.body?.output;
                 const category = message.body?.category;
@@ -123,6 +128,36 @@ export class CviDebugOutputService implements vscode.Disposable {
         }
       })
     );
+  }
+
+  /**
+   * Filters out compiler-internal CVI instrumentation variables (such as _UP_@... Runtime Checking variables)
+   * which cannot be inspected by GDB (-var-create fails with "@") and clutter the Locals / Variables window.
+   */
+  filterInternalVariables(variables: any[]): any[] {
+    if (!Array.isArray(variables)) {
+      return variables;
+    }
+    return variables.filter((v) => {
+      const name = v?.name;
+      if (typeof name !== 'string') {
+        return true;
+      }
+      // Omit CVI User Protection / Runtime Checking variables containing _UP_@
+      if (name.includes('_UP_@')) {
+        return false;
+      }
+      // Omit internal stoppoint / compiler runtime symbols
+      if (name.startsWith('___cvi_')) {
+        return false;
+      }
+      // Omit failed var-create internal artifacts with @ symbol
+      const val = v?.value;
+      if (typeof val === 'string' && val.includes('-var-create: unable to create variable object') && name.includes('@')) {
+        return false;
+      }
+      return true;
+    });
   }
 
   /**

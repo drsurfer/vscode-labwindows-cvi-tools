@@ -34,7 +34,7 @@ import { CviDiscreteBuildService } from './services/cviDiscreteBuildService';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const output = vscode.window.createOutputChannel('LabWindows/CVI');
-  const buildTraceOutput = vscode.window.createOutputChannel('LabWindows/CVI - Build Trace');
+  const buildTraceOutput = vscode.window.createOutputChannel('LabWindows/CVI Build Trace');
   const buildDiagnostics = vscode.languages.createDiagnosticCollection('labwindowsCviBuild');
   const parser = new CviParser();
   const installations = new CviInstallationService(output);

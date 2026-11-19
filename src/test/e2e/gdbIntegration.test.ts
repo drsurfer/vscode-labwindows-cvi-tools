@@ -13,6 +13,9 @@ describe('GDB Headless Integration & DebugPrintf Verification', () => {
   
   // Discover GDB executable
   function findGdbExecutable(): string | undefined {
+    const bundledGdb = path.resolve(__dirname, '../../../bin/toolchain/gdb.exe');
+    if (fs.existsSync(bundledGdb)) return bundledGdb;
+
     const wingetPattern = path.join(
       process.env.LOCALAPPDATA || '',
       'Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/gdb.exe'
@@ -113,7 +116,11 @@ end
 `;
     fs.writeFileSync(trapScriptFile, trapScriptContent, 'utf8');
 
-    const gdbProcess = spawn(gdbExe, ['-q', '--interpreter=mi2', '-x', trapScriptFile, exePath], {
+    const dataDir = path.join(path.dirname(gdbExe), 'share', 'gdb');
+    const gdbArgs = fs.existsSync(dataDir)
+      ? ['-q', '--interpreter=mi2', '--data-directory=' + dataDir, '-x', trapScriptFile, exePath]
+      : ['-q', '--interpreter=mi2', '-x', trapScriptFile, exePath];
+    const gdbProcess = spawn(gdbExe, gdbArgs, {
       stdio: ['pipe', 'pipe', 'pipe']
     });
 

@@ -276,21 +276,29 @@ export class CviResourceTrackerService implements vscode.Disposable {
       // 2. Invoke resource dump directly to normalized dump file path
       let dumpSuccess = false;
       try {
-        let dumpCmd = `-exec call (int)${primaryDump}("${normalizedDumpPath}")`;
+        let dumpCmd = `-exec cvi_dump_resources "${normalizedDumpPath}"`;
         let res = await targetSession.customRequest('evaluate', {
           expression: dumpCmd,
           context: 'repl'
         });
         let resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
 
-        // If primary symbol was not found in current context, try fallback symbol
-        if (resStr.includes('No symbol') || resStr.includes('error') || resStr.includes('Error')) {
-          dumpCmd = `-exec call (int)${fallbackDump}("${normalizedDumpPath}")`;
+        // If cvi_dump_resources is not recognized (e.g. session started without trap script), fallback to direct call
+        if (resStr.includes('Undefined command') || resStr.includes('No symbol') || resStr.includes('error') || resStr.includes('Error')) {
+          dumpCmd = `-exec call (int)${primaryDump}("${normalizedDumpPath}")`;
           res = await targetSession.customRequest('evaluate', {
             expression: dumpCmd,
             context: 'repl'
           });
           resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
+          if (resStr.includes('No symbol') || resStr.includes('error') || resStr.includes('Error')) {
+            dumpCmd = `-exec call (int)${fallbackDump}("${normalizedDumpPath}")`;
+            res = await targetSession.customRequest('evaluate', {
+              expression: dumpCmd,
+              context: 'repl'
+            });
+            resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
+          }
         }
 
         // Check if GDB reported an error or abandoned execution
@@ -333,7 +341,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
             // ignore
           }
         }
-        const parsed = parseResourceDump(content, workspaceRoot, defaultSourceFile);
+        const expectedArtifactLength = normalizedDumpPath.length + 1;
+        const parsed = parseResourceDump(content, workspaceRoot, defaultSourceFile, expectedArtifactLength);
         parsed.sessionId = targetSession.id;
         parsed.isActiveSession = true;
         this.currentSnapshot = parsed;
@@ -390,7 +399,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
           // ignore
         }
       }
-      const parsed = parseResourceDump(content, workspaceRoot, defaultSourceFile);
+      const expectedArtifactLength = (dumpFile?.length ?? 50) + 1;
+      const parsed = parseResourceDump(content, workspaceRoot, defaultSourceFile, expectedArtifactLength);
       if (parsed.items.length > 0) {
         const leakedItems = parsed.items.map((item) => ({ ...item, isLeaked: true }));
         this.lastSessionLeaks = {
