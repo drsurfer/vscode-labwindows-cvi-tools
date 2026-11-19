@@ -4,6 +4,7 @@ import '../setup';
 import { CviPrerequisitesService } from '../../services/cviPrerequisitesService';
 import { CviInstallationService } from '../../services/cviInstallationService';
 import { CviGdbDebugService } from '../../services/cviGdbDebugService';
+import { findExecutableOnPath, getWinGetPackagesDirectory } from '../../utils/win32Utils';
 
 describe('CviPrerequisitesService Unit Tests', () => {
   const dummyOutput: any = {
@@ -53,5 +54,22 @@ describe('CviPrerequisitesService Unit Tests', () => {
     assert.ok(loggedText.includes('Ninja Build System'), 'Ninja section must be present');
     assert.ok(loggedText.includes('Microsoft C/C++ Extension'), 'C/C++ section must be present');
     assert.ok(loggedText.includes('SUMMARY:'), 'Summary section must be present');
+  });
+
+  test('win32Utils resolves Windows binaries with backslashes', () => {
+    const cmdPath = findExecutableOnPath('cmd.exe');
+    assert.ok(cmdPath, 'cmd.exe should be found on Windows PATH');
+    assert.ok(!cmdPath.includes('/'), 'Resolved Windows path must not contain forward slashes');
+    assert.ok(cmdPath.includes('\\'), 'Resolved Windows path must contain backslashes');
+
+    const wingetDir = getWinGetPackagesDirectory();
+    assert.ok(wingetDir.includes('WinGet'), 'WinGet packages directory must contain WinGet');
+    assert.ok(!wingetDir.includes('/'), 'WinGet packages directory must not contain forward slashes');
+  });
+
+  test('Ninja is marked as optional in prerequisites analysis', async () => {
+    const report = await prereqService.analyze();
+    assert.strictEqual(report.ninja.isOptional, true, 'Ninja must be flagged as optional');
+    assert.strictEqual(typeof report.status.debuggingReady, 'boolean');
   });
 });

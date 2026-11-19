@@ -2,6 +2,11 @@ import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import {
+  findExecutableOnPath,
+  findExecutableInWinGetPackages,
+  executeWinGetCommand
+} from '../utils/win32Utils';
 
 export class CviGdbDebugService {
   constructor(
@@ -15,31 +20,34 @@ export class CviGdbDebugService {
    */
   async findGdb(is64: boolean = true): Promise<string | undefined> {
     const config = vscode.workspace.getConfiguration('labwindowsCvi');
-    
+
     // 1. Architecture-specific custom path setting
     const customArchGdb = is64
       ? config.get<string>('gdbPath64', '').trim()
       : config.get<string>('gdbPath32', '').trim();
-    if (customArchGdb && fs.existsSync(customArchGdb)) {
-      return customArchGdb;
+    if (customArchGdb) {
+      const normalized = path.win32.normalize(customArchGdb);
+      if (fs.existsSync(normalized)) {
+        return normalized;
+      }
     }
 
     // 2. Generic custom path setting
     const customGdb = config.get<string>('gdbPath', '').trim();
-    if (customGdb && fs.existsSync(customGdb)) {
-      return customGdb;
+    if (customGdb) {
+      const normalized = path.win32.normalize(customGdb);
+      if (fs.existsSync(normalized)) {
+        return normalized;
+      }
     }
 
-    // 3. Check PATH via where.exe
-    const whereGdb = this.findExecutableInPath('gdb.exe');
+    // 3. Check system PATH via where.exe
+    const whereGdb = findExecutableOnPath('gdb.exe');
     if (whereGdb) {
       return whereGdb;
     }
 
     // 4. Common installation paths
-    const userProfile = process.env.USERPROFILE || '';
-    const winGetPackages = path.join(userProfile, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Packages');
-
     const commonPaths32 = [
       'C:\\mingw32\\bin',
       'C:\\msys64\\mingw32\\bin',
@@ -57,25 +65,25 @@ export class CviGdbDebugService {
 
     // If searching for 32-bit target, look in dedicated 32-bit locations first
     if (!is64) {
-      if (fs.existsSync(winGetPackages)) {
-        const found32 = this.searchWinGetDir(winGetPackages, 'gdb.exe', false);
-        if (found32) return found32;
+      const wingetGdb32 = findExecutableInWinGetPackages('gdb.exe', /winlibs|mingw/i, ['mingw32\\bin', 'bin']);
+      if (wingetGdb32) {
+        return wingetGdb32;
       }
       for (const dir of commonPaths32) {
-        const fullPath = path.join(dir, 'gdb.exe');
+        const fullPath = path.win32.join(dir, 'gdb.exe');
         if (fs.existsSync(fullPath)) return fullPath;
       }
     }
 
     // Check WinGet packages (64-bit / default WinLibs)
-    if (fs.existsSync(winGetPackages)) {
-      const found = this.searchWinGetDir(winGetPackages, 'gdb.exe', true);
-      if (found) return found;
+    const wingetGdb = findExecutableInWinGetPackages('gdb.exe', /winlibs|mingw/i, ['mingw64\\bin', 'bin']);
+    if (wingetGdb) {
+      return wingetGdb;
     }
 
     // Check 64-bit common paths (x86_64 GDB also cleanly debugs 32-bit WoW64 targets with injected DWARF FDE)
     for (const dir of commonPaths64) {
-      const fullPath = path.join(dir, 'gdb.exe');
+      const fullPath = path.win32.join(dir, 'gdb.exe');
       if (fs.existsSync(fullPath)) return fullPath;
     }
 
@@ -109,7 +117,7 @@ export class CviGdbDebugService {
       return undefined;
     }
 
-    const wingetExe = this.findExecutableInPath('winget.exe');
+    const wingetExe = findExecutableOnPath('winget.exe');
     if (!wingetExe) {
       const openWeb = 'Open WinLibs Website';
       const webAnswer = await vscode.window.showWarningMessage(
@@ -130,47 +138,28 @@ export class CviGdbDebugService {
         cancellable: false
       },
       async (progress) => {
-        progress.report({ message: 'Downloading and installing package...' });
-        return await new Promise<boolean>((resolve) => {
-          this.output.appendLine('[CVI Tools] Starting automatic GDB installation via WinGet...');
-          const proc = cp.spawn(
-            wingetExe,
-            [
-              'install',
-              '--id', 'BrechtSanders.WinLibs.POSIX.UCRT',
-              '--silent',
-              '--accept-package-agreements',
-              '--accept-source-agreements'
-            ],
-            { windowsHide: true }
-          );
-
-          proc.stdout?.on('data', (d) => this.output.append(d.toString()));
-          proc.stderr?.on('data', (d) => this.output.append(d.toString()));
-
-          proc.on('close', (code) => {
-            if (code === 0) {
-              this.output.appendLine('[CVI Tools] GDB installed successfully via WinGet.');
-              resolve(true);
-            } else {
-              this.output.appendLine(`[CVI Tools] WinGet exited with code ${code}.`);
-              resolve(false);
-            }
-          });
-
-          proc.on('error', (err) => {
-            this.output.appendLine(`[CVI Tools] WinGet process error: ${err.message}`);
-            resolve(false);
-          });
-        });
+        progress.report({ message: 'Downloading and installing package via WinGet...' });
+        this.output.appendLine('[CVI Tools] Starting automatic GDB installation via WinGet...');
+        const result = await executeWinGetCommand(
+          [
+            'install',
+            '--id', 'BrechtSanders.WinLibs.POSIX.UCRT',
+            '--silent',
+            '--accept-package-agreements',
+            '--accept-source-agreements'
+          ],
+          this.output,
+          { progress }
+        );
+        return result.success;
       }
     );
 
     if (success) {
-      vscode.window.showInformationMessage('GDB was installed successfully. Resuming debugging...');
+      void vscode.window.showInformationMessage('GDB was installed successfully. Resuming debugging...');
       return await this.findGdb(is64);
     } else {
-      vscode.window.showErrorMessage(
+      void vscode.window.showErrorMessage(
         'Automatic GDB installation failed. Please run "winget install BrechtSanders.WinLibs.POSIX.UCRT" manually or configure labwindowsCvi.gdbPath in settings.'
       );
       return undefined;
@@ -183,28 +172,35 @@ export class CviGdbDebugService {
   async findObjcopy(gdbPath?: string): Promise<string | undefined> {
     const config = vscode.workspace.getConfiguration('labwindowsCvi');
     const customObjcopy = config.get<string>('objcopyPath', '').trim();
-    if (customObjcopy && fs.existsSync(customObjcopy)) {
-      return customObjcopy;
+    if (customObjcopy) {
+      const normalized = path.win32.normalize(customObjcopy);
+      if (fs.existsSync(normalized)) {
+        return normalized;
+      }
     }
 
     // Check same directory as gdb.exe if provided
     if (gdbPath) {
-      const neighbor = path.join(path.dirname(gdbPath), 'objcopy.exe');
+      const neighbor = path.win32.join(path.win32.dirname(gdbPath), 'objcopy.exe');
       if (fs.existsSync(neighbor)) {
         return neighbor;
       }
     }
 
     // Check PATH via where.exe
-    const whereObjcopy = this.findExecutableInPath('objcopy.exe');
+    const whereObjcopy = findExecutableOnPath('objcopy.exe');
     if (whereObjcopy) {
       return whereObjcopy;
     }
 
+    // Check WinGet packages
+    const wingetObjcopy = findExecutableInWinGetPackages('objcopy.exe', /winlibs|mingw/i, ['mingw64\\bin', 'mingw32\\bin', 'bin']);
+    if (wingetObjcopy) {
+      return wingetObjcopy;
+    }
+
     // Common installation paths
-    const userProfile = process.env.USERPROFILE || '';
     const commonPaths = [
-      path.join(userProfile, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Packages'),
       'C:\\mingw64\\bin',
       'C:\\mingw32\\bin',
       'C:\\msys64\\mingw64\\bin',
@@ -215,13 +211,8 @@ export class CviGdbDebugService {
     ];
 
     for (const dir of commonPaths) {
-      if (dir.includes('WinGet')) {
-        const found = this.searchWinGetDir(dir, 'objcopy.exe', true) || this.searchWinGetDir(dir, 'objcopy.exe', false);
-        if (found) return found;
-      } else {
-        const fullPath = path.join(dir, 'objcopy.exe');
-        if (fs.existsSync(fullPath)) return fullPath;
-      }
+      const fullPath = path.win32.join(dir, 'objcopy.exe');
+      if (fs.existsSync(fullPath)) return fullPath;
     }
 
     return undefined;
@@ -551,44 +542,6 @@ export class CviGdbDebugService {
                 return addr;
               }
             }
-          }
-        }
-      }
-    } catch {
-      // Ignore
-    }
-    return undefined;
-  }
-
-  private findExecutableInPath(exeName: string): string | undefined {
-    try {
-      const res = cp.spawnSync('where.exe', [exeName], { windowsHide: true, encoding: 'utf8' });
-      if (res.status === 0 && res.stdout) {
-        const firstLine = res.stdout.split(/\r?\n/)[0]?.trim();
-        if (firstLine && fs.existsSync(firstLine)) {
-          return firstLine;
-        }
-      }
-    } catch {
-      // Ignore
-    }
-    return undefined;
-  }
-
-  private searchWinGetDir(packagesDir: string, exeName: string, want64: boolean): string | undefined {
-    if (!fs.existsSync(packagesDir)) return undefined;
-    try {
-      const entries = fs.readdirSync(packagesDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const lower = entry.name.toLowerCase();
-        if (lower.includes('winlibs') || lower.includes('mingw')) {
-          if (!want64) {
-            const candidate32 = path.join(packagesDir, entry.name, 'mingw32', 'bin', exeName);
-            if (fs.existsSync(candidate32)) return candidate32;
-          } else {
-            const candidate64 = path.join(packagesDir, entry.name, 'mingw64', 'bin', exeName);
-            if (fs.existsSync(candidate64)) return candidate64;
           }
         }
       }

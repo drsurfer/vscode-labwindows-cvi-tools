@@ -2,6 +2,23 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.45] - 2026-11-19
+
+### Changed & Improved
+- **Prerequisites Architecture Restructuring & Deduplication**:
+  - Centralized Windows system binary discovery and WinGet package execution into `src/utils/win32Utils.ts` (`findExecutableOnPath`, `findExecutableInWinGetPackages`, `executeWinGetCommand`, `downloadAndExtractZipNative`).
+  - Eliminated duplicated `where.exe` searches and WinGet directory scanning across `CviPrerequisitesService` and `CviGdbDebugService`.
+  - Replaced shell-based `where.exe` invocation (`execSync`) with safe, non-shell `spawnSync` with `windowsHide: true`.
+- **Decoupled Ninja as Optional Performance Accelerator**:
+  - `ninja.exe` is now explicitly classified as an optional discrete build accelerator rather than a blocking prerequisite.
+  - When Ninja is absent, `CviPrerequisitesService` reports `coreReady: true` (as the official `Compile.exe` legacy driver is fully operational) and provides gentle, non-blocking informative prompts instead of error dialogs.
+  - Interactive prerequisite checks no longer halt early on missing Ninja, allowing complete evaluation of GDB, C/C++ extension, and SDK tools.
+- **Complete Elimination of PowerShell Invocations**:
+  - Removed all `powershell.exe` command executions.
+  - Replaced PowerShell-based zip archive extraction in Ninja fallback downloader with native Node.js `fetch` and Windows built-in `tar.exe` (`bsdtar`).
+- **Windows Path Audit & Normalization**:
+  - Enforced strict `path.win32` normalization across `cviPrerequisitesService.ts`, `cviGdbDebugService.ts`, and `cviInstallationService.ts`, ensuring uniform backslash (`\`) separators on Windows.
+
 ## [0.0.44] - 2026-11-18
 
 ### Fixed & Improved

@@ -5,6 +5,12 @@ import * as vscode from 'vscode';
 import { CviInstallation } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
 import { CviGdbDebugService } from './cviGdbDebugService';
+import {
+  findExecutableOnPath,
+  findExecutableInWinGetPackages,
+  executeWinGetCommand,
+  downloadAndExtractZipNative
+} from '../utils/win32Utils';
 
 export interface CviPrerequisitesReport {
   timestamp: Date;
@@ -30,17 +36,20 @@ export interface CviPrerequisitesReport {
     found: boolean;
     path?: string;
     version?: string;
+    isOptional: boolean;
   };
   debugger: {
     gdb32?: string;
     gdb64?: string;
     objcopy?: string;
     telemetry?: string;
+    debuggerReady: boolean;
   };
   status: {
     coreReady: boolean;
     discreteReady: boolean;
     gdbReady: boolean;
+    debuggingReady: boolean;
     summary: string;
   };
 }
@@ -54,68 +63,64 @@ export class CviPrerequisitesService {
   ) {}
 
   /**
-   * Discovers ninja.exe from settings, PATH, global storage, WinGet or common locations.
+   * Discovers ninja.exe from user settings, global storage, PATH, WinGet, or common Windows locations.
    */
-  async findNinja(): Promise<{ found: boolean; path?: string; version?: string }> {
+  async findNinja(): Promise<{ found: boolean; path?: string; version?: string; isOptional: boolean }> {
     const config = vscode.workspace.getConfiguration('labwindowsCvi');
     const customNinja = config.get<string>('ninjaPath', '').trim();
-    if (customNinja && fs.existsSync(customNinja)) {
-      const ver = await this.getNinjaVersion(customNinja);
-      return { found: true, path: customNinja, version: ver };
+    if (customNinja) {
+      const normalized = path.win32.normalize(customNinja);
+      if (fs.existsSync(normalized)) {
+        const ver = await this.getNinjaVersion(normalized);
+        return { found: true, path: normalized, version: ver, isOptional: true };
+      }
     }
 
-    // 1. Check globalStorage managed bin
-    const managedNinja = path.join(this.context.globalStorageUri.fsPath, 'bin', 'ninja.exe');
+    // 1. Managed globalStorage binary
+    const managedNinja = path.win32.join(this.context.globalStorageUri.fsPath, 'bin', 'ninja.exe');
     if (fs.existsSync(managedNinja)) {
       const ver = await this.getNinjaVersion(managedNinja);
-      return { found: true, path: managedNinja, version: ver };
+      return { found: true, path: managedNinja, version: ver, isOptional: true };
     }
 
-    // 2. Check system PATH via where.exe
-    const wherePath = this.findExecutableInPath('ninja.exe');
+    // 2. System PATH via where.exe
+    const wherePath = findExecutableOnPath('ninja.exe');
     if (wherePath && fs.existsSync(wherePath)) {
       const ver = await this.getNinjaVersion(wherePath);
-      return { found: true, path: wherePath, version: ver };
+      return { found: true, path: wherePath, version: ver, isOptional: true };
     }
 
-    // 3. Search WinGet packages directory
-    const userProfile = process.env.USERPROFILE || '';
-    const winGetPackages = path.join(userProfile, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Packages');
-    if (fs.existsSync(winGetPackages)) {
-      try {
-        for (const entry of fs.readdirSync(winGetPackages, { withFileTypes: true })) {
-          if (entry.isDirectory() && /ninja/i.test(entry.name)) {
-            const candidate = path.join(winGetPackages, entry.name, 'ninja.exe');
-            if (fs.existsSync(candidate)) {
-              const ver = await this.getNinjaVersion(candidate);
-              return { found: true, path: candidate, version: ver };
-            }
-          }
-        }
-      } catch { /* ignored */ }
+    // 3. WinGet packages directory
+    const wingetNinja = findExecutableInWinGetPackages('ninja.exe', /ninja/i);
+    if (wingetNinja && fs.existsSync(wingetNinja)) {
+      const ver = await this.getNinjaVersion(wingetNinja);
+      return { found: true, path: wingetNinja, version: ver, isOptional: true };
     }
 
-    // 4. Common tool locations
+    // 4. Common Windows installation locations
+    const userProfile = process.env.USERPROFILE || 'C:\\Users\\Default';
     const commonLocations = [
       'C:\\Program Files\\Ninja\\ninja.exe',
       'C:\\ProgramData\\chocolatey\\bin\\ninja.exe',
       'C:\\tools\\ninja\\ninja.exe',
       'C:\\ninja\\ninja.exe',
-      path.join(userProfile, 'scoop', 'shims', 'ninja.exe')
+      path.win32.join(userProfile, 'scoop', 'shims', 'ninja.exe')
     ];
+
     for (const candidate of commonLocations) {
-      if (fs.existsSync(candidate)) {
-        const ver = await this.getNinjaVersion(candidate);
-        return { found: true, path: candidate, version: ver };
+      const normalized = path.win32.normalize(candidate);
+      if (fs.existsSync(normalized)) {
+        const ver = await this.getNinjaVersion(normalized);
+        return { found: true, path: normalized, version: ver, isOptional: true };
       }
     }
 
-    return { found: false };
+    return { found: false, isOptional: true };
   }
 
   private getNinjaVersion(ninjaPath: string): Promise<string | undefined> {
     return new Promise((resolve) => {
-      cp.execFile(ninjaPath, ['--version'], { timeout: 3000 }, (error, stdout) => {
+      cp.execFile(ninjaPath, ['--version'], { timeout: 3000, windowsHide: true }, (error, stdout) => {
         if (error) {
           resolve(undefined);
         } else {
@@ -125,22 +130,9 @@ export class CviPrerequisitesService {
     });
   }
 
-  private findExecutableInPath(executableName: string): string | undefined {
-    try {
-      const stdout = cp.execSync(`where.exe ${executableName}`, {
-        stdio: ['ignore', 'pipe', 'ignore'],
-        encoding: 'utf-8',
-        timeout: 3000
-      });
-      const lines = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      return lines[0];
-    } catch {
-      return undefined;
-    }
-  }
-
   /**
-   * Prompts user and automatically installs Ninja if missing.
+   * Prompts user and offers to install Ninja when discrete compilation is explicitly requested.
+   * Treats Ninja as an optional performance accelerator, not a blocking system failure.
    */
   async ensureNinja(): Promise<string | undefined> {
     const existing = await this.findNinja();
@@ -150,11 +142,11 @@ export class CviPrerequisitesService {
 
     const installAction = 'Install Ninja Automatically';
     const settingsAction = 'Configure Path Manually';
-    const answer = await vscode.window.showErrorMessage(
-      'Ninja build system was not found on your system. It is required for LabWindows/CVI discrete builds. Would you like to install it automatically?',
+    const answer = await vscode.window.showInformationMessage(
+      'Ninja build system was not found. It is recommended for discrete parallel builds (you can also use Compile.exe legacy driver). Would you like to install Ninja automatically?',
       installAction,
       settingsAction,
-      'Cancel'
+      'Later'
     );
 
     if (answer === settingsAction) {
@@ -170,7 +162,7 @@ export class CviPrerequisitesService {
   }
 
   /**
-   * Autonomously downloads/installs Ninja via WinGet or direct release download.
+   * Autonomously installs Ninja via WinGet or direct release download without invoking PowerShell.
    */
   async installNinja(): Promise<string | undefined> {
     const result = await vscode.window.withProgress(
@@ -180,66 +172,33 @@ export class CviPrerequisitesService {
         cancellable: false
       },
       async (progress) => {
-        // Attempt 1: WinGet
-        const wingetExe = this.findExecutableInPath('winget.exe');
-        if (wingetExe) {
-          progress.report({ message: 'Attempting installation via WinGet (Ninja-build.Ninja)...' });
-          this.output.appendLine('[CVI Tools] Installing Ninja via WinGet...');
-          const wingetSuccess = await new Promise<boolean>((resolve) => {
-            const proc = cp.spawn(
-              wingetExe,
-              ['install', '--id', 'Ninja-build.Ninja', '--silent', '--accept-package-agreements', '--accept-source-agreements'],
-              { windowsHide: true }
-            );
-            proc.stdout?.on('data', (d) => this.output.append(d.toString()));
-            proc.stderr?.on('data', (d) => this.output.append(d.toString()));
-            proc.on('close', (code) => {
-              if (code === 0) {
-                this.output.appendLine('[CVI Tools] WinGet installed Ninja successfully.');
-                resolve(true);
-              } else {
-                this.output.appendLine(`[CVI Tools] WinGet exited with code ${code}. Falling back to direct binary download...`);
-                resolve(false);
-              }
-            });
-            proc.on('error', () => resolve(false));
-          });
+        // Attempt 1: WinGet package installation
+        progress.report({ message: 'Attempting installation via WinGet (Ninja-build.Ninja)...' });
+        this.output.appendLine('[CVI Tools] Installing Ninja via WinGet...');
+        const wingetResult = await executeWinGetCommand(
+          ['install', '--id', 'Ninja-build.Ninja', '--silent', '--accept-package-agreements', '--accept-source-agreements'],
+          this.output,
+          { progress }
+        );
 
-          if (wingetSuccess) {
-            const found = await this.findNinja();
-            if (found.found && found.path) {
-              return found.path;
-            }
+        if (wingetResult.success) {
+          const found = await this.findNinja();
+          if (found.found && found.path) {
+            this.output.appendLine(`[CVI Tools] WinGet installed Ninja successfully at: ${found.path}`);
+            return found.path;
           }
         }
 
-        // Attempt 2: Direct release download fallback into globalStorage
+        // Attempt 2: Direct release download into globalStorage bin without PowerShell
         progress.report({ message: 'Downloading standalone ninja-win.zip from GitHub releases...' });
-        const binDir = path.join(this.context.globalStorageUri.fsPath, 'bin');
-        fs.mkdirSync(binDir, { recursive: true });
-        const zipFile = path.join(binDir, 'ninja-win.zip');
-        const targetNinjaExe = path.join(binDir, 'ninja.exe');
-
-        this.output.appendLine(`[CVI Tools] Downloading Ninja binary to ${targetNinjaExe}...`);
+        const binDir = path.win32.join(this.context.globalStorageUri.fsPath, 'bin');
+        const targetNinjaExe = path.win32.join(binDir, 'ninja.exe');
         const downloadUrl = 'https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip';
 
-        const downloadSuccess = await new Promise<boolean>((resolve) => {
-          const psCommand = `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; ` +
-            `Invoke-WebRequest -Uri '${downloadUrl}' -OutFile '${zipFile}' ; ` +
-            `Expand-Archive -Path '${zipFile}' -DestinationPath '${binDir}' -Force ; ` +
-            `Remove-Item -Path '${zipFile}' -Force`;
+        this.output.appendLine(`[CVI Tools] Downloading Ninja archive natively to ${binDir}...`);
+        const downloaded = await downloadAndExtractZipNative(downloadUrl, binDir, this.output, { targetFile: targetNinjaExe });
 
-          cp.exec(`powershell -NoProfile -NonInteractive -Command "${psCommand}"`, (err, _stdout, stderr) => {
-            if (err) {
-              this.output.appendLine(`[CVI Tools] Direct download failed: ${stderr || err.message}`);
-              resolve(false);
-            } else {
-              resolve(fs.existsSync(targetNinjaExe));
-            }
-          });
-        });
-
-        if (downloadSuccess && fs.existsSync(targetNinjaExe)) {
+        if (downloaded && fs.existsSync(targetNinjaExe)) {
           this.output.appendLine(`[CVI Tools] Ninja binary extracted successfully to ${targetNinjaExe}`);
           return targetNinjaExe;
         }
@@ -250,11 +209,11 @@ export class CviPrerequisitesService {
 
     if (result) {
       const ver = await this.getNinjaVersion(result);
-      vscode.window.showInformationMessage(`Ninja ${ver ?? ''} was installed successfully.`);
+      void vscode.window.showInformationMessage(`Ninja ${ver ?? ''} was installed successfully.`);
       return result;
     } else {
-      vscode.window.showErrorMessage(
-        'Automatic Ninja installation failed. Please install Ninja manually (e.g. "winget install Ninja-build.Ninja") or configure labwindowsCvi.ninjaPath in settings.'
+      void vscode.window.showWarningMessage(
+        'Automatic Ninja installation failed. You can continue using Compile.exe (legacy driver) or install Ninja manually (winget install Ninja-build.Ninja).'
       );
       return undefined;
     }
@@ -282,31 +241,35 @@ export class CviPrerequisitesService {
     const cppEnabled = cppExt?.isActive ?? false;
     const cppVersion = cppExt?.packageJSON?.version;
 
-    // Ninja check
+    // Ninja check (optional accelerator)
     const ninja = await this.findNinja();
 
-    // Debugger check
+    // Debugger & symbol tools check
     const gdb32 = await this.gdbService.findGdb(false);
     const gdb64 = await this.gdbService.findGdb(true);
-    const objcopy = this.findExecutableInPath('objcopy.exe') ?? (gdb64 ? path.join(path.dirname(gdb64), 'objcopy.exe') : undefined);
-    const telemetryPath = path.join(this.context.extensionPath, 'bin', 'cvi_telemetry.exe');
+    const rawObjcopy = await this.gdbService.findObjcopy(gdb64 ?? gdb32);
+    const objcopy = rawObjcopy && fs.existsSync(rawObjcopy) ? rawObjcopy : undefined;
+    const telemetryPath = path.win32.join(this.context.extensionPath, 'bin', 'cvi_telemetry.exe');
     const telemetry = fs.existsSync(telemetryPath) ? telemetryPath : undefined;
 
     // Status evaluation
     const cviFound = installations.length > 0;
     const coreReady = cviFound && cppInstalled;
     const discreteReady = coreReady && ninja.found && clangFound && linkerFound && rcFound;
+    const debuggingReady = (!!gdb32 || !!gdb64) && !!objcopy;
     const gdbReady = !!gdb32 || !!gdb64;
 
-    let summary = 'All core and discrete build prerequisites are satisfied.';
+    let summary: string;
     if (!cviFound) {
       summary = 'LabWindows/CVI installation not detected.';
     } else if (!cppInstalled) {
       summary = 'Microsoft C/C++ extension (ms-vscode.cpptools) is missing.';
+    } else if (!debuggingReady) {
+      summary = 'Core build ready. Native debugger (GDB/objcopy) missing for F5 debugging.';
     } else if (!discreteReady) {
-      summary = 'Core CVI is available, but some discrete build tools (Ninja, RC, Clang) are missing.';
-    } else if (!gdbReady) {
-      summary = 'Build tools ready. GDB debugger is missing (required for native debugging).';
+      summary = 'Core CVI and debugging ready (legacy Compile.exe active). Discrete Ninja tools optional.';
+    } else {
+      summary = 'All core, discrete build, and native debugging prerequisites are satisfied.';
     }
 
     return {
@@ -333,20 +296,22 @@ export class CviPrerequisitesService {
       debugger: {
         gdb32,
         gdb64,
-        objcopy: objcopy && fs.existsSync(objcopy) ? objcopy : undefined,
-        telemetry
+        objcopy,
+        telemetry,
+        debuggerReady: debuggingReady
       },
       status: {
         coreReady,
         discreteReady,
         gdbReady,
+        debuggingReady,
         summary
       }
     };
   }
 
   /**
-   * Logs a clean, human-readable report banner to the output channel.
+   * Logs a structured, human-readable report banner to the output channel.
    */
   logReport(report: CviPrerequisitesReport, targetOutput?: vscode.OutputChannel): void {
     const out = targetOutput ?? this.output;
@@ -398,15 +363,16 @@ export class CviPrerequisitesService {
     }
     out.appendLine('');
 
-    // 3. Ninja Build System section
+    // 3. Ninja Build System section (Optional)
     if (report.ninja.found) {
       out.appendLine(` [OK] Ninja Build System:`);
       out.appendLine(`      - Executable  : ${report.ninja.path}`);
       out.appendLine(`      - Version     : ${report.ninja.version ?? 'detected'}`);
     } else {
-      out.appendLine(' [WARN] Ninja Build System:');
-      out.appendLine('      ninja.exe not found. Required for LabWindows/CVI discrete builds.');
-      out.appendLine('      Install via: winget install Ninja-build.Ninja or run command "LabWindows/CVI: Check Prerequisites".');
+      out.appendLine(' [INFO] Ninja Build System (Optional):');
+      out.appendLine('      ninja.exe not found. Required only for discrete high-speed builds.');
+      out.appendLine('      Compile.exe (legacy driver) remains fully operational.');
+      out.appendLine('      To install: run command "LabWindows/CVI: Check Prerequisites" or "winget install Ninja-build.Ninja".');
     }
     out.appendLine('');
 
@@ -433,9 +399,9 @@ export class CviPrerequisitesService {
     const report = await this.analyze();
     this.logReport(report);
 
-    if (report.status.coreReady && report.status.discreteReady && report.status.gdbReady) {
+    if (report.status.coreReady && report.status.discreteReady && report.status.debuggingReady) {
       void vscode.window.showInformationMessage(
-        `LabWindows/CVI Environment Doctor: All prerequisites are satisfied (CVI, Ninja ${report.ninja.version ?? ''}, C/C++, GDB). Full report opened in output.`,
+        `LabWindows/CVI Doctor: All prerequisites satisfied (CVI, Ninja ${report.ninja.version ?? ''}, C/C++, GDB). Full report opened in output.`,
         'OK'
       );
       return;
@@ -443,7 +409,7 @@ export class CviPrerequisitesService {
 
     if (!report.cvi.found) {
       void vscode.window.showErrorMessage(
-        'LabWindows/CVI Environment Doctor: No CVI installation detected. Configure installation root in settings.',
+        'LabWindows/CVI Doctor: No CVI installation detected. Configure installation root in settings.',
         'Open Settings'
       ).then((choice) => {
         if (choice === 'Open Settings') {
@@ -455,7 +421,7 @@ export class CviPrerequisitesService {
 
     if (!report.cpptools.installed) {
       void vscode.window.showWarningMessage(
-        'LabWindows/CVI Environment Doctor: Microsoft C/C++ extension is missing.',
+        'LabWindows/CVI Doctor: Microsoft C/C++ extension is missing.',
         'Install Extension'
       ).then((choice) => {
         if (choice === 'Install Extension') {
@@ -465,10 +431,26 @@ export class CviPrerequisitesService {
       return;
     }
 
+    if (!report.status.debuggingReady) {
+      void vscode.window.showInformationMessage(
+        'LabWindows/CVI Doctor: Build tools ready, but GDB or objcopy is missing (required for native debugging).',
+        'Install GDB via WinGet',
+        'Configure Path'
+      ).then(async (choice) => {
+        if (choice === 'Install GDB via WinGet') {
+          await this.gdbService.ensureGdb();
+        } else if (choice === 'Configure Path') {
+          void vscode.commands.executeCommand('workbench.action.openSettings', 'labwindowsCvi.gdbPath');
+        }
+      });
+      return;
+    }
+
     if (!report.ninja.found) {
-      void vscode.window.showWarningMessage(
-        'LabWindows/CVI Environment Doctor: Ninja build system is missing.',
-        'Install Ninja Automatically'
+      void vscode.window.showInformationMessage(
+        'LabWindows/CVI Doctor: Core tools are ready. Ninja is missing (required only if you prefer discrete parallel builds over Compile.exe).',
+        'Install Ninja Automatically',
+        'Keep Compile.exe'
       ).then(async (choice) => {
         if (choice === 'Install Ninja Automatically') {
           await this.installNinja();
@@ -477,26 +459,14 @@ export class CviPrerequisitesService {
       return;
     }
 
-    if (!report.status.gdbReady) {
-      void vscode.window.showInformationMessage(
-        'LabWindows/CVI Environment Doctor: Build tools are ready, but GDB is not found (required for native debugging).',
-        'Install GDB'
-      ).then(async (choice) => {
-        if (choice === 'Install GDB') {
-          await this.gdbService.ensureGdb();
-        }
-      });
-      return;
-    }
-
     void vscode.window.showInformationMessage(
-      `LabWindows/CVI Environment Doctor: ${report.status.summary}`,
+      `LabWindows/CVI Doctor: ${report.status.summary}`,
       'OK'
     );
   }
 
   /**
-   * Executes the startup check and logs the report.
+   * Executes the startup check and logs the report non-intrusively.
    */
   async checkOnStartup(): Promise<void> {
     const report = await this.analyze();
@@ -534,17 +504,21 @@ export class CviPrerequisitesService {
       return;
     }
 
-    // If Ninja is missing, notify gently so user can install with 1 click
+    // If Ninja is missing, gently offer optional acceleration without error banners
     if (!report.ninja.found) {
-      void vscode.window.showInformationMessage(
-        'LabWindows/CVI: Ninja build system was not found. Install it now to enable discrete parallel builds?',
-        'Install Ninja',
-        'Later'
-      ).then(async (choice) => {
-        if (choice === 'Install Ninja') {
-          await this.installNinja();
-        }
-      });
+      const config = vscode.workspace.getConfiguration('labwindowsCvi');
+      const preferredEngine = config.get<string>('buildEngine', 'ninja');
+      if (preferredEngine === 'ninja') {
+        void vscode.window.showInformationMessage(
+          'LabWindows/CVI: Ninja is not installed. You can install it for discrete multi-core builds or use Compile.exe.',
+          'Install Ninja',
+          'Later'
+        ).then(async (choice) => {
+          if (choice === 'Install Ninja') {
+            await this.installNinja();
+          }
+        });
+      }
     }
   }
 }
