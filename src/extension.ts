@@ -102,7 +102,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   }));
   const buildSettings = new BuildSettingsPanel(workspaces, parser, projectSettings);
-  const buildOptions = new BuildOptionsPanel(workspaces, parser, cppTools);
+  const buildOptions = new BuildOptionsPanel(workspaces, parser, cppTools, () => {
+    updateToolbarContexts();
+  });
   const quickActions = new QuickActionsView(workspaces, builds, projectSettings);
   const quickActionsRegistration = vscode.window.registerTreeDataProvider('labwindowsCvi.quickActions', quickActions);
   const debugOutputService = new CviDebugOutputService();
@@ -126,12 +128,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     createStatusBarAction('EXE', 'Select the LabWindows/CVI target type', 'labwindowsCvi.selectTargetType', 93)
   ];
 
+  const updateResourceTrackingVisibility = (): void => {
+    const hasFds = installations.hasFullDevelopmentSystemLicense();
+    const activeRef = workspaces.activeProjectRef;
+    let isExtended = false;
+    if (activeRef?.exists) {
+      const workspacePath = workspaces.currentWorkspace?.path;
+      const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+      const scope = customConfig ? `custom:${customConfig}` : builds.buildMode;
+      const opts = parser.getNativeBuildOptions(activeRef.absolutePath, workspacePath, scope);
+      isExtended = opts.debuggingLevel === 'Extended';
+    }
+    const isAvailable = hasFds && isExtended;
+    void vscode.commands.executeCommand('setContext', 'labwindowsCvi.resourceTrackingAvailable', isAvailable);
+  };
+
   const updateToolbarContexts = (): void => {
     const activeRef = workspaces.activeProjectRef;
     const targetType = activeRef?.exists ? workspaces.getProject(activeRef)?.targetType : undefined;
     const targetKey = targetType === 'Dynamic Link Library' ? 'dll' : targetType === 'Static Library' ? 'lib' : targetType === 'Executable' ? 'exe' : 'none';
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.buildMode', builds.buildMode);
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.targetType', targetKey);
+    updateResourceTrackingVisibility();
   };
 
   const updateStatusBar = (): void => {

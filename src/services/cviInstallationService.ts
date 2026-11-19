@@ -314,4 +314,39 @@ export class CviInstallationService {
     }
     return installation;
   }
+
+  /**
+   * Checks whether LabWindows/CVI Full Development System license is active on this system.
+   * Inspects NI License Manager license store in %ProgramData%\National Instruments\License Manager\Licenses\.
+   */
+  hasFullDevelopmentSystemLicense(): boolean {
+    const progData = process.env.ProgramData ?? 'C:\\ProgramData';
+    const licensesDir = path.win32.join(progData, 'National Instruments', 'License Manager', 'Licenses');
+    if (!fs.existsSync(licensesDir)) {
+      return false;
+    }
+
+    try {
+      const files = fs.readdirSync(licensesDir);
+      for (const file of files) {
+        if (!file.toLowerCase().endsWith('.lc')) {
+          continue;
+        }
+        // Check for Full Development System license files (e.g. CVI_FDS_PKG_*.lc)
+        if (/^cvi_fds/i.test(file)) {
+          const content = fs.readFileSync(path.win32.join(licensesDir, file), 'utf8');
+          if (content.includes('LABEL=Full Development System') || content.includes('PACKAGE CVI_FDS_PKG')) {
+            // Verify it is not an expired demo
+            if (content.includes('permanent') || !content.includes('1-jan-1900')) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch {
+      // In case of filesystem read error, return false
+    }
+
+    return false;
+  }
 }

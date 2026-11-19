@@ -2,7 +2,33 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
-## [0.0.47] - 2026-11-19
+## [0.0.48] - 2026-11-19
+
+### Fixed & Improved
+- **Resource Tracking 512 B Dynamic Memory Artifact Elimination**:
+  - Replaced CRT heap allocation (`malloc`) in the GDB resource dump trap (`_CviDumpResourcesCmd`) with Windows `VirtualAlloc(0, 512, 0x3000, 4)`. Because `VirtualAlloc` reserves operating system virtual pages directly outside the C run-time heap, `cvirte.dll` does not hook or track this memory buffer. This eliminates the persistent `(1 · 512 B)` dynamic memory leak from appearing during execution and at program exit.
+- **Build Options Panel Redesign & Cosmetics**:
+  - Horizontally split the right section of the CVI Build Options webview into two clean cards:
+    1. Upper card: **"Debugging options"** containing "Debugging level" and "Detect uninitialized local variables at run time".
+    2. Lower card: **"C language options"** containing "Language Extensions" (C99, OpenMP) and "Precompiled Header" (precompiled file and file picker).
+  - Removed obsolete compiler strictness checkboxes from the GUI: "Require function prototypes", "Require return values for non-void functions", and "Uninitialized locals check (compiler)". (These are unconditionally handled internally by the modern Clang compiler engine).
+  - Enforced configuration-dependent states and default values:
+    - In **Release** configurations: "Debugging level" is disabled and displays `None`; "Detect uninitialized local variables at run time" is disabled and unchecked; "Profiling" is disabled and displays `Disabled`; "Optimization level" is enabled.
+    - In **Debug** configurations: "Optimization level" is disabled and displays `No optimizations (level 0)`; "Profiling" is enabled; "Debugging level" is enabled; "Detect uninitialized local variables at run time" is enabled.
+- **Ninja Toolchain Switches Alignment**:
+  - Connected project `CviBuildOptions` directly to discrete Ninja generation in `CviNinjaGenerator`:
+    - Optimization level: emits `-O1`, `-O2`, `-Os`, or `-O0` in Release mode; `-O0` in Debug mode.
+    - Profiling: emits `-profiling=func` when "Function Profiling" is selected in Debug mode.
+    - Debugging level: emits `-cvi-debugging=standard`, `-cvi-debugging=extended`, or omits when `None` / Release.
+    - Runtime uninitialized checking: emits `-Wuninitialized-runtime` when enabled in Debug.
+    - OpenMP: emits `-cvi-omp` when enabled.
+    - Precompiled include: emits `-include "..."` when configured.
+    - Linker flags (`cvilink.exe`): emits `-base`, `-stackreserve`, `-stackcommit`, `-debug:2`, `-project`, and `...ForDebugging` entry points according to configuration and debugging level.
+- **Gated Resource Tracking View Visibility**:
+  - The "Resource Tracking" view in the Run & Debug view container is now conditionally displayed only when:
+    1. An active LabWindows/CVI "Full Development System" license is detected (checked in `%ProgramData%\National Instruments\License Manager\Licenses\CVI_FDS_PKG_*.lc`).
+    2. The active project configuration is set to "Extended" debugging level.
+  - Automatically dynamically refreshed on workspace changes, project switches, and build options updates.
 
 ### Fixed & Improved
 - **Robust Spurious Memory Allocation Fix in Resource Tracking**:

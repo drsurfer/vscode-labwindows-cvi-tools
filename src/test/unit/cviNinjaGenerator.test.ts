@@ -747,4 +747,170 @@ describe('CviNinjaGenerator Unit Tests', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
+
+  test('Release configuration emits optimization flags and omits debugging switches', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_rel_test_'));
+    const dummyPrjPath = path.join(tempDir, 'test_rel.prj');
+    const project: CviProject = {
+      path: dummyPrjPath,
+      name: 'test_rel',
+      targetType: 'Executable',
+      folders: [],
+      files: []
+    };
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'test_rel',
+      relativePath: 'test_rel.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'release',
+      effectiveConfig: {
+        mode: 'release',
+        displayLabel: 'Release',
+        is64Bit: false,
+        isRelease: true
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'test_rel.exe'),
+      buildOptions: {
+        callingConvention: 'cdecl',
+        stackReserve: 1048576,
+        stackCommit: 4096,
+        imageBaseAddress: '0x00400000',
+        optimizationLevel: 'Optimize for speed (level 1)',
+        profiling: 'Disabled',
+        debuggingLevel: 'None',
+        detectUninitializedLocalsRuntime: false,
+        compilerDefines: '',
+        selectedWarningLevel: 'Common',
+        showWarningFlagsInBuildOutput: false,
+        enableC99: true,
+        enableOpenMP: false,
+        compileWithPrecompiledInclude: false,
+        precompiledIncludeFile: '',
+        disabledWarningIds: [],
+        errorWarningIds: [],
+        requirePrototypes: true,
+        requireReturnValues: true,
+        uninitializedLocalsCompile: 'Aggressive',
+        enableUnreferencedIdentifiersWarning: true,
+        enablePointerMismatchWarning: true,
+        enableUnreachableCodeWarning: true,
+        enableAssignmentInConditionalWarning: true,
+        concurrentCompiles: 4
+      }
+    });
+
+    const ccOptions = fs.readFileSync(path.join(tempDir, 'CC_options.txt'), 'utf-8');
+    assert.ok(ccOptions.includes('-O1'), 'CC_options.txt must contain -O1 for Speed level 1 in Release');
+    assert.ok(!ccOptions.includes('-cvi-debugging'), 'CC_options.txt must NOT contain -cvi-debugging in Release');
+    assert.ok(!ccOptions.includes('-Wuninitialized-runtime'), 'CC_options.txt must NOT contain -Wuninitialized-runtime in Release');
+    assert.ok(!ccOptions.includes('-profiling='), 'CC_options.txt must NOT contain -profiling in Release');
+
+    const linkOptions = fs.readFileSync(path.join(tempDir, 'link_options.txt'), 'utf-8');
+    assert.ok(!linkOptions.includes('-debug:2'), 'link_options.txt must NOT contain -debug:2 in Release');
+    assert.ok(!linkOptions.includes('-project:'), 'link_options.txt must NOT contain -project: in Release');
+    assert.ok(linkOptions.includes('-entry:_CVIWinMainStartupCode@0'), 'link_options.txt must use standard release entry point');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('Debug configuration with Extended debugging and Profiling emits exact compiler and linker switches', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_dbg_test_'));
+    const dummyPrjPath = path.join(tempDir, 'test_dbg.prj');
+    const project: CviProject = {
+      path: dummyPrjPath,
+      name: 'test_dbg',
+      targetType: 'Executable',
+      folders: [],
+      files: []
+    };
+    const projectRef: CviWorkspaceProjectRef = {
+      index: 0,
+      name: 'test_dbg',
+      relativePath: 'test_dbg.prj',
+      absolutePath: dummyPrjPath,
+      exists: true
+    };
+    const dummyInstallation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+      label: 'CVI2020',
+      source: 'scan'
+    };
+
+    generator.generate({
+      projectRef,
+      project,
+      installation: dummyInstallation,
+      buildMode: 'debug',
+      effectiveConfig: {
+        mode: 'debug',
+        displayLabel: 'Debug',
+        is64Bit: false,
+        isRelease: false
+      },
+      outputDir: tempDir,
+      finalTargetPath: path.join(tempDir, 'test_dbg.exe'),
+      buildOptions: {
+        callingConvention: 'cdecl',
+        stackReserve: 524288,
+        stackCommit: 8192,
+        imageBaseAddress: '0x00500000',
+        optimizationLevel: 'No optimizations',
+        profiling: 'Function Profiling',
+        debuggingLevel: 'Extended',
+        detectUninitializedLocalsRuntime: true,
+        compilerDefines: '',
+        selectedWarningLevel: 'Common',
+        showWarningFlagsInBuildOutput: false,
+        enableC99: true,
+        enableOpenMP: true,
+        compileWithPrecompiledInclude: false,
+        precompiledIncludeFile: '',
+        disabledWarningIds: [],
+        errorWarningIds: [],
+        requirePrototypes: true,
+        requireReturnValues: true,
+        uninitializedLocalsCompile: 'Aggressive',
+        enableUnreferencedIdentifiersWarning: true,
+        enablePointerMismatchWarning: true,
+        enableUnreachableCodeWarning: true,
+        enableAssignmentInConditionalWarning: true,
+        concurrentCompiles: 4
+      }
+    });
+
+    const ccOptions = fs.readFileSync(path.join(tempDir, 'CC_options.txt'), 'utf-8');
+    assert.ok(ccOptions.includes('-cvi-debugging=extended'), 'CC_options.txt must contain -cvi-debugging=extended');
+    assert.ok(ccOptions.includes('-Wuninitialized-runtime'), 'CC_options.txt must contain -Wuninitialized-runtime');
+    assert.ok(ccOptions.includes('-profiling=func'), 'CC_options.txt must contain -profiling=func');
+    assert.ok(ccOptions.includes('-cvi-omp'), 'CC_options.txt must contain -cvi-omp');
+    assert.ok(ccOptions.includes('-O0'), 'CC_options.txt must contain -O0 in Debug');
+
+    const linkOptions = fs.readFileSync(path.join(tempDir, 'link_options.txt'), 'utf-8');
+    assert.ok(linkOptions.includes('-debug:2'), 'link_options.txt must contain -debug:2');
+    assert.ok(linkOptions.includes(`-project:${dummyPrjPath}`), 'link_options.txt must contain -project: in Debug');
+    assert.ok(linkOptions.includes('-entry:_CVIWinMainStartupCodeForDebugging@0'), 'link_options.txt must use ForDebugging entry point');
+    assert.ok(linkOptions.includes('-base:0x00500000'), 'link_options.txt must reflect configured imageBaseAddress');
+    assert.ok(linkOptions.includes('-stackreserve:524288'), 'link_options.txt must reflect configured stackReserve');
+    assert.ok(linkOptions.includes('-stackcommit:8192'), 'link_options.txt must reflect configured stackCommit');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
 });

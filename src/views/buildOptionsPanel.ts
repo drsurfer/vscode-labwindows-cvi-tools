@@ -46,7 +46,8 @@ export class BuildOptionsPanel implements vscode.Disposable {
   constructor(
     private readonly workspaces: CviWorkspaceService,
     private readonly parser: CviParser,
-    private readonly cppTools?: CviCppToolsService
+    private readonly cppTools?: CviCppToolsService,
+    private readonly onDidSave?: () => void
   ) {}
 
   dispose(): void {
@@ -146,9 +147,26 @@ export class BuildOptionsPanel implements vscode.Disposable {
             ? [...ALL_BUILD_MODES, ...customConfigs.map((c) => `custom:${c.name}`)]
             : [this.selectedScope];
         for (const mode of modes) {
-          this.parser.setNativeBuildOptions(ref.absolutePath, workspacePath, mode, payload);
+          const currentOpt = this.parser.getNativeBuildOptions(ref.absolutePath, workspacePath, mode);
+          const isModeRelease = mode === 'release' || mode === 'release64' || (typeof mode === 'string' && mode.startsWith('custom:') && (customConfigs.find(c => `custom:${c.name}` === mode)?.isRelease ?? false));
+
+          const targetPayload: CviBuildOptions = {
+            ...currentOpt,
+            ...payload,
+            requirePrototypes: payload.requirePrototypes ?? currentOpt.requirePrototypes,
+            requireReturnValues: payload.requireReturnValues ?? currentOpt.requireReturnValues,
+            uninitializedLocalsCompile: payload.uninitializedLocalsCompile ?? currentOpt.uninitializedLocalsCompile,
+            // Enforce configuration-dependent invariants
+            optimizationLevel: isModeRelease ? payload.optimizationLevel : 'No optimizations',
+            profiling: isModeRelease ? 'Disabled' : payload.profiling,
+            debuggingLevel: isModeRelease ? 'None' : payload.debuggingLevel,
+            detectUninitializedLocalsRuntime: isModeRelease ? false : payload.detectUninitializedLocalsRuntime
+          };
+
+          this.parser.setNativeBuildOptions(ref.absolutePath, workspacePath, mode, targetPayload);
         }
         this.cppTools?.requestSync(this.workspaces.currentWorkspace);
+        this.onDidSave?.();
         this.panel?.webview.postMessage({ command: 'saved' });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -164,6 +182,11 @@ export class BuildOptionsPanel implements vscode.Disposable {
     const options = this.parser.getNativeBuildOptions(ref.absolutePath, workspacePath, mode);
     const customConfigs = this.parser.getCustomConfigurations(ref.absolutePath, workspacePath);
     const is64 = mode.endsWith('64') || (typeof mode === 'string' && mode.startsWith('custom:') && (customConfigs.find(c => `custom:${c.name}` === mode)?.is64Bit ?? false));
+    const isRelease = mode === 'release' || mode === 'release64' || (typeof mode === 'string' && mode.startsWith('custom:') && (customConfigs.find(c => `custom:${c.name}` === mode)?.isRelease ?? false));
+    const effectiveOpt = isRelease ? options.optimizationLevel : 'No optimizations';
+    const effectiveProfile = isRelease ? 'Disabled' : options.profiling;
+    const effectiveDebugLevel = isRelease ? 'None' : options.debuggingLevel;
+    const effectiveUninitRuntime = isRelease ? false : options.detectUninitializedLocalsRuntime;
     const hostCores = Math.max(1, os.cpus()?.length || 4);
     const buildEngine = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildEngine', 'ninja');
     const isNinja = buildEngine === 'ninja';
@@ -453,68 +476,57 @@ export class BuildOptionsPanel implements vscode.Disposable {
       </div>
       <div class="form-group">
         <label for="optimizationLevel">Optimization level:</label>
-        <select id="optimizationLevel">
-          ${OPTIMIZATION_OPTIONS.map(([val, label]) => `<option value="${escapeHtml(val)}" ${options.optimizationLevel === val ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
+        <select id="optimizationLevel" ${!isRelease ? 'disabled' : ''}>
+          ${OPTIMIZATION_OPTIONS.map(([val, label]) => `<option value="${escapeHtml(val)}" ${(effectiveOpt === val || (!isRelease && val === 'No optimizations')) ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
         </select>
       </div>
       <div class="form-group">
         <label for="profiling">Profiling:</label>
-        <select id="profiling">
-          ${PROFILING_OPTIONS.map(([val, label]) => `<option value="${escapeHtml(val)}" ${options.profiling === val ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
+        <select id="profiling" ${isRelease ? 'disabled' : ''}>
+          ${PROFILING_OPTIONS.map(([val, label]) => `<option value="${escapeHtml(val)}" ${(effectiveProfile === val || (isRelease && val === 'Disabled')) ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
         </select>
       </div>
     </div>
 
-    <!-- DEBUGGING & STRICTNESS OPTIONS -->
-    <div class="card">
-      <div class="card-title">Debugging & Strictness</div>
-      <div class="form-group">
-        <label for="debuggingLevel">Debugging level:</label>
-        <select id="debuggingLevel">
-          ${DEBUGGING_LEVEL_OPTIONS.map(([val, label]) => `<option value="${escapeHtml(val)}" ${options.debuggingLevel === val ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
-        </select>
-      </div>
-      <label class="checkbox-group">
-        <input type="checkbox" id="detectUninitializedLocals" ${options.detectUninitializedLocalsRuntime ? 'checked' : ''} />
-        <span>Detect uninitialized local variables at run time</span>
-      </label>
-
-      <div class="card-title" style="margin-top:20px;">C Language Strictness</div>
-      <label class="checkbox-group">
-        <input type="checkbox" id="requirePrototypes" ${options.requirePrototypes ? 'checked' : ''} />
-        <span>Require function prototypes</span>
-      </label>
-      <label class="checkbox-group">
-        <input type="checkbox" id="requireReturnValues" ${options.requireReturnValues ? 'checked' : ''} />
-        <span>Require return values for non-void functions</span>
-      </label>
-      <div class="form-group" style="margin-top:6px;">
-        <label for="uninitializedLocalsCompile">Uninitialized locals check (compiler):</label>
-        <select id="uninitializedLocalsCompile">
-          <option value="None" ${options.uninitializedLocalsCompile === 'None' ? 'selected' : ''}>None (Disabled)</option>
-          <option value="Conservative" ${options.uninitializedLocalsCompile === 'Conservative' ? 'selected' : ''}>Conservative</option>
-          <option value="Aggressive" ${options.uninitializedLocalsCompile === 'Aggressive' ? 'selected' : ''}>Aggressive (Default)</option>
-        </select>
+    <!-- RIGHT SECTION: TWO CARDS STACKED VERTICALLY -->
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <!-- DEBUGGING OPTIONS -->
+      <div class="card">
+        <div class="card-title">Debugging options</div>
+        <div class="form-group">
+          <label for="debuggingLevel">Debugging level:</label>
+          <select id="debuggingLevel" ${isRelease ? 'disabled' : ''}>
+            ${DEBUGGING_LEVEL_OPTIONS.map(([val, label]) => `<option value="${escapeHtml(val)}" ${(effectiveDebugLevel === val || (isRelease && val === 'None')) ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
+          </select>
+        </div>
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="detectUninitializedLocals" ${effectiveUninitRuntime ? 'checked' : ''} ${isRelease ? 'disabled' : ''} />
+          <span>Detect uninitialized local variables at run time</span>
+        </label>
       </div>
 
-      <div class="card-title" style="margin-top:20px;">Language Extensions</div>
-      <label class="checkbox-group">
-        <input type="checkbox" id="enableC99" ${options.enableC99 ? 'checked' : ''} />
-        <span>Build with C99 extensions</span>
-      </label>
-      <label class="checkbox-group">
-        <input type="checkbox" id="enableOpenMP" ${options.enableOpenMP ? 'checked' : ''} />
-        <span>Enable OpenMP support</span>
-      </label>
+      <!-- C LANGUAGE OPTIONS -->
+      <div class="card" style="flex:1;">
+        <div class="card-title">C language options</div>
+        <div style="font-weight:600; font-size:12px; margin-bottom:8px; color:var(--vscode-descriptionForeground);">Language Extensions</div>
+        <label class="checkbox-group">
+          <input type="checkbox" id="enableC99" ${options.enableC99 ? 'checked' : ''} />
+          <span>Build with C99 extensions</span>
+        </label>
+        <label class="checkbox-group">
+          <input type="checkbox" id="enableOpenMP" ${options.enableOpenMP ? 'checked' : ''} />
+          <span>Enable OpenMP support</span>
+        </label>
 
-      <div class="card-title" style="margin-top:20px;">Precompiled Header</div>
-      <label class="checkbox-group">
-        <input type="checkbox" id="compileWithPrecompiled" ${options.compileWithPrecompiledInclude ? 'checked' : ''} />
-        <span>Compile with precompiled include file</span>
-      </label>
-      <div class="form-group" style="display:flex; flex-direction:row; gap:8px;">
-        <input type="text" id="precompiledFile" style="flex:1;" value="${escapeHtml(options.precompiledIncludeFile)}" placeholder="e.g. stdafx.h or my_header.h" />
-        <button class="btn btn-secondary" type="button" onclick="browsePrecompiled()">Browse...</button>
+        <div style="font-weight:600; font-size:12px; margin-top:16px; margin-bottom:8px; color:var(--vscode-descriptionForeground);">Precompiled Header</div>
+        <label class="checkbox-group">
+          <input type="checkbox" id="compileWithPrecompiled" ${options.compileWithPrecompiledInclude ? 'checked' : ''} />
+          <span>Compile with precompiled include file</span>
+        </label>
+        <div class="form-group" style="display:flex; flex-direction:row; gap:8px; margin-bottom:0;">
+          <input type="text" id="precompiledFile" style="flex:1;" value="${escapeHtml(options.precompiledIncludeFile)}" placeholder="e.g. stdafx.h or my_header.h" />
+          <button class="btn btn-secondary" type="button" onclick="browsePrecompiled()">Browse...</button>
+        </div>
       </div>
     </div>
 
@@ -891,9 +903,6 @@ export class BuildOptionsPanel implements vscode.Disposable {
         precompiledIncludeFile: document.getElementById('precompiledFile').value.trim(),
         disabledWarningIds: Array.from(disabledWarningIds),
         errorWarningIds: Array.from(errorWarningIds),
-        requirePrototypes: document.getElementById('requirePrototypes').checked,
-        requireReturnValues: document.getElementById('requireReturnValues').checked,
-        uninitializedLocalsCompile: document.getElementById('uninitializedLocalsCompile').value,
         enableUnreferencedIdentifiersWarning: document.getElementById('enableUnreferencedIdentifiers').checked,
         enablePointerMismatchWarning: document.getElementById('enablePointerMismatch').checked,
         enableUnreachableCodeWarning: document.getElementById('enableUnreachableCode').checked,

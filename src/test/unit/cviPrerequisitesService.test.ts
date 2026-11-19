@@ -105,4 +105,9 @@ describe('CviPrerequisitesService Unit Tests', () => {
     const result = await prereqService.ensureCpptoolsInCurrentProfile();
     assert.strictEqual(typeof result, 'boolean', 'ensureCpptoolsInCurrentProfile must return a boolean');
   });
+
+  test('hasFullDevelopmentSystemLicense returns boolean on host system', () => {
+    const hasFds = dummyInstallationService.hasFullDevelopmentSystemLicense();
+    assert.strictEqual(typeof hasFds, 'boolean', 'hasFullDevelopmentSystemLicense must return a boolean');
+  });
 });

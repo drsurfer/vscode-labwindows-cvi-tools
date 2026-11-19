@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } from '../model/types';
-import { CviParser } from '../model/cviParser';
+import { CviBuildOptions, CviParser } from '../model/cviParser';
 
 export interface NinjaGenerationOptions {
   projectRef: CviWorkspaceProjectRef;
@@ -27,6 +27,7 @@ export interface NinjaGenerationOptions {
   manifestEmbed?: boolean;
   manifestPath?: string;
   compilerDefines?: string;
+  buildOptions?: CviBuildOptions;
 }
 
 export interface ResolvedFunctionPanels {
@@ -210,6 +211,48 @@ export class CviNinjaGenerator {
     fs.writeFileSync(rcPath, lines.join('\n'), 'utf-8');
   }
 
+  private getEffectiveBuildOptions(options: NinjaGenerationOptions): CviBuildOptions {
+    if (options.buildOptions) {
+      return options.buildOptions;
+    }
+    if (options.projectRef?.absolutePath && fs.existsSync(options.projectRef.absolutePath)) {
+      try {
+        return this.parser.getNativeBuildOptions(options.projectRef.absolutePath, undefined, options.effectiveConfig.mode);
+      } catch {
+        // Fallback to default
+      }
+    }
+    const is64 = options.effectiveConfig.is64Bit;
+    const isRelease = options.effectiveConfig.isRelease;
+    return {
+      callingConvention: 'cdecl',
+      stackReserve: is64 ? 1048576 : 250000,
+      stackCommit: 4096,
+      imageBaseAddress: '0x00400000',
+      optimizationLevel: isRelease ? 'Optimize for speed (level 2)' : 'No optimizations',
+      profiling: 'Disabled',
+      debuggingLevel: isRelease ? 'None' : 'Standard',
+      detectUninitializedLocalsRuntime: !isRelease,
+      compilerDefines: options.compilerDefines ?? '',
+      selectedWarningLevel: 'Common',
+      showWarningFlagsInBuildOutput: false,
+      enableC99: true,
+      enableOpenMP: false,
+      compileWithPrecompiledInclude: false,
+      precompiledIncludeFile: '',
+      disabledWarningIds: [],
+      errorWarningIds: [],
+      requirePrototypes: true,
+      requireReturnValues: true,
+      uninitializedLocalsCompile: 'Aggressive',
+      enableUnreferencedIdentifiersWarning: true,
+      enablePointerMismatchWarning: true,
+      enableUnreachableCodeWarning: true,
+      enableAssignmentInConditionalWarning: true,
+      concurrentCompiles: 4
+    };
+  }
+
   private generateCompilerOptions(
     ccOptionsPath: string,
     ccNoDepPath: string,
@@ -271,6 +314,8 @@ export class CviNinjaGenerator {
     }
     const triple = is64 ? 'amd64-pc-win32' : 'i386-pc-win32';
     const stackAlign = is64 ? '16' : '8';
+    const isRelease = effectiveConfig.isRelease;
+    const buildOptions = this.getEffectiveBuildOptions(options);
 
     const opts: string[] = [
       `-triple ${triple}`,
@@ -297,11 +342,61 @@ export class CviNinjaGenerator {
       '-Winvalid-return',
       '-Wduplicate-decl-specifier',
       '-Wknr-promoted-parameter',
-      '-fdiagnostics-show-option',
-      '-cvi-debugging=standard',
-      '-cvi-no-builtin-functions',
-      '-Wuninitialized-runtime'
+      '-fdiagnostics-show-option'
     ];
+
+    // Debugging level & runtime checks (Debug mode only)
+    if (!isRelease) {
+      if (buildOptions.debuggingLevel === 'Extended') {
+        opts.push('-cvi-debugging=extended');
+      } else if (buildOptions.debuggingLevel === 'Standard' || !buildOptions.debuggingLevel) {
+        opts.push('-cvi-debugging=standard');
+      }
+      if (buildOptions.detectUninitializedLocalsRuntime && buildOptions.debuggingLevel !== 'None') {
+        opts.push('-Wuninitialized-runtime');
+      }
+      if (buildOptions.profiling === 'Function Profiling') {
+        opts.push('-profiling=func');
+      }
+    }
+
+    opts.push('-cvi-no-builtin-functions');
+
+    // Optimization level
+    if (isRelease) {
+      switch (buildOptions.optimizationLevel) {
+        case 'Optimize for speed (level 1)':
+          opts.push('-O1');
+          break;
+        case 'Optimize for speed (level 2)':
+          opts.push('-O2');
+          break;
+        case 'Optimize for size':
+          opts.push('-Os');
+          break;
+        case 'No optimizations':
+          opts.push('-O0');
+          break;
+        default:
+          opts.push('-O2');
+          break;
+      }
+    } else {
+      opts.push('-O0');
+    }
+
+    // OpenMP support
+    if (buildOptions.enableOpenMP) {
+      opts.push('-cvi-omp');
+    }
+
+    // Precompiled include file
+    if (buildOptions.compileWithPrecompiledInclude && buildOptions.precompiledIncludeFile) {
+      const pFile = buildOptions.precompiledIncludeFile;
+      if (fs.existsSync(pFile)) {
+        opts.push(`-include "${pFile}"`);
+      }
+    }
 
     if (!is64) {
       opts.push('-Wpointer-sign', '-Wunreachable-code', '-Wparentheses', '-Wunused-variable');
@@ -405,42 +500,44 @@ export class CviNinjaGenerator {
     }
 
     const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`, '-timestamp'];
+    const buildOptions = this.getEffectiveBuildOptions(options);
+    const isDebugging = !isRelease && buildOptions.debuggingLevel !== 'None';
 
     if (isDll) {
       const intermediateLib = path.join(outputDir, `${path.basename(intermediateTarget, path.extname(intermediateTarget))}.lib`);
       lines.push(`-implib:${intermediateLib}`);
     }
 
-    if (!isRelease) {
+    if (isDebugging) {
       lines.push('-debug:2');
+      lines.push(`-project:${projectRef.absolutePath}`);
     }
 
-    lines.push(`-project:${projectRef.absolutePath}`);
     const resFile = path.join(outputDir, 'resources.res');
     lines.push(`-res:${resFile}`);
 
     // Entry point based on target type
     if (isDll) {
-      if (isRelease) {
-        lines.push(is64 ? '-entry:CVIDllMainStartupCode' : '-entry:_CVIDllMainStartupCode@12');
-      } else {
+      if (isDebugging) {
         lines.push(is64 ? '-entry:CVIDllMainStartupCodeForDebugging' : '-entry:_CVIDllMainStartupCodeForDebugging@12');
-      }
-      lines.push('-base:0x10000000');
-    } else {
-      if (isRelease) {
-        lines.push(is64 ? '-entry:CVIWinMainStartupCode' : '-entry:_CVIWinMainStartupCode@0');
       } else {
-        lines.push(is64 ? '-entry:CVIWinMainStartupCodeForDebugging' : '-entry:_CVIWinMainStartupCodeForDebugging@0');
+        lines.push(is64 ? '-entry:CVIDllMainStartupCode' : '-entry:_CVIDllMainStartupCode@12');
       }
-      lines.push('-base:0x400000');
+      lines.push(`-base:${buildOptions.imageBaseAddress || '0x10000000'}`);
+    } else {
+      if (isDebugging) {
+        lines.push(is64 ? '-entry:CVIWinMainStartupCodeForDebugging' : '-entry:_CVIWinMainStartupCodeForDebugging@0');
+      } else {
+        lines.push(is64 ? '-entry:CVIWinMainStartupCode' : '-entry:_CVIWinMainStartupCode@0');
+      }
+      lines.push(`-base:${buildOptions.imageBaseAddress || '0x400000'}`);
     }
     lines.push(`-linked:${path.join(outputDir, 'linkersummary.txt')}`);
     lines.push(`-dlldeps:${path.join(outputDir, 'dlldependencies.txt')}`);
     lines.push(`-licensing:${path.join(outputDir, 'linkerlicensing.txt')}`);
     lines.push(`-browsedeps:${path.join(outputDir, 'moduledependencies.txt')}`);
-    lines.push(`-stackreserve:${is64 ? '1048576' : '250000'}`);
-    lines.push('-stackcommit:4096');
+    lines.push(`-stackreserve:${buildOptions.stackReserve || (is64 ? '1048576' : '250000')}`);
+    lines.push(`-stackcommit:${buildOptions.stackCommit || '4096'}`);
 
     // Input objects
     for (const f of project.files) {

@@ -336,7 +336,8 @@ export class CviDiscreteBuildService {
           iconFile,
           manifestEmbed,
           manifestPath,
-          compilerDefines: itemBuildOptions.compilerDefines
+          compilerDefines: itemBuildOptions.compilerDefines,
+          buildOptions: itemBuildOptions
         });
       } catch (err: any) {
         if (this._abortRequested) {

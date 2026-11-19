@@ -1060,7 +1060,7 @@ for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
         pass
 
 class _CviDumpResourcesCmd(gdb.Command):
-    """Dump CVI active resources into file using a single persistent buffer to prevent heap bloat."""
+    """Dump CVI active resources into file using a persistent VirtualAlloc buffer to prevent CRT heap leaks."""
     def __init__(self):
         super().__init__("cvi_dump_resources", gdb.COMMAND_USER)
         self.buf_addr = None
@@ -1070,13 +1070,18 @@ class _CviDumpResourcesCmd(gdb.Command):
         if not path_str:
             return
         if self.buf_addr is None:
-            for alloc_fn in ["malloc", "_malloc", "CVI_Alloc"]:
-                try:
-                    res = gdb.parse_and_eval("(void*)" + alloc_fn + "(512)")
-                    self.buf_addr = int(res)
-                    break
-                except Exception:
-                    pass
+            # Allocate non-CRT memory via Windows VirtualAlloc so cvirte.dll does not track it as a leak
+            try:
+                res = gdb.parse_and_eval("(void*)VirtualAlloc(0, 512, 0x3000, 4)")
+                self.buf_addr = int(res)
+            except Exception:
+                for alloc_fn in ["malloc", "_malloc", "CVI_Alloc"]:
+                    try:
+                        res = gdb.parse_and_eval("(void*)" + alloc_fn + "(512)")
+                        self.buf_addr = int(res)
+                        break
+                    except Exception:
+                        pass
         if self.buf_addr:
             try:
                 raw = (path_str + '\\0').encode('utf-8')
