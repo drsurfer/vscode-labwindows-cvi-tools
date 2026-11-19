@@ -10,8 +10,11 @@ if not defined VSIX (
     exit /b 1
 )
 
+echo Ensuring Microsoft C/C++ extension is installed in profile "LabWindows"...
+call code --install-extension ms-vscode.cpptools --profile "LabWindows"
+
 echo Installing "%VSIX%"...
-code --install-extension "%VSIX%" --force --profile "LabWindows"
+call code --install-extension "%VSIX%" --force --profile "LabWindows"
 
 if errorlevel 1 (
     echo Installation failed.

@@ -2,7 +2,21 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
-## [0.0.45] - 2026-11-19
+## [0.0.46] - 2026-11-19
+
+### Added & Improved
+- **Bundled Native Toolchain (`bin/toolchain`)**:
+  - Embedded `ninja.exe` (v1.13.2), `objcopy.exe` (v2.47), and `gdb.exe` (v18.1 with Python 3.9 runtime support and standard libraries) directly inside the extension under `bin/toolchain/`.
+  - Priority 0 resolution: `CviGdbDebugService` and `CviPrerequisitesService` now automatically discover and use bundled tools immediately, eliminating external prerequisite installation overhead and zeroing external dependencies.
+  - Full 32-bit (WoW64) and 64-bit CVI target debugging support out-of-the-box on 64-bit Windows hosts.
+  - Automatically supplies `--data-directory` pointing to bundled `share/gdb` during GDB launch configurations and headless return-address disassembly.
+- **Microsoft C/C++ Profile Synchronization & Auto-Install**:
+  - Added `ensureCpptoolsInCurrentProfile()` to automatically detect, install, or link `ms-vscode.cpptools` in the active VS Code profile (including the dedicated `LabWindows` profile).
+  - Handles multi-profile extension synchronization gracefully without user prompt fatigue or duplicate download conflicts.
+  - Also recognizes `ms-vscode.cpptools-extension-pack` as a valid provider of C/C++ debugging and IntelliSense capabilities.
+- **Updated `install.bat` Deployment Script**:
+  - Added automated pre-installation of `ms-vscode.cpptools` in profile `LabWindows` via `call code --install-extension ms-vscode.cpptools --profile "LabWindows"` prior to extension VSIX installation.
+
 
 ### Changed & Improved
 - **Prerequisites Architecture Restructuring & Deduplication**:

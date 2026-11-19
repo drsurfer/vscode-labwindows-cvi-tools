@@ -63,6 +63,7 @@ echo.
 :: -----------------------------------------------------------
 echo [STEP 2/2] Installing extension in VS Code...
 
+call code --install-extension ms-vscode.cpptools --profile "LabWindows"
 call code --install-extension "%EXTENSION_VSIX%" --force --profile "LabWindows"
 if %ERRORLEVEL% NEQ 0 (
     echo.

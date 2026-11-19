@@ -41,7 +41,13 @@ export class CviGdbDebugService {
       }
     }
 
-    // 3. Check system PATH via where.exe
+    // 3. Bundled native toolchain inside extension (bin/toolchain/gdb.exe)
+    const bundledGdb = path.win32.join(this.context.extensionPath, 'bin', 'toolchain', 'gdb.exe');
+    if (fs.existsSync(bundledGdb)) {
+      return bundledGdb;
+    }
+
+    // 4. Check system PATH via where.exe
     const whereGdb = findExecutableOnPath('gdb.exe');
     if (whereGdb) {
       return whereGdb;
@@ -179,7 +185,13 @@ export class CviGdbDebugService {
       }
     }
 
-    // Check same directory as gdb.exe if provided
+    // 1. Bundled native toolchain inside extension (bin/toolchain/objcopy.exe)
+    const bundledObjcopy = path.win32.join(this.context.extensionPath, 'bin', 'toolchain', 'objcopy.exe');
+    if (fs.existsSync(bundledObjcopy)) {
+      return bundledObjcopy;
+    }
+
+    // 2. Check same directory as gdb.exe if provided
     if (gdbPath) {
       const neighbor = path.win32.join(path.win32.dirname(gdbPath), 'objcopy.exe');
       if (fs.existsSync(neighbor)) {
@@ -524,7 +536,11 @@ export class CviGdbDebugService {
     }
 
     try {
-      const res = cp.spawnSync(resolvedGdb, ['-batch', '-ex', 'disassemble main', executablePath], {
+      const dataDir = path.win32.join(path.win32.dirname(resolvedGdb), 'share', 'gdb');
+      const args = fs.existsSync(dataDir)
+        ? ['--data-directory', dataDir, '-batch', '-ex', 'disassemble main', executablePath]
+        : ['-batch', '-ex', 'disassemble main', executablePath];
+      const res = cp.spawnSync(resolvedGdb, args, {
         windowsHide: true,
         encoding: 'utf8',
         timeout: 4000

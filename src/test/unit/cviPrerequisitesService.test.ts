@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import * as assert from 'node:assert';
+import * as path from 'path';
 import '../setup';
 import { CviPrerequisitesService } from '../../services/cviPrerequisitesService';
 import { CviInstallationService } from '../../services/cviInstallationService';
@@ -71,5 +72,37 @@ describe('CviPrerequisitesService Unit Tests', () => {
     const report = await prereqService.analyze();
     assert.strictEqual(report.ninja.isOptional, true, 'Ninja must be flagged as optional');
     assert.strictEqual(typeof report.status.debuggingReady, 'boolean');
+  });
+
+  test('bundled native toolchain binaries in bin/toolchain are detected as priority 0', async () => {
+    const projectRoot = path.win32.resolve(__dirname, '../../../');
+    const bundledContext: any = {
+      globalStorageUri: { fsPath: 'C:\\fake\\globalStorage' },
+      extensionPath: projectRoot
+    };
+    const bundledGdbService = new CviGdbDebugService(bundledContext, dummyOutput, dummyOutput);
+    const bundledPrereqService = new CviPrerequisitesService(
+      bundledContext,
+      dummyInstallationService,
+      bundledGdbService,
+      dummyOutput
+    );
+
+    const ninja = await bundledPrereqService.findNinja();
+    assert.strictEqual(ninja.found, true, 'Bundled ninja.exe must be found');
+    assert.ok(ninja.path?.includes('bin\\toolchain\\ninja.exe'), 'Bundled ninja.exe path must match bin/toolchain');
+
+    const gdb = await bundledGdbService.findGdb();
+    assert.ok(gdb, 'Bundled gdb.exe must be found');
+    assert.ok(gdb?.includes('bin\\toolchain\\gdb.exe'), 'Bundled gdb.exe path must match bin/toolchain');
+
+    const objcopy = await bundledGdbService.findObjcopy();
+    assert.ok(objcopy, 'Bundled objcopy.exe must be found');
+    assert.ok(objcopy?.includes('bin\\toolchain\\objcopy.exe'), 'Bundled objcopy.exe path must match bin/toolchain');
+  });
+
+  test('ensureCpptoolsInCurrentProfile executes without unhandled exceptions', async () => {
+    const result = await prereqService.ensureCpptoolsInCurrentProfile();
+    assert.strictEqual(typeof result, 'boolean', 'ensureCpptoolsInCurrentProfile must return a boolean');
   });
 });

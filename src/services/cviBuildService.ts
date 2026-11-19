@@ -955,7 +955,7 @@ export class CviBuildService {
     }
 
     // Verify cpptools extension
-    const cppExt = vscode.extensions.getExtension('ms-vscode.cpptools');
+    const cppExt = vscode.extensions.getExtension('ms-vscode.cpptools') || vscode.extensions.getExtension('ms-vscode.cpptools-extension-pack');
     if (!cppExt) {
       const answer = await vscode.window.showWarningMessage(
         'Native debugging in VS Code requires the "C/C++" extension (ms-vscode.cpptools). Would you like to install it now?',
@@ -1137,6 +1137,9 @@ end
 
 
 
+      const toolchainDataDir = path.win32.join(path.win32.dirname(gdbPath), 'share', 'gdb');
+      const hasDataDir = fs.existsSync(toolchainDataDir);
+
       const debugConfig: vscode.DebugConfiguration = {
         name: `CVI Debug (GDB): ${ref.name}`,
         type: 'cppdbg',
@@ -1151,6 +1154,7 @@ end
         externalConsole: true,
         MIMode: 'gdb',
         miDebuggerPath: gdbPath,
+        ...(hasDataDir ? { miDebuggerArgs: `--data-directory="${toolchainDataDir}"` } : {}),
         unknownBreakpointHandling: 'stop',
         logging: {
           programOutput: true,

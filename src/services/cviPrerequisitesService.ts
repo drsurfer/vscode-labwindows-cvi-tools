@@ -76,21 +76,28 @@ export class CviPrerequisitesService {
       }
     }
 
-    // 1. Managed globalStorage binary
+    // 1. Bundled native toolchain inside extension (bin/toolchain/ninja.exe)
+    const bundledNinja = path.win32.join(this.context.extensionPath, 'bin', 'toolchain', 'ninja.exe');
+    if (fs.existsSync(bundledNinja)) {
+      const ver = await this.getNinjaVersion(bundledNinja);
+      return { found: true, path: bundledNinja, version: ver, isOptional: true };
+    }
+
+    // 2. Managed globalStorage binary
     const managedNinja = path.win32.join(this.context.globalStorageUri.fsPath, 'bin', 'ninja.exe');
     if (fs.existsSync(managedNinja)) {
       const ver = await this.getNinjaVersion(managedNinja);
       return { found: true, path: managedNinja, version: ver, isOptional: true };
     }
 
-    // 2. System PATH via where.exe
+    // 3. System PATH via where.exe
     const wherePath = findExecutableOnPath('ninja.exe');
     if (wherePath && fs.existsSync(wherePath)) {
       const ver = await this.getNinjaVersion(wherePath);
       return { found: true, path: wherePath, version: ver, isOptional: true };
     }
 
-    // 3. WinGet packages directory
+    // 4. WinGet packages directory
     const wingetNinja = findExecutableInWinGetPackages('ninja.exe', /ninja/i);
     if (wingetNinja && fs.existsSync(wingetNinja)) {
       const ver = await this.getNinjaVersion(wingetNinja);
@@ -236,7 +243,8 @@ export class CviPrerequisitesService {
     const sdkLibs64Found = !!refInst?.windowsSdkLibPath64 && fs.existsSync(refInst.windowsSdkLibPath64);
 
     // Microsoft C/C++ extension check
-    const cppExt = vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools') : undefined;
+    const cppExt = (vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools') : undefined) ??
+      (vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools-extension-pack') : undefined);
     const cppInstalled = !!cppExt;
     const cppEnabled = cppExt?.isActive ?? false;
     const cppVersion = cppExt?.packageJSON?.version;
@@ -391,12 +399,47 @@ export class CviPrerequisitesService {
   }
 
   /**
+   * Ensures the Microsoft C/C++ extension (ms-vscode.cpptools) is installed and active
+   * in the current VS Code profile. If missing from the current profile, automatically
+   * invokes VS Code's internal extension installer which handles profile linking
+   * and conflict resolution without prompt fatigue.
+   */
+  async ensureCpptoolsInCurrentProfile(): Promise<boolean> {
+    const existing = (vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools') : undefined) ??
+      (vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools-extension-pack') : undefined);
+
+    if (existing) {
+      return true;
+    }
+
+    this.output.appendLine('[CVI Tools] Microsoft C/C++ extension (ms-vscode.cpptools) not detected in active profile. Triggering profile sync/install...');
+    try {
+      await vscode.commands.executeCommand('workbench.extensions.installExtension', 'ms-vscode.cpptools');
+      this.output.appendLine('[CVI Tools] Profile extension installation command dispatched for ms-vscode.cpptools.');
+      const verified = (vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools') : undefined) ??
+        (vscode.extensions?.getExtension ? vscode.extensions.getExtension('ms-vscode.cpptools-extension-pack') : undefined);
+      return !!verified;
+    } catch (err: any) {
+      this.output.appendLine(`[CVI Tools] Warning: Failed to automatically install ms-vscode.cpptools in active profile: ${err?.message || err}`);
+      return false;
+    }
+  }
+
+  /**
    * Executes an interactive environment analysis, bringing up the output window
    * and providing immediate status feedback to the user.
    */
   async checkPrerequisitesInteractive(): Promise<void> {
     this.output.show(true);
-    const report = await this.analyze();
+    let report = await this.analyze();
+
+    if (!report.cpptools.installed) {
+      const synced = await this.ensureCpptoolsInCurrentProfile();
+      if (synced) {
+        report = await this.analyze();
+      }
+    }
+
     this.logReport(report);
 
     if (report.status.coreReady && report.status.discreteReady && report.status.debuggingReady) {
@@ -421,7 +464,7 @@ export class CviPrerequisitesService {
 
     if (!report.cpptools.installed) {
       void vscode.window.showWarningMessage(
-        'LabWindows/CVI Doctor: Microsoft C/C++ extension is missing.',
+        'LabWindows/CVI Doctor: Microsoft C/C++ extension is missing in the active profile.',
         'Install Extension'
       ).then((choice) => {
         if (choice === 'Install Extension') {
@@ -469,7 +512,16 @@ export class CviPrerequisitesService {
    * Executes the startup check and logs the report non-intrusively.
    */
   async checkOnStartup(): Promise<void> {
-    const report = await this.analyze();
+    let report = await this.analyze();
+
+    // Auto-sync C/C++ extension in current profile if missing
+    if (!report.cpptools.installed) {
+      const synced = await this.ensureCpptoolsInCurrentProfile();
+      if (synced) {
+        report = await this.analyze();
+      }
+    }
+
     this.logReport(report);
 
     // If core CVI is missing, warn the user
@@ -488,10 +540,10 @@ export class CviPrerequisitesService {
       return;
     }
 
-    // If C/C++ extension is missing
+    // If C/C++ extension is still missing after auto-sync attempt, notify user
     if (!report.cpptools.installed) {
       void vscode.window.showWarningMessage(
-        'LabWindows/CVI: Microsoft C/C++ extension (ms-vscode.cpptools) is missing. Install it for IntelliSense and debugging?',
+        'LabWindows/CVI: Microsoft C/C++ extension (ms-vscode.cpptools) is missing in the active profile. Install it for IntelliSense and debugging?',
         'Install Extension',
         'Show Analysis'
       ).then((choice) => {
