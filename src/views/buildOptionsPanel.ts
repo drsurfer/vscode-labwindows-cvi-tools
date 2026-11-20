@@ -21,7 +21,7 @@ const OPTIMIZATION_OPTIONS: [string, string][] = [
 ];
 
 const DEBUGGING_LEVEL_OPTIONS: [string, string][] = [
-  ['None', 'None'],
+  ['None', 'No run-time checking'],
   ['Standard', 'Standard'],
   ['Extended', 'Extended']
 ];
@@ -258,6 +258,22 @@ export class BuildOptionsPanel implements vscode.Disposable {
     select:focus, input:focus, textarea:focus {
       outline: 1px solid var(--accent);
       border-color: var(--accent);
+    }
+    /* Enhanced high-contrast disabled styles for dark theme */
+    select:disabled, input:disabled, textarea:disabled, button:disabled {
+      opacity: 0.35 !important;
+      background-color: rgba(0, 0, 0, 0.45) !important;
+      color: rgba(255, 255, 255, 0.28) !important;
+      border-color: rgba(255, 255, 255, 0.08) !important;
+      cursor: not-allowed !important;
+      box-shadow: none !important;
+    }
+    .form-group:has(:disabled) label,
+    label.checkbox-group:has(input:disabled),
+    .checkbox-group:has(input:disabled) {
+      opacity: 0.40 !important;
+      color: rgba(255, 255, 255, 0.30) !important;
+      cursor: not-allowed !important;
     }
     .grid {
       display: grid;
@@ -500,7 +516,7 @@ export class BuildOptionsPanel implements vscode.Disposable {
           </select>
         </div>
         <label class="checkbox-group" style="margin-bottom:0;">
-          <input type="checkbox" id="detectUninitializedLocals" ${effectiveUninitRuntime ? 'checked' : ''} ${isRelease ? 'disabled' : ''} />
+          <input type="checkbox" id="detectUninitializedLocals" ${(effectiveUninitRuntime && effectiveDebugLevel !== 'None' && !isRelease) ? 'checked' : ''} ${(isRelease || effectiveDebugLevel === 'None') ? 'disabled' : ''} />
           <span>Detect uninitialized local variables at run time</span>
         </label>
       </div>
@@ -576,7 +592,7 @@ export class BuildOptionsPanel implements vscode.Disposable {
 
     <!-- COMPILER WARNINGS -->
     <div class="card" style="grid-column: 1 / -1;">
-      <div class="card-title">Compiler Warnings (Clang 3.3 Engine)</div>
+      <div class="card-title">Compiler Warnings</div>
       <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
         <div class="form-group" style="margin-bottom:0; min-width:200px;">
           <label for="warningLevel">Warning level:</label>
@@ -923,6 +939,25 @@ export class BuildOptionsPanel implements vscode.Disposable {
         el.addEventListener('change', () => triggerAutoSave(50));
       }
     });
+
+    function updateDebuggingConstraints() {
+      const levelEl = document.getElementById('debuggingLevel');
+      const detectEl = document.getElementById('detectUninitializedLocals');
+      if (levelEl && detectEl && !${isRelease}) {
+        const isNone = levelEl.value === 'None';
+        if (isNone) {
+          detectEl.disabled = true;
+          detectEl.checked = false;
+        } else {
+          detectEl.disabled = false;
+        }
+      }
+    }
+
+    const dbgSelect = document.getElementById('debuggingLevel');
+    if (dbgSelect) {
+      dbgSelect.addEventListener('change', updateDebuggingConstraints);
+    }
 
     updateSummary();
   </script>

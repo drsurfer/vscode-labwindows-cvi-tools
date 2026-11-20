@@ -15,6 +15,7 @@ import { CviBuildStepService } from './cviBuildStepService';
 import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
+import { executeExtendedClean } from '../utils/cleanUtils';
 
 
 type CviBuildLogDetail = 'compact' | 'normal' | 'verbose';
@@ -576,9 +577,12 @@ export class CviBuildService {
           const report = this.beginOutput(`Clean ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`);
           let success = true;
           let totalRemoved = 0;
+          const workspaceRoot = this.workspaces.currentWorkspace?.path ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
           try {
             for (const item of order) {
               const project = this.workspaces.getProject(item);
+              const projectDir = path.dirname(item.absolutePath);
+              totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output);
               const effective = this.resolveProjectEffectiveBuildConfig(item, ref);
               const target = this.parser.getTargetPath(item.absolutePath, effective.customName || effective.mode);
               const candidates = new Set<string>();
@@ -684,8 +688,9 @@ export class CviBuildService {
 
     const actionChoice = await vscode.window.showQuickPick(
       [
-        { label: 'Build', description: 'Sequential incremental build', rebuild: false },
-        { label: 'Rebuild', description: 'Sequential full rebuild (Rebuild All)', rebuild: true }
+        { label: 'Build', description: 'Sequential incremental build', action: 'build', rebuild: false },
+        { label: 'Rebuild', description: 'Sequential full rebuild (Rebuild All)', action: 'rebuild', rebuild: true },
+        { label: 'Clean', description: 'Sequential clean of generated files and build artifacts', action: 'clean', rebuild: false }
       ],
       { placeHolder: 'Select the batch build action' }
     );
@@ -696,7 +701,7 @@ export class CviBuildService {
 
     const useNinja = this.buildEngine === 'ninja' && Boolean(this.discreteBuilds);
     let installation = undefined;
-    if (!useNinja) {
+    if (!useNinja && actionChoice.action !== 'clean') {
       installation = await this.requireCompiler();
       if (!installation?.compileExe) {
         return;
@@ -708,22 +713,23 @@ export class CviBuildService {
     const originalCustomConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '');
     let successCount = 0;
 
+    const actionTitle = actionChoice.action === 'clean' ? 'CLEAN' : 'BUILD';
     this.output.show(true);
     this.output.appendLine('='.repeat(80));
-    this.output.appendLine(` CVI BATCH BUILD (${useNinja ? 'NINJA' : 'COMPILE.EXE'}) | ${ref.name}`);
+    this.output.appendLine(` CVI BATCH ${actionTitle} (${useNinja ? 'NINJA' : 'COMPILE.EXE'}) | ${ref.name}`);
     this.output.appendLine('='.repeat(80));
     this.output.appendLine('');
 
     this._isBuilding = true;
     this._buildingProject = ref.absolutePath;
-    this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Batch Building ${ref.name}` });
+    this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Batch ${actionChoice.label}ing ${ref.name}` });
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', true);
 
     try {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `LabWindows/CVI: Batch Building ${ref.name}...`,
+          title: `LabWindows/CVI: Batch ${actionChoice.label}ing ${ref.name}...`,
           cancellable: false
         },
         async (progress) => {
@@ -731,7 +737,7 @@ export class CviBuildService {
             const item = selected[i];
             const configLabel = item.isCustom ? item.customName! : item.mode.toUpperCase();
             progress.report({ message: `[${i + 1}/${selected.length}] ${configLabel}...` });
-            this.output.appendLine(`--- [Batch Build] Setting build mode to: ${configLabel} ---`);
+            this.output.appendLine(`--- [Batch ${actionChoice.label}] Setting build mode to: ${configLabel} ---`);
             
             // set the base buildMode
             await vscode.workspace.getConfiguration('labwindowsCvi').update('buildMode', item.mode, vscode.ConfigurationTarget.Workspace);
@@ -744,7 +750,14 @@ export class CviBuildService {
             this.workspaces.refresh();
             
             let ok = false;
-            if (useNinja && this.discreteBuilds) {
+            if (actionChoice.action === 'clean') {
+              if (useNinja && this.discreteBuilds) {
+                await this.discreteBuilds.clean(ref, false);
+              } else {
+                await this.clean(ref, false);
+              }
+              ok = true;
+            } else if (useNinja && this.discreteBuilds) {
               ok = await this.discreteBuilds.build(actionChoice.rebuild, ref);
             } else if (installation) {
               ok = await this.executeBuild(actionChoice.rebuild, ref, installation, progress);
@@ -753,8 +766,8 @@ export class CviBuildService {
               if (this._abortRequested) {
                 return;
               }
-              this.output.appendLine(`\n[CVI] !!! Batch Build aborted: failed on ${configLabel} !!!`);
-              vscode.window.showErrorMessage(`LabWindows/CVI: Batch Build failed on ${configLabel} configuration.`);
+              this.output.appendLine(`\n[CVI] !!! Batch ${actionChoice.label} aborted: failed on ${configLabel} !!!`);
+              vscode.window.showErrorMessage(`LabWindows/CVI: Batch ${actionChoice.label} failed on ${configLabel} configuration.`);
               return;
             }
             successCount++;
@@ -762,9 +775,9 @@ export class CviBuildService {
 
           this.output.appendLine('');
           this.output.appendLine('='.repeat(80));
-          this.output.appendLine(` BATCH BUILD COMPLETED SUCCESSFULLY (${successCount}/${selected.length} configurations)`);
+          this.output.appendLine(` BATCH ${actionTitle} COMPLETED SUCCESSFULLY (${successCount}/${selected.length} configurations)`);
           this.output.appendLine('='.repeat(80));
-          vscode.window.showInformationMessage(`LabWindows/CVI: Batch Build completed successfully (${successCount} configurations).`);
+          vscode.window.showInformationMessage(`LabWindows/CVI: Batch ${actionChoice.label} completed successfully (${successCount} configurations).`);
         }
       );
     } finally {

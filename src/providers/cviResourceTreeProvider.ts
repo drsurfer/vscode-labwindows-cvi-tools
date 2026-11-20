@@ -9,7 +9,10 @@ export class CviResourceTreeProvider implements vscode.TreeDataProvider<CviResou
   private readonly _onDidChangeTreeData = new vscode.EventEmitter<CviResourceTreeNode | undefined | void>();
   public readonly onDidChangeTreeData: vscode.Event<CviResourceTreeNode | undefined | void> = this._onDidChangeTreeData.event;
 
-  constructor(private readonly tracker: CviResourceTrackerService) {
+  constructor(
+    private readonly tracker: CviResourceTrackerService,
+    private readonly isExtendedCheck?: () => boolean
+  ) {
     this.tracker.onDidChangeData(() => {
       this._onDidChangeTreeData.fire();
     });
@@ -44,6 +47,18 @@ export class CviResourceTreeProvider implements vscode.TreeDataProvider<CviResou
   }
 
   private getRootNodes(): CviResourceTreeNode[] {
+    if (this.isExtendedCheck && !this.isExtendedCheck()) {
+      const msg = "Enable resource tracking by selecting the 'Extended' debugging level or by calling SetEnableResourceTracking if you select the 'Standard' debugging level.";
+      return [
+        new CviStatusNode(
+          msg,
+          '',
+          new vscode.ThemeIcon('info', new vscode.ThemeColor('descriptionForeground')),
+          msg
+        )
+      ];
+    }
+
     const nodes: CviResourceTreeNode[] = [];
     const snap = this.tracker.snapshot;
     const isSessionActive = this.tracker.isSessionActive;
@@ -141,9 +156,10 @@ export class CviResourceTreeProvider implements vscode.TreeDataProvider<CviResou
 }
 
 export class CviStatusNode extends vscode.TreeItem {
-  constructor(label: string, description: string, icon: vscode.ThemeIcon) {
+  constructor(label: string, description: string, icon: vscode.ThemeIcon, tooltip?: string) {
     super(label, vscode.TreeItemCollapsibleState.None);
     this.description = description;
+    this.tooltip = tooltip ?? (description ? `${label} — ${description}` : label);
     this.iconPath = icon;
     this.contextValue = 'cviStatusNode';
   }

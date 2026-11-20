@@ -2,6 +2,36 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.49] - 2026-11-20
+
+### Added & Improved
+- **Dark Theme Disabled Contrast Enhancement**:
+  - Implemented high-contrast CSS styling for `:disabled` and `[disabled]` form controls (selects, inputs, textareas, buttons) and their labels (`opacity: 0.35`, background `rgba(0,0,0,0.45)`, text color `rgba(255,255,255,0.28)`) across the Build Options, Build Settings, and Home panels, ensuring disabled elements stand out clearly in dark themes.
+- **UI Label Cleanup**:
+  - Renamed "Compiler Warnings (Clang 3.3 Engine)" to "Compiler Warnings" in the Build Options panel.
+- **Debugging Level Options & Exact Flag Mapping**:
+  - Standardized the three debugging levels: "No run-time checking" (`None`), "Standard" (`Standard`), and "Extended" (`Extended`).
+  - Added UI constraint: when "No run-time checking" is selected, the checkbox "Detect uninitialized local variables at run time" is automatically disabled and unchecked.
+  - Aligned discrete Ninja compiler and linker flags:
+    - `No run-time checking`: Clang `-cvi-debugging=nortc` | CVILINK `-debug:1`
+    - `Standard`: Clang `-cvi-debugging=standard` | CVILINK `-debug:2`
+    - `Extended`: Clang `-cvi-debugging=extended` | CVILINK `-debug:3`
+- **Resource Tracking Sidebar & Stop (Shift+F5) Leak Suppression**:
+  - The Resource Tracking view is now always present in the Run & Debug view container. When the active configuration is not compiled with Extended debugging, it displays:
+    `Enable resource tracking by selecting the 'Extended' debugging level or by calling SetEnableResourceTracking if you select the 'Standard' debugging level.`
+  - When debugging in Extended mode and the user manually aborts execution using Stop (`Shift+F5`), the false-positive memory leak warning popup is suppressed.
+- **Run and Debug Sidebar Cleanup & Enablement**:
+  - Cleaned up the Run section in the Run & Debug view container to display only the "Run and Debug" button, removing default placeholder descriptions (e.g. "To customize Run and Debug create a launch.json file").
+  - Bound button enablement strictly to Debug configurations (`labwindowsCvi.isDebugConfig`), disabling the action in Release configurations.
+- **Status Bar Amber/Orange Color During Debug**:
+  - Restored standard VS Code visual behavior: the status bar dynamically assumes amber/orange (`statusBar.debuggingBackground`, `#cc6633`) and white foreground during debugging sessions, cleanly reverting upon termination.
+- **Batch Build Clean Action**:
+  - Added the "Clean" action to Batch Build alongside Build and Rebuild, allowing sequential cleaning across all selected standard and custom build configurations.
+- **Extended Clean Command via `.vscode/cvi-clean.json`**:
+  - Clean command always removes `.build` directories and optionally reads `.vscode/cvi-clean.json` (`cleanPaths: string[]`), removing specified files, directories, and glob patterns (`bin/`, `temp/`, `*.bak`, `src/generated/*.c`). Missing files and folders are silently ignored.
+- **Hide Native "Select and Start Debug Configuration" from Status Bar**:
+  - Set `debug.showInStatusBar: "never"` in workspace configuration to eliminate redundant native debug picker icons from the status bar.
+
 ## [0.0.48] - 2026-11-19
 
 ### Fixed & Improved

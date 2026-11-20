@@ -16,6 +16,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private disposables: vscode.Disposable[] = [];
   private isRefreshing = false;
   private sessionExitedNaturally = false;
+  private sessionAbortedByUser = false;
   private sessionStartTime = 0;
   private cviBufAllocated = false;
   private refreshDebounceTimer?: NodeJS.Timeout;
@@ -67,6 +68,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.cviBufAllocated = false;
         this.dumpFilePath = path.join(os.tmpdir(), 'cvi_res_dump.txt');
         this.sessionExitedNaturally = false;
+        this.sessionAbortedByUser = false;
 
         this.currentSnapshot = {
           sessionId: session.id,
@@ -118,11 +120,20 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 message.command === 'stepIn' ||
                 message.command === 'stepOut' ||
                 message.command === 'restart' ||
-                message.command === 'disconnect'
+                message.command === 'disconnect' ||
+                message.command === 'terminate'
               )) {
                 this.cancelDebouncedRefresh();
                 this.hasPendingRuntimeError = false;
                 this.clearRuntimeErrorDecoration();
+                if ((message.command === 'disconnect' || message.command === 'terminate') && !this.sessionExitedNaturally) {
+                  this.sessionAbortedByUser = true;
+                }
+              }
+            },
+            onWillStopSession: () => {
+              if (!this.sessionExitedNaturally) {
+                this.sessionAbortedByUser = true;
               }
             },
             onDidSendMessage: async (message: any) => {
@@ -240,6 +251,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
       if (!this.dumpFilePath) {
         this.dumpFilePath = path.join(os.tmpdir(), 'cvi_res_dump.txt');
         this.sessionExitedNaturally = false;
+        this.sessionAbortedByUser = false;
       }
 
       // Remove stale dump file if present
@@ -362,6 +374,28 @@ export class CviResourceTrackerService implements vscode.Disposable {
    * Finalizes session upon program exit, checking if any resources were leaked.
    */
   private finalizeSession(): void {
+    if (this.sessionAbortedByUser || !this.sessionExitedNaturally) {
+      this.output.appendLine('[CVI Resources] Execution was stopped or aborted manually. Leak notification popup suppressed.');
+      this.lastSessionLeaks = {
+        timestamp: new Date(),
+        isActiveSession: false,
+        isCleanExit: false,
+        totalBytes: 0,
+        items: [],
+        summary: {
+          totalCount: 0,
+          memoryCount: 0,
+          uiCount: 0,
+          fileCount: 0,
+          threadCount: 0,
+          communicationCount: 0,
+          otherCount: 0
+        }
+      };
+      this._onDidChangeData.fire();
+      return;
+    }
+
     const dumpFile = this.dumpFilePath ?? path.join(os.tmpdir(), 'cvi_res_dump.txt');
     let fileIsFresh = false;
     if (fs.existsSync(dumpFile)) {

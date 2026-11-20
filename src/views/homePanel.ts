@@ -452,9 +452,11 @@ function renderHtml(state: HomeState): string {
       color: #3794ff;
       background: rgba(55, 148, 255, 0.12);
     }
-    .nav-button.disabled {
-      opacity: 0.35;
-      cursor: not-allowed;
+    .nav-button.disabled, button:disabled, select:disabled, input:disabled {
+      opacity: 0.35 !important;
+      background-color: rgba(0, 0, 0, 0.45) !important;
+      color: rgba(255, 255, 255, 0.28) !important;
+      cursor: not-allowed !important;
     }
     .nav-button svg {
       width: 22px;

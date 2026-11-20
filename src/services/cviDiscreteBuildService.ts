@@ -15,6 +15,7 @@ import { CviBuildStepService } from './cviBuildStepService';
 import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
+import { executeExtendedClean } from '../utils/cleanUtils';
 
 interface ParsedNinjaDiagnostic {
   severity: 'error' | 'warning' | 'note';
@@ -492,22 +493,12 @@ export class CviDiscreteBuildService {
     const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
     this.output.show(true);
     let totalRemoved = 0;
+    const workspaceRoot = this.workspaces.currentWorkspace?.path ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
 
     for (const item of order) {
       const projectDir = path.dirname(item.absolutePath);
-      const buildRoot = path.join(projectDir, '.build');
-
-      this.output.appendLine(`Cleaning discrete build artifacts for ${item.name} in ${buildRoot}...`);
-
-      if (fs.existsSync(buildRoot)) {
-        try {
-          fs.rmSync(buildRoot, { recursive: true, force: true });
-          totalRemoved++;
-          this.output.appendLine(`[OK] Removed directory: ${buildRoot}`);
-        } catch (err: any) {
-          this.output.appendLine(`[X] Error removing ${buildRoot}: ${err?.message || err}`);
-        }
-      }
+      this.output.appendLine(`Cleaning discrete build artifacts for ${item.name}...`);
+      totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output);
 
       // Also remove target output if exists
       const mode = this.buildMode;

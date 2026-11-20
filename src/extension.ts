@@ -110,12 +110,73 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const debugOutputService = new CviDebugOutputService();
   context.subscriptions.push(debugOutputService);
   const resourceTracker = new CviResourceTrackerService(output);
-  const resourceTreeProvider = new CviResourceTreeProvider(resourceTracker);
+  const isExtendedDebuggingActive = (): boolean => {
+    const activeRef = workspaces.activeProjectRef;
+    if (!activeRef?.exists) {
+      return false;
+    }
+    const workspacePath = workspaces.currentWorkspace?.path;
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const scope = customConfig ? `custom:${customConfig}` : builds.buildMode;
+    const opts = parser.getNativeBuildOptions(activeRef.absolutePath, workspacePath, scope);
+    return opts.debuggingLevel === 'Extended';
+  };
+  const resourceTreeProvider = new CviResourceTreeProvider(resourceTracker, isExtendedDebuggingActive);
   const resourceTreeView = vscode.window.createTreeView('labwindowsCvi.resourceTracking', { treeDataProvider: resourceTreeProvider, showCollapseAll: true });
   const configService = new CviConfigurationService(workspaces, parser);
   const threadTracker = new CviThreadTrackerService(output);
   const threadTreeProvider = new CviThreadTreeProvider(threadTracker);
   const threadTreeView = vscode.window.createTreeView('labwindowsCvi.processThreads', { treeDataProvider: threadTreeProvider, showCollapseAll: true });
+
+  const runViewProvider: vscode.TreeDataProvider<unknown> = {
+    getTreeItem: () => ({} as vscode.TreeItem),
+    getChildren: () => []
+  };
+  context.subscriptions.push(vscode.window.registerTreeDataProvider('labwindowsCvi.runView', runViewProvider));
+
+  // Hide native "Select and Start Debug Configuration" from status bar
+  const debugSettings = vscode.workspace.getConfiguration('debug');
+  if (debugSettings.get<string>('showInStatusBar') !== 'never') {
+    void debugSettings.update('showInStatusBar', 'never', vscode.ConfigurationTarget.Workspace);
+  }
+
+  // Restore amber status bar during active debug sessions
+  let previousStatusBarColor: unknown = undefined;
+  let previousStatusBarFgColor: unknown = undefined;
+  context.subscriptions.push(
+    vscode.debug.onDidStartDebugSession((session) => {
+      if (session.type === 'cppdbg' || session.type === 'cvi') {
+        const config = vscode.workspace.getConfiguration('workbench');
+        const colors = config.get<Record<string, string>>('colorCustomizations') || {};
+        previousStatusBarColor = colors['statusBar.background'];
+        previousStatusBarFgColor = colors['statusBar.foreground'];
+        const updatedColors = {
+          ...colors,
+          'statusBar.background': '#cc6633',
+          'statusBar.foreground': '#ffffff'
+        };
+        void config.update('colorCustomizations', updatedColors, vscode.ConfigurationTarget.Workspace);
+      }
+    }),
+    vscode.debug.onDidTerminateDebugSession((session) => {
+      if (session.type === 'cppdbg' || session.type === 'cvi') {
+        const config = vscode.workspace.getConfiguration('workbench');
+        const colors = { ...(config.get<Record<string, string>>('colorCustomizations') || {}) };
+        if (previousStatusBarColor !== undefined) {
+          colors['statusBar.background'] = previousStatusBarColor as string;
+        } else {
+          delete colors['statusBar.background'];
+        }
+        if (previousStatusBarFgColor !== undefined) {
+          colors['statusBar.foreground'] = previousStatusBarFgColor as string;
+        } else {
+          delete colors['statusBar.foreground'];
+        }
+        const updated = Object.keys(colors).length > 0 ? colors : undefined;
+        void config.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
+      }
+    })
+  );
 
   const statusBarItems = [
     createStatusBarAction('$(home)', 'LabWindows/CVI home', 'labwindowsCvi.openHome', 99),
@@ -130,23 +191,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const updateResourceTrackingVisibility = (): void => {
     const hasFds = installations.hasFullDevelopmentSystemLicense();
-    const activeRef = workspaces.activeProjectRef;
-    let isExtended = false;
-    if (activeRef?.exists) {
-      const workspacePath = workspaces.currentWorkspace?.path;
-      const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-      const scope = customConfig ? `custom:${customConfig}` : builds.buildMode;
-      const opts = parser.getNativeBuildOptions(activeRef.absolutePath, workspacePath, scope);
-      isExtended = opts.debuggingLevel === 'Extended';
-    }
+    const isExtended = isExtendedDebuggingActive();
     const isAvailable = hasFds && isExtended;
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.resourceTrackingAvailable', isAvailable);
+    resourceTreeProvider.refresh();
   };
 
   const updateToolbarContexts = (): void => {
     const activeRef = workspaces.activeProjectRef;
     const targetType = activeRef?.exists ? workspaces.getProject(activeRef)?.targetType : undefined;
     const targetKey = targetType === 'Dynamic Link Library' ? 'dll' : targetType === 'Static Library' ? 'lib' : targetType === 'Executable' ? 'exe' : 'none';
+    const isDebugConfig = builds.buildMode === 'debug' || builds.buildMode === 'debug64';
+    void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isDebugConfig', isDebugConfig);
+    void vscode.commands.executeCommand('setContext', 'labwindowsCvi.activeProjectExists', Boolean(activeRef?.exists));
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.buildMode', builds.buildMode);
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.targetType', targetKey);
     updateResourceTrackingVisibility();
@@ -290,7 +347,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     register('labwindowsCvi.run', () => builds.buildAndRun()),
     register('labwindowsCvi.chooseRunAction', () => builds.chooseRunAction()),
     register('labwindowsCvi.runWithoutBuild', () => builds.runWithoutBuild()),
-    register('labwindowsCvi.debugWithVsCode', (node?: ProjectNode) => builds.debugWithVsCode(node?.ref)),
+    register('labwindowsCvi.debugWithVsCode', (node?: ProjectNode) => {
+      const isDebug = builds.buildMode === 'debug' || builds.buildMode === 'debug64';
+      if (!isDebug) {
+        vscode.window.showWarningMessage('Run and Debug is disabled in Release configurations. Switch build mode to Debug or Debug64 to debug.');
+        return false;
+      }
+      return builds.debugWithVsCode(node?.ref);
+    }),
     register('labwindowsCvi.openWorkspaceInCvi', () => builds.openWorkspaceInCvi()),
     register('labwindowsCvi.setActiveProject', (node?: ProjectNode) => workspaces.setActiveProject(node?.ref)),
     register('labwindowsCvi.buildProject', (node?: ProjectNode) => builds.build(false, node?.ref, true)),

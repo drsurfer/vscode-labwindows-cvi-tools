@@ -349,10 +349,12 @@ export class CviNinjaGenerator {
     if (!isRelease) {
       if (buildOptions.debuggingLevel === 'Extended') {
         opts.push('-cvi-debugging=extended');
-      } else if (buildOptions.debuggingLevel === 'Standard' || !buildOptions.debuggingLevel) {
+      } else if (buildOptions.debuggingLevel === 'None' || buildOptions.debuggingLevel === 'No run-time checking') {
+        opts.push('-cvi-debugging=nortc');
+      } else {
         opts.push('-cvi-debugging=standard');
       }
-      if (buildOptions.detectUninitializedLocalsRuntime && buildOptions.debuggingLevel !== 'None') {
+      if (buildOptions.detectUninitializedLocalsRuntime && buildOptions.debuggingLevel !== 'None' && buildOptions.debuggingLevel !== 'No run-time checking') {
         opts.push('-Wuninitialized-runtime');
       }
       if (buildOptions.profiling === 'Function Profiling') {
@@ -501,7 +503,7 @@ export class CviNinjaGenerator {
 
     const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`, '-timestamp'];
     const buildOptions = this.getEffectiveBuildOptions(options);
-    const isDebugging = !isRelease && buildOptions.debuggingLevel !== 'None';
+    const isDebugging = !isRelease;
 
     if (isDll) {
       const intermediateLib = path.join(outputDir, `${path.basename(intermediateTarget, path.extname(intermediateTarget))}.lib`);
@@ -509,7 +511,13 @@ export class CviNinjaGenerator {
     }
 
     if (isDebugging) {
-      lines.push('-debug:2');
+      let debugFlag = '-debug:2';
+      if (buildOptions.debuggingLevel === 'Extended') {
+        debugFlag = '-debug:3';
+      } else if (buildOptions.debuggingLevel === 'None' || buildOptions.debuggingLevel === 'No run-time checking') {
+        debugFlag = '-debug:1';
+      }
+      lines.push(debugFlag);
       lines.push(`-project:${projectRef.absolutePath}`);
     }
 
