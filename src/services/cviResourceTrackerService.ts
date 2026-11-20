@@ -25,9 +25,13 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private isPendingErrorFatal = false;
   private pendingErrorMessage = '';
 
+  private readonly trace: vscode.OutputChannel;
+
   constructor(
-    private readonly output: vscode.OutputChannel
+    private readonly output: vscode.OutputChannel,
+    traceOutput?: vscode.OutputChannel
   ) {
+    this.trace = traceOutput ?? output;
     this.registerDebugLifecycle();
   }
 
@@ -87,7 +91,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
           }
         };
 
-        this.output.appendLine(`[CVI Resources] Debug session started: ${session.name}. Resource tracker initialized.`);
+        this.trace.appendLine(`[CVI Resources] Debug session started: ${session.name}. Resource tracker initialized.`);
         this._onDidChangeData.fire();
       })
     );
@@ -187,7 +191,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 this.hasPendingRuntimeError = false;
                 this.clearRuntimeErrorDecoration();
                 this.sessionExitedNaturally = true;
-                this.output.appendLine(`[CVI Resources] Target process exited naturally (code: ${message.body?.exitCode ?? 0}).`);
+                this.trace.appendLine(`[CVI Resources] Target process exited naturally (code: ${message.body?.exitCode ?? 0}).`);
                 return;
               }
 
@@ -205,7 +209,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 if (autoRefresh) {
                   if (reason === 'breakpoint' || reason === 'pause' || reason === 'entry') {
                     this.cancelDebouncedRefresh();
-                    this.output.appendLine(`[CVI Resources] Target stopped at ${reason}. Querying live resources...`);
+                    this.trace.appendLine(`[CVI Resources] Target stopped at ${reason}. Querying live resources...`);
                     void this.refreshFromSession(session);
                   } else if (reason === 'step') {
                     this.scheduleDebouncedRefresh(session);
@@ -315,15 +319,15 @@ export class CviResourceTrackerService implements vscode.Disposable {
 
         // Check if GDB reported an error or abandoned execution
         if (/abandoned|stopped in another thread|Critical error|SIGTRAP|exception|0xc0000374/i.test(resStr)) {
-          this.output.appendLine('[CVI Resources] ⚠️ Live resource query was safely abandoned by GDB to protect process memory.');
+          this.trace.appendLine('[CVI Resources] ⚠️ Live resource query was safely abandoned by GDB to protect process memory.');
         } else if (fs.existsSync(this.dumpFilePath)) {
           const stat = fs.statSync(this.dumpFilePath);
-          this.output.appendLine(`[CVI Resources] Dump file generated: ${this.dumpFilePath} (${stat.size} bytes).`);
+          this.trace.appendLine(`[CVI Resources] Dump file generated: ${this.dumpFilePath} (${stat.size} bytes).`);
           dumpSuccess = true;
         }
       } catch (err: any) {
         const msg = err?.message || String(err);
-        this.output.appendLine(`[CVI Resources] Dump command failed: ${msg}`);
+        this.trace.appendLine(`[CVI Resources] Dump command failed: ${msg}`);
       }
 
       // 3. Read dump file if generated
@@ -358,12 +362,12 @@ export class CviResourceTrackerService implements vscode.Disposable {
         parsed.sessionId = targetSession.id;
         parsed.isActiveSession = true;
         this.currentSnapshot = parsed;
-        this.output.appendLine(`[CVI Resources] Parsed ${parsed.items.length} active resource allocations (${formatBytes(parsed.totalBytes)}).`);
+        this.trace.appendLine(`[CVI Resources] Parsed ${parsed.items.length} active resource allocations (${formatBytes(parsed.totalBytes)}).`);
       } else if (!dumpSuccess) {
-        this.output.appendLine('[CVI Resources] Note: Live resource snapshot not generated (inferior call skipped or unavailable). Full leak analysis is performed upon program exit.');
+        this.trace.appendLine('[CVI Resources] Note: Live resource snapshot not generated (inferior call skipped or unavailable). Full leak analysis is performed upon program exit.');
       }
     } catch (error) {
-      this.output.appendLine(`[CVI Resources] Error querying resource tracker: ${error}`);
+      this.trace.appendLine(`[CVI Resources] Error querying resource tracker: ${error}`);
     } finally {
       this.isRefreshing = false;
       this._onDidChangeData.fire();
@@ -375,7 +379,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
    */
   private finalizeSession(): void {
     if (this.sessionAbortedByUser || !this.sessionExitedNaturally) {
-      this.output.appendLine('[CVI Resources] Execution was stopped or aborted manually. Leak notification popup suppressed.');
+      this.trace.appendLine('[CVI Resources] Execution was stopped or aborted manually. Leak notification popup suppressed.');
       this.lastSessionLeaks = {
         timestamp: new Date(),
         isActiveSession: false,
@@ -444,11 +448,11 @@ export class CviResourceTrackerService implements vscode.Disposable {
           items: leakedItems
         };
 
-        this.output.appendLine(`[CVI Resources] ⚠️ Program terminated with ${leakedItems.length} unreleased resources (${formatBytes(this.lastSessionLeaks.totalBytes)}).`);
+        this.trace.appendLine(`[CVI Resources] ⚠️ Program terminated with ${leakedItems.length} unreleased resources (${formatBytes(this.lastSessionLeaks.totalBytes)}).`);
         for (const item of leakedItems) {
           const varStr = item.variableName ? ` [${item.variableName}]` : '';
           const loc = item.sourceFile ? ` at ${path.basename(item.sourceFile)}:${item.lineNumber ?? 0}` : '';
-          this.output.appendLine(`  - [${item.typeLabel}] ${item.id}${varStr}${loc} (${formatBytes(item.sizeBytes)})`);
+          this.trace.appendLine(`  - [${item.typeLabel}] ${item.id}${varStr}${loc} (${formatBytes(item.sizeBytes)})`);
         }
 
         const notify = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.notifyOnLeaks', true);
@@ -480,7 +484,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
             otherCount: 0
           }
         };
-        this.output.appendLine('[CVI Resources] ✅ Program terminated cleanly. No resource leaks detected.');
+        this.trace.appendLine('[CVI Resources] ✅ Program terminated cleanly. No resource leaks detected.');
       }
     } else {
       // Normal termination without leaks or session aborted by user
@@ -501,9 +505,9 @@ export class CviResourceTrackerService implements vscode.Disposable {
         }
       };
       if (this.sessionExitedNaturally) {
-        this.output.appendLine('[CVI Resources] ✅ Program terminated cleanly. No resource leaks detected.');
+        this.trace.appendLine('[CVI Resources] ✅ Program terminated cleanly. No resource leaks detected.');
       } else {
-        this.output.appendLine('[CVI Resources] Debug session ended.');
+        this.trace.appendLine('[CVI Resources] Debug session ended.');
       }
     }
 
@@ -589,7 +593,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         }
       }
     } catch (err) {
-      this.output.appendLine(`[CVI Runtime] Could not determine offending line: ${String(err)}`);
+      this.trace.appendLine(`[CVI Runtime] Could not determine offending line: ${String(err)}`);
     }
   }
 
@@ -633,9 +637,9 @@ export class CviResourceTrackerService implements vscode.Disposable {
         }
       ]);
       editor.revealRange(lineRange, vscode.TextEditorRevealType.InCenter);
-      this.output.appendLine(`[CVI Runtime] Highlighted offending source line: ${path.basename(filePath)}:${lineNumber}`);
+      this.trace.appendLine(`[CVI Runtime] Highlighted offending source line: ${path.basename(filePath)}:${lineNumber}`);
     } catch (err) {
-      this.output.appendLine(`[CVI Runtime] Error opening document for error line highlight: ${String(err)}`);
+      this.trace.appendLine(`[CVI Runtime] Error opening document for error line highlight: ${String(err)}`);
     }
   }
 

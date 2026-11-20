@@ -44,6 +44,36 @@ interface CviToolRunResult {
   diagnostics: ParsedCviDiagnostic[];
 }
 
+export function formatConfigurationLabel(mode: string, customConfig?: string): string {
+  const trimmed = customConfig?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  switch (mode) {
+    case 'debug':
+      return 'Debug x86';
+    case 'release':
+      return 'Release x86';
+    case 'debug64':
+      return 'Debug x64';
+    case 'release64':
+      return 'Release x64';
+    default:
+      return mode;
+  }
+}
+
+export function formatCviDiagnosticConcise(diagnostic: ParsedCviDiagnostic): string {
+  if (diagnostic.rawLine && /line\s+\d+/i.test(diagnostic.rawLine)) {
+    return diagnostic.rawLine.trim();
+  }
+  const fileStr = diagnostic.file ? `"${diagnostic.file}"` : '<unknown>';
+  const lineStr = diagnostic.line !== undefined ? `, line ${diagnostic.line}` : '';
+  const colStr = diagnostic.column !== undefined ? `, column ${diagnostic.column}` : '';
+  const sevStr = diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warning' : 'note';
+  return `${fileStr}${lineStr}${colStr}: ${sevStr}: ${diagnostic.message}`;
+}
+
 interface CviBuildReport {
   label: string;
   startedAt: Date;
@@ -55,6 +85,9 @@ interface CviBuildReport {
   failedAt?: string;
   projectTotal: number;
   projectBuilt: number;
+  isLegacy?: boolean;
+  projectName?: string;
+  configLabel?: string;
 }
 
 export class CviBuildService {
@@ -316,18 +349,20 @@ export class CviBuildService {
     progress?: vscode.Progress<{ message?: string; increment?: number }>,
     singleProjectOnly = false
   ): Promise<boolean> {
-    const report = this.beginOutput(`${rebuild ? 'Rebuild' : 'Build'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`);
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const configLabel = formatConfigurationLabel(this.buildMode, customConfig);
+    const report = this.beginOutput(`${rebuild ? 'Rebuild' : 'Build'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`, true, ref.name, configLabel, 'Build Status');
     let success = false;
     let failedAt = '';
     try {
       const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
       report.projectTotal = order.length;
 
-      this.appendSection('BUILD ORDER');
+      this.appendSection('BUILD ORDER', this.traceOutput);
       for (const item of order) {
-        this.output.appendLine(`  ${item.name}`);
+        this.traceOutput.appendLine(`  ${item.name}`);
       }
-      this.output.appendLine('');
+      this.traceOutput.appendLine('');
       this.traceOutput.appendLine(`[CVI] Build order: ${order.map((item) => item.name).join(' -> ')}`);
       this.traceOutput.appendLine('');
 
@@ -350,7 +385,7 @@ export class CviBuildService {
             if (result.convertedPaths.length > 0) {
               msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
             }
-            this.output.appendLine(`[CVI] Auto libraries sync (${item.name} - ${this.buildMode}): ${msgParts.join(' | ')}`);
+            this.traceOutput.appendLine(`[CVI] Auto libraries sync (${item.name} - ${this.buildMode}): ${msgParts.join(' | ')}`);
           }
         }
         if (anyChanged) {
@@ -360,7 +395,7 @@ export class CviBuildService {
 
       for (let i = 0; i < order.length; i++) {
         if (this._abortRequested) {
-          this.output.appendLine('\nBuild cancelled.');
+          this.traceOutput.appendLine('\nBuild cancelled.');
           vscode.window.showInformationMessage('Build cancelled.');
           return false;
         }
@@ -387,32 +422,32 @@ export class CviBuildService {
           targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
         });
 
-        this.appendSection('PROJECT / TOOLCHAIN');
-        this.output.appendLine(`  Project   : ${item.name}`);
-        this.output.appendLine(`  Project   : ${item.absolutePath}`);
-        this.output.appendLine(`  Config    : ${effective.displayLabel}`);
-        this.output.appendLine(`  Target    : ${normTarget}`);
-        this.output.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
-        this.output.appendLine(`  Compiler  : ${installation.compileExe}`);
-        this.output.appendLine(`  Sources   : ${project ? countCompiledSources(project.files) : 0}`);
-        this.output.appendLine(`  Actions   : ${nativeBuildActions ? 'native CVI .prj actions executed by compile.exe' : `extension-managed (Custom: ${settings.customBuildActions.length}, Pre: ${settings.preBuildActions.length}, Post: ${settings.postBuildActions.length})`}`);
-        this.output.appendLine('');
+        this.appendSection('PROJECT / TOOLCHAIN', this.traceOutput);
+        this.traceOutput.appendLine(`  Project   : ${item.name}`);
+        this.traceOutput.appendLine(`  Project   : ${item.absolutePath}`);
+        this.traceOutput.appendLine(`  Config    : ${effective.displayLabel}`);
+        this.traceOutput.appendLine(`  Target    : ${normTarget}`);
+        this.traceOutput.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
+        this.traceOutput.appendLine(`  Compiler  : ${installation.compileExe}`);
+        this.traceOutput.appendLine(`  Sources   : ${project ? countCompiledSources(project.files) : 0}`);
+        this.traceOutput.appendLine(`  Actions   : ${nativeBuildActions ? 'native CVI .prj actions executed by compile.exe' : `extension-managed (Custom: ${settings.customBuildActions.length}, Pre: ${settings.preBuildActions.length}, Post: ${settings.postBuildActions.length})`}`);
+        this.traceOutput.appendLine('');
 
         // In Rebuild mode, clean MUST occur strictly BEFORE any build steps
         if (rebuild) {
-          this.output.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+          this.traceOutput.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
           if (fs.existsSync(outputDir)) {
             try {
               fs.rmSync(outputDir, { recursive: true, force: true });
-              this.output.appendLine(`  [OK] Cleaned ${outputDir}`);
+              this.traceOutput.appendLine(`  [OK] Cleaned ${outputDir}`);
             } catch (err: any) {
-              this.output.appendLine(`  [!] Warning removing ${outputDir}: ${err?.message || err}`);
+              this.traceOutput.appendLine(`  [!] Warning removing ${outputDir}: ${err?.message || err}`);
             }
           }
           if (fs.existsSync(normTarget)) {
             try {
               fs.rmSync(normTarget, { force: true });
-              this.output.appendLine(`  [OK] Cleaned target: ${normTarget}`);
+              this.traceOutput.appendLine(`  [OK] Cleaned target: ${normTarget}`);
             } catch { /* ignored */ }
           }
           if (project?.targetType === 'Static Library') {
@@ -423,25 +458,25 @@ export class CviBuildService {
             const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
             const msvcTarget = path.join(msvcDir, canonicalName);
             const auxTarget = path.join(msvcDir, rootFileName);
-            try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.output.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
+            try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.traceOutput.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
             try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
           }
         }
 
         if (nativeBuildActions) {
-          this.output.appendLine(`[CVI] Native CVI build steps detected for ${item.name}; compile.exe will execute the .prj pre-build, custom and post-build actions.`);
-          this.output.appendLine('');
+          this.traceOutput.appendLine(`[CVI] Native CVI build steps detected for ${item.name}; compile.exe will execute the .prj pre-build, custom and post-build actions.`);
+          this.traceOutput.appendLine('');
         } else {
           if (settings.customBuildActions.length > 0) {
             const customOk = await this.buildStepService.executeStep({
               stepType: 'custom',
               actions: settings.customBuildActions,
               context: macroContext,
-              outputChannel: this.output,
+              outputChannel: this.traceOutput,
               outputDir
             });
             if (this._abortRequested) {
-              this.output.appendLine('\nBuild cancelled.');
+              this.traceOutput.appendLine('\nBuild cancelled.');
               vscode.window.showInformationMessage('Build cancelled.');
               return false;
             }
@@ -456,11 +491,11 @@ export class CviBuildService {
               stepType: 'pre',
               actions: settings.preBuildActions,
               context: macroContext,
-              outputChannel: this.output,
+              outputChannel: this.traceOutput,
               outputDir
             });
             if (this._abortRequested) {
-              this.output.appendLine('\nBuild cancelled.');
+              this.traceOutput.appendLine('\nBuild cancelled.');
               vscode.window.showInformationMessage('Build cancelled.');
               return false;
             }
@@ -475,7 +510,7 @@ export class CviBuildService {
         const args: string[] = [item.absolutePath, ...compilerArgs];
         const result = await this.runCviCompile(installation.compileExe!, args, cwd, `${rebuild ? 'Rebuild' : 'Build'} ${item.name} (${effective.displayLabel})`);
         if (this._abortRequested) {
-          this.output.appendLine('\nBuild cancelled.');
+          this.traceOutput.appendLine('\nBuild cancelled.');
           vscode.window.showInformationMessage('Build cancelled.');
           return false;
         }
@@ -509,9 +544,9 @@ export class CviBuildService {
                 try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
               }
             }
-            this.output.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
+            this.traceOutput.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
           } catch (err: any) {
-            this.output.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
+            this.traceOutput.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
           }
         }
 
@@ -520,11 +555,11 @@ export class CviBuildService {
             stepType: 'post',
             actions: settings.postBuildActions,
             context: macroContext,
-            outputChannel: this.output,
+            outputChannel: this.traceOutput,
             outputDir
           });
           if (this._abortRequested) {
-            this.output.appendLine('\nBuild cancelled.');
+            this.traceOutput.appendLine('\nBuild cancelled.');
             vscode.window.showInformationMessage('Build cancelled.');
             return false;
           }
@@ -574,7 +609,9 @@ export class CviBuildService {
           cancellable: false
         },
         async () => {
-          const report = this.beginOutput(`Clean ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`);
+          const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+          const configLabel = formatConfigurationLabel(this.buildMode, customConfig);
+          const report = this.beginOutput(`Clean ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`, true, ref.name, configLabel, 'Clean Status');
           let success = true;
           let totalRemoved = 0;
           const workspaceRoot = this.workspaces.currentWorkspace?.path ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
@@ -582,7 +619,7 @@ export class CviBuildService {
             for (const item of order) {
               const project = this.workspaces.getProject(item);
               const projectDir = path.dirname(item.absolutePath);
-              totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output);
+              totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.traceOutput);
               const effective = this.resolveProjectEffectiveBuildConfig(item, ref);
               const target = this.parser.getTargetPath(item.absolutePath, effective.customName || effective.mode);
               const candidates = new Set<string>();
@@ -595,11 +632,11 @@ export class CviBuildService {
                 }
               }
 
-              this.appendSection(`CLEAN GENERATED TARGET — ${item.name}`);
-              this.output.appendLine(`  Project   : ${item.name}`);
-              this.output.appendLine(`  Target    : ${target ? normalizeRuntimePath(target) : '<not resolved from .prj>'}`);
-              this.output.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
-              this.output.appendLine('');
+              this.appendSection(`CLEAN GENERATED TARGET — ${item.name}`, this.traceOutput);
+              this.traceOutput.appendLine(`  Project   : ${item.name}`);
+              this.traceOutput.appendLine(`  Target    : ${target ? normalizeRuntimePath(target) : '<not resolved from .prj>'}`);
+              this.traceOutput.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
+              this.traceOutput.appendLine('');
 
               for (const candidate of candidates) {
                 if (!fs.existsSync(candidate)) {
@@ -607,18 +644,18 @@ export class CviBuildService {
                 }
                 try {
                   fs.rmSync(candidate, { force: true });
-                  this.output.appendLine(`  [OK] Deleted: ${candidate}`);
+                  this.traceOutput.appendLine(`  [OK] Deleted: ${candidate}`);
                   totalRemoved += 1;
                 } catch (error) {
                   success = false;
                   const message = error instanceof Error ? error.message : String(error);
-                  this.output.appendLine(`  [X] Unable to delete ${candidate}: ${message}`);
+                  this.traceOutput.appendLine(`  [X] Unable to delete ${candidate}: ${message}`);
                   this.recordSyntheticFailure(`Clean ${item.name}`, `Unable to delete ${candidate}: ${message}`);
                 }
               }
             }
             if (totalRemoved === 0) {
-              this.output.appendLine('  No generated target file was found. Source files and referenced libraries were not modified.');
+              this.traceOutput.appendLine('  No generated target file was found. Source files and referenced libraries were not modified.');
             }
             vscode.window.showInformationMessage(`Clean completed: ${totalRemoved} generated file(s) removed.`);
           } finally {
@@ -830,16 +867,18 @@ export class CviBuildService {
           cancellable: false
         },
         async () => {
-          const report = this.beginOutput(`Compile ${baseName}`);
+          const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+          const configLabel = formatConfigurationLabel(this.buildMode, customConfig);
+          const report = this.beginOutput(`Compile ${baseName}`, true, baseName, configLabel, 'Build Status');
           let success = false;
           try {
             const { args: compilerArgs, effective } = this.compilerArgumentsForProject(ref, false, ref);
-            this.appendSection('SOURCE / TOOLCHAIN');
-            this.output.appendLine(`  Source    : ${filePath}`);
-            this.output.appendLine(`  Project   : ${ref.absolutePath}`);
-            this.output.appendLine(`  Config    : ${effective.displayLabel}`);
-            this.output.appendLine(`  Compiler  : ${installation.compileExe}`);
-            this.output.appendLine('');
+            this.appendSection('SOURCE / TOOLCHAIN', this.traceOutput);
+            this.traceOutput.appendLine(`  Source    : ${filePath}`);
+            this.traceOutput.appendLine(`  Project   : ${ref.absolutePath}`);
+            this.traceOutput.appendLine(`  Config    : ${effective.displayLabel}`);
+            this.traceOutput.appendLine(`  Compiler  : ${installation.compileExe}`);
+            this.traceOutput.appendLine('');
 
             const args = [filePath, ref.absolutePath, ...compilerArgs];
             const result = await this.runCviCompile(installation.compileExe!, args, path.dirname(ref.absolutePath), `Compile ${baseName} (${effective.displayLabel})`);
@@ -1279,7 +1318,13 @@ end
     await this.openInCvi(panelPath, this.workspaces.currentWorkspace, true);
   }
 
-  private beginOutput(label: string): CviBuildReport {
+  private beginOutput(
+    label: string,
+    isLegacy = false,
+    projectName?: string,
+    configLabel?: string,
+    headerVerb = 'Build Status'
+  ): CviBuildReport {
     const report: CviBuildReport = {
       label,
       startedAt: new Date(),
@@ -1289,7 +1334,10 @@ end
       warnings: [],
       notes: [],
       projectTotal: 0,
-      projectBuilt: 0
+      projectBuilt: 0,
+      isLegacy,
+      projectName,
+      configLabel
     };
     this.currentReport = report;
     this.diagnostics.clear();
@@ -1297,24 +1345,42 @@ end
     this.traceOutput.clear();
     this.output.show(true);
 
-    const detail = this.logDetail();
-    this.output.appendLine('='.repeat(80));
-    this.output.appendLine(` CVI BUILD  |  ${label}`);
-    this.output.appendLine('='.repeat(80));
-    this.output.appendLine(`  Mode      : ${this.buildMode}`);
-    this.output.appendLine(`  Started   : ${formatDateTime(report.startedAt)}`);
-    this.output.appendLine(`  Log detail: ${detail}`);
-    this.output.appendLine('');
-    this.output.appendLine('  Full compile.exe commands, CVI log files and raw tool output are available in:');
-    this.output.appendLine('  Output -> LabWindows/CVI Build Trace');
-    this.output.appendLine('');
+    if (isLegacy) {
+      const targetLabel = projectName ? `${projectName}` : label;
+      const effectiveConfig = configLabel || formatConfigurationLabel(this.buildMode);
+      this.output.appendLine(`${headerVerb} (${targetLabel}, ${effectiveConfig})`);
 
-    this.traceOutput.appendLine('='.repeat(80));
-    this.traceOutput.appendLine(` CVI BUILD TRACE  |  ${label}`);
-    this.traceOutput.appendLine('='.repeat(80));
-    this.traceOutput.appendLine(`Mode    : ${this.buildMode}`);
-    this.traceOutput.appendLine(`Started : ${formatDateTime(report.startedAt)}`);
-    this.traceOutput.appendLine('');
+      const detail = this.logDetail();
+      this.traceOutput.appendLine('='.repeat(80));
+      this.traceOutput.appendLine(` CVI BUILD (LEGACY) |  ${label}`);
+      this.traceOutput.appendLine('='.repeat(80));
+      this.traceOutput.appendLine(`  Target    : ${targetLabel}`);
+      this.traceOutput.appendLine(`  Config    : ${effectiveConfig}`);
+      this.traceOutput.appendLine(`  Mode      : ${this.buildMode}`);
+      this.traceOutput.appendLine(`  Started   : ${formatDateTime(report.startedAt)}`);
+      this.traceOutput.appendLine(`  Log detail: ${detail}`);
+      this.traceOutput.appendLine('='.repeat(80));
+      this.traceOutput.appendLine('');
+    } else {
+      const detail = this.logDetail();
+      this.output.appendLine('='.repeat(80));
+      this.output.appendLine(` CVI BUILD  |  ${label}`);
+      this.output.appendLine('='.repeat(80));
+      this.output.appendLine(`  Mode      : ${this.buildMode}`);
+      this.output.appendLine(`  Started   : ${formatDateTime(report.startedAt)}`);
+      this.output.appendLine(`  Log detail: ${detail}`);
+      this.output.appendLine('');
+      this.output.appendLine('  Full compile.exe commands, CVI log files and raw tool output are available in:');
+      this.output.appendLine('  Output -> LabWindows/CVI Build Trace');
+      this.output.appendLine('');
+
+      this.traceOutput.appendLine('='.repeat(80));
+      this.traceOutput.appendLine(` CVI BUILD TRACE  |  ${label}`);
+      this.traceOutput.appendLine('='.repeat(80));
+      this.traceOutput.appendLine(`Mode    : ${this.buildMode}`);
+      this.traceOutput.appendLine(`Started : ${formatDateTime(report.startedAt)}`);
+      this.traceOutput.appendLine('');
+    }
     return report;
   }
 
@@ -1327,6 +1393,44 @@ end
       return;
     }
     const durationMs = Date.now() - report.startedMs;
+
+    if (report.isLegacy) {
+      // In Legacy mode (compile.exe):
+      // Emit diagnostics between header and final status only if there are error/warning messages:
+      const diagnostics = [...report.errors, ...report.warnings];
+      for (const diag of diagnostics) {
+        this.output.appendLine(formatCviDiagnosticConcise(diag));
+      }
+      this.output.appendLine(success ? 'Success' : 'Failure');
+
+      // Trace output receives all execution details:
+      this.traceOutput.appendLine('');
+      this.traceOutput.appendLine('='.repeat(80));
+      this.traceOutput.appendLine(success ? ' BUILD TRACE ENDED: SUCCESS' : ' BUILD TRACE ENDED: FAILURE');
+      this.traceOutput.appendLine(`  Duration   : ${formatDuration(durationMs)}`);
+      this.traceOutput.appendLine(`  Tool runs  : ${report.toolRuns}`);
+      if (report.projectTotal > 0) {
+        this.traceOutput.appendLine(`  Projects   : ${report.projectBuilt}/${report.projectTotal}`);
+      }
+      this.traceOutput.appendLine(`  Errors     : ${report.errors.length}`);
+      this.traceOutput.appendLine(`  Warnings   : ${report.warnings.length}`);
+      if (!success) {
+        const firstError = report.errors[0];
+        this.traceOutput.appendLine(`  Failed at  : ${failedAt || report.failedAt || 'unknown step'}`);
+        if (firstError) {
+          this.traceOutput.appendLine('  First error:');
+          const location = formatDiagnosticLocation(firstError);
+          if (location) {
+            this.traceOutput.appendLine(`      ${location}`);
+          }
+          this.traceOutput.appendLine(`      ${firstError.message}`);
+        }
+      }
+      this.traceOutput.appendLine('='.repeat(80));
+      this.currentReport = undefined;
+      return;
+    }
+
     this.output.appendLine('');
     this.output.appendLine('='.repeat(80));
     this.output.appendLine(success ? ' BUILD SUCCEEDED' : ' BUILD FAILED');
@@ -1365,9 +1469,9 @@ end
     this.currentReport = undefined;
   }
 
-  private appendSection(title: string): void {
+  private appendSection(title: string, targetOutput: vscode.OutputChannel = this.output): void {
     const line = `--- ${title} ${'-'.repeat(Math.max(1, 76 - title.length))}`;
-    this.output.appendLine(line);
+    targetOutput.appendLine(line);
   }
 
   private logDetail(): CviBuildLogDetail {
@@ -1594,25 +1698,28 @@ end
     this.traceOutput.appendLine(`Duration : ${formatDuration(result.durationMs)}`);
     this.traceOutput.appendLine('');
 
+    const isLegacy = Boolean(report?.isLegacy);
+    const targetChannel = isLegacy ? this.traceOutput : this.output;
+
     const status = result.success ? '[OK]' : '[X]';
     const detail = result.code !== 0 && result.code !== null ? `exit code ${result.code}, ${formatDuration(result.durationMs)}` : formatDuration(result.durationMs);
     const line = `  ${status} ${label}${result.success ? '' : ' FAILED'} (${detail})`;
     if (!result.success || this.logDetail() !== 'compact') {
-      this.output.appendLine(line);
+      targetChannel.appendLine(line);
     }
 
     if (this.logDetail() === 'verbose') {
       const raw = [result.stdout, result.stderr, result.logText].filter(Boolean).join('\n').trimEnd();
       if (raw.length > 0) {
-        this.output.appendLine('      Raw output:');
-        this.output.appendLine(indentBlock(raw, '      '));
+        targetChannel.appendLine('      Raw output:');
+        targetChannel.appendLine(indentBlock(raw, '      '));
       }
     }
 
     if (!result.success) {
-      this.renderDiagnostics(result.diagnostics, result.stdout, result.stderr, result.logText);
+      this.renderDiagnostics(result.diagnostics, result.stdout, result.stderr, result.logText, targetChannel);
     } else if (result.diagnostics.some((item) => item.severity === 'warning') && this.logDetail() !== 'compact') {
-      this.renderDiagnostics(result.diagnostics.filter((item) => item.severity === 'warning'), result.stdout, result.stderr, result.logText);
+      this.renderDiagnostics(result.diagnostics.filter((item) => item.severity === 'warning'), result.stdout, result.stderr, result.logText, targetChannel);
     }
   }
 
@@ -1634,44 +1741,50 @@ end
     }
   }
 
-  private renderDiagnostics(diagnostics: ParsedCviDiagnostic[], stdout: string, stderr: string, logText: string): void {
+  private renderDiagnostics(
+    diagnostics: ParsedCviDiagnostic[],
+    stdout: string,
+    stderr: string,
+    logText: string,
+    targetOutput: vscode.OutputChannel = this.output
+  ): void {
     const errors = diagnostics.filter((item) => item.severity === 'error');
     const warnings = diagnostics.filter((item) => item.severity === 'warning');
     const relevant = [...errors, ...warnings];
     if (relevant.length === 0) {
       const raw = [stdout, stderr, logText].filter(Boolean).join('\n').trim();
       if (raw.length > 0) {
-        this.output.appendLine('  ------------------------------------------------------------------------------');
-        this.output.appendLine('  Raw tool output excerpt:');
-        this.output.appendLine(indentBlock(raw.split(/\r?\n/).slice(0, 24).join('\n'), '      '));
+        targetOutput.appendLine('  ------------------------------------------------------------------------------');
+        targetOutput.appendLine('  Raw tool output excerpt:');
+        targetOutput.appendLine(indentBlock(raw.split(/\r?\n/).slice(0, 24).join('\n'), '      '));
       }
-      this.output.appendLine('');
+      targetOutput.appendLine('');
       return;
     }
 
-    this.output.appendLine('  ------------------------------------------------------------------------------');
+    targetOutput.appendLine('  ------------------------------------------------------------------------------');
     relevant.forEach((diagnostic, index) => {
       const tag = diagnostic.severity === 'warning' ? 'WARNING' : 'ERROR';
-      this.output.appendLine(`  [X] ${tag} ${index + 1}/${relevant.length}`);
+      targetOutput.appendLine(`  [X] ${tag} ${index + 1}/${relevant.length}`);
       const location = formatDiagnosticLocation(diagnostic);
       if (location) {
-        this.output.appendLine(`      Location : ${location}`);
+        targetOutput.appendLine(`      Location : ${location}`);
       }
       if (diagnostic.code) {
-        this.output.appendLine(`      Code     : ${diagnostic.code}`);
+        targetOutput.appendLine(`      Code     : ${diagnostic.code}`);
       }
-      this.output.appendLine(`      Message  : ${diagnostic.message}`);
+      targetOutput.appendLine(`      Message  : ${diagnostic.message}`);
       if (diagnostic.sourceLine) {
-        this.output.appendLine(`      Source   : ${diagnostic.sourceLine.trim()}`);
+        targetOutput.appendLine(`      Source   : ${diagnostic.sourceLine.trim()}`);
       }
       if (diagnostic.hint) {
-        this.output.appendLine('      Hint     : ' + diagnostic.hint.replace(/\n/g, '\n                 '));
+        targetOutput.appendLine('      Hint     : ' + diagnostic.hint.replace(/\n/g, '\n                 '));
       }
-      this.output.appendLine('');
+      targetOutput.appendLine('');
     });
-    this.output.appendLine('  Full command, complete CVI log path and unfiltered output:');
-    this.output.appendLine('  Output -> LabWindows/CVI Build Trace');
-    this.output.appendLine('');
+    targetOutput.appendLine('  Full command, complete CVI log path and unfiltered output:');
+    targetOutput.appendLine('  Output -> LabWindows/CVI Build Trace');
+    targetOutput.appendLine('');
   }
 
   private publishCurrentDiagnostics(report: CviBuildReport): void {

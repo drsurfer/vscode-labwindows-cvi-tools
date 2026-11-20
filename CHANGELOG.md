@@ -2,6 +2,31 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.50] - 2026-11-20
+
+### Added & Improved
+- **Build Output Logging Refactor**:
+  - **Legacy Build (`compile.exe`)**:
+    - Primary `"LabWindows/CVI"` output channel now matches the concise NI LabWindows/CVI IDE format:
+      - Emits a single header line: `Build Status (<projectName>.prj, <configuration>)` (e.g., `Build Status (Test.prj, Debug x86)`).
+      - Directly outputs the final status line (`Success` / `Failure`) if no compilation errors/warnings occur.
+      - Emits concise compiler error/warning diagnostic lines between header and final status only when diagnostics are present.
+      - Strips all intermediate logging noise from the primary channel: banners, mode, timestamp, log detail, `BUILD ORDER`, `PROJECT / TOOLCHAIN` key-value pairs, clean notes, and raw outputs.
+    - Full diagnostic breakdown, environment context, banners, raw tool stdout/stderr, and retained CVI log paths are routed strictly to `"LabWindows/CVI Build Trace"`.
+  - **Ninja / Clang Build**:
+    - Retains full compiler and linker diagnostic output (Clang messages, warnings, errors, and Ninja progress lines `[x/y] ...`) in the primary build output so build errors remain immediately visible.
+    - Routes low-level execution trace logs and DWARF symbol injection notices strictly to `"LabWindows/CVI Build Trace"`.
+  - **Trace Channel Separation for Diagnostics & Debug Services**:
+    - Redirected all `[GDB Debug]` DWARF and runtime unwinding FDE patching logs from `CviGdbDebugService` exclusively to `"LabWindows/CVI Build Trace"`.
+    - Redirected all `[CVI Resources]` snapshots, allocation counts, memory dump, and leak analysis logs from `CviResourceTrackerService` exclusively to `"LabWindows/CVI Build Trace"`.
+- **"Run and Debug" Sidebar Clean-Up**:
+  - Eliminated duplicated "Run" and "Run and Debug" sections and buttons caused by overlapping `viewsWelcome` contributions.
+  - Removed default placeholder texts (such as `"To customize Run and Debug create a launch.json file"`).
+  - Configured a single **Debug** button in the top Run card of the Run & Debug view container.
+  - Bound the Debug button enablement and debug configuration provider dynamically to the active configuration:
+    - Enabled only in **Debug** configurations (`debug`, `debug64`).
+    - Programmatically disabled in **Release** configurations (`release`, `release64`), returning empty dynamic configurations and preventing debug session launch with an informative notification.
+
 ## [0.0.49] - 2026-11-20
 
 ### Added & Improved

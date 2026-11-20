@@ -401,7 +401,7 @@ export class CviDiscreteBuildService {
           await this.gdbService.enableDwarfSymbols(intermediateTarget);
         }
         if (fs.existsSync(normTarget)) {
-          this.output.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
+          this.traceOutput.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
           await this.gdbService.enableDwarfSymbols(normTarget);
         }
       }

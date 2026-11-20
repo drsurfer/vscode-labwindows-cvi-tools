@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.49",
+  "version": "0.0.50",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -103,12 +103,7 @@
       },
       {
         "view": "labwindowsCvi.runView",
-        "contents": "[Run and Debug](command:labwindowsCvi.debugWithVsCode)",
-        "enablement": "labwindowsCvi.isDebugConfig"
-      },
-      {
-        "view": "debug",
-        "contents": "[Run and Debug](command:labwindowsCvi.debugWithVsCode)",
+        "contents": "[Debug](command:labwindowsCvi.debugWithVsCode)",
         "enablement": "labwindowsCvi.isDebugConfig"
       }
     ],

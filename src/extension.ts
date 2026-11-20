@@ -109,7 +109,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const quickActionsRegistration = vscode.window.registerTreeDataProvider('labwindowsCvi.quickActions', quickActions);
   const debugOutputService = new CviDebugOutputService();
   context.subscriptions.push(debugOutputService);
-  const resourceTracker = new CviResourceTrackerService(output);
+  const resourceTracker = new CviResourceTrackerService(output, buildTraceOutput);
   const isExtendedDebuggingActive = (): boolean => {
     const activeRef = workspaces.activeProjectRef;
     if (!activeRef?.exists) {
@@ -646,7 +646,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const debugConfigProvider = new CviDebugConfigurationProvider(workspaces, builds);
   context.subscriptions.push(
-    vscode.debug.registerDebugConfigurationProvider('cvi', debugConfigProvider),
+    vscode.debug.registerDebugConfigurationProvider('cvi', debugConfigProvider, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
     resourceTracker,
     resourceTreeView,
     threadTracker,

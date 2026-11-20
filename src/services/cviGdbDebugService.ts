@@ -239,8 +239,8 @@ export class CviGdbDebugService {
   async enableDwarfSymbols(executablePath: string, objcopyPath?: string): Promise<boolean> {
     const resolvedObjcopy = objcopyPath ?? await this.findObjcopy();
     if (!resolvedObjcopy) {
-      this.output.appendLine('[GDB Debug] Warning: objcopy.exe not found. DWARF symbols may not be recognized by GDB.');
-      this.output.appendLine('  Install MinGW/WinLibs (e.g. winget install BrechtSanders.WinLibs.POSIX.UCRT) or configure labwindowsCvi.objcopyPath.');
+      this.traceOutput.appendLine('[GDB Debug] Warning: objcopy.exe not found. DWARF symbols may not be recognized by GDB.');
+      this.traceOutput.appendLine('  Install MinGW/WinLibs (e.g. winget install BrechtSanders.WinLibs.POSIX.UCRT) or configure labwindowsCvi.objcopyPath.');
       return false;
     }
 
@@ -257,7 +257,7 @@ export class CviGdbDebugService {
       executablePath
     ];
 
-    this.output.appendLine(`[GDB Debug] Enabling DWARF debug symbols on ${path.basename(executablePath)}...`);
+    this.traceOutput.appendLine(`[GDB Debug] Enabling DWARF debug symbols on ${path.basename(executablePath)}...`);
     this.traceOutput.appendLine(`[GDB Debug] Executing: "${resolvedObjcopy}" ${args.join(' ')}`);
 
     const startTime = Date.now();
@@ -268,16 +268,16 @@ export class CviGdbDebugService {
 
     const durationMs = Date.now() - startTime;
     if (result.status !== 0) {
-      this.output.appendLine(`[GDB Debug] objcopy failed (exit code ${result.status}): ${result.stderr || result.stdout}`);
+      this.traceOutput.appendLine(`[GDB Debug] objcopy failed (exit code ${result.status}): ${result.stderr || result.stdout}`);
       return false;
     }
-    this.output.appendLine(`[GDB Debug] DWARF section symbols restored successfully (${durationMs} ms).`);
+    this.traceOutput.appendLine(`[GDB Debug] DWARF section symbols restored successfully (${durationMs} ms).`);
 
     // For 32-bit (x86) PE binaries, inject a DWARF FDE for the frameless ___cvi_stoppoint stub
     try {
       this.inject32BitStoppointFde(executablePath);
     } catch (err: any) {
-      this.output.appendLine(`[GDB Debug] Warning: 32-bit stoppoint FDE processing note: ${err?.message || err}`);
+      this.traceOutput.appendLine(`[GDB Debug] Warning: 32-bit stoppoint FDE processing note: ${err?.message || err}`);
     }
 
     return true;
@@ -380,7 +380,7 @@ export class CviGdbDebugService {
         if (foundOr && buf[i] !== 0xc3) {
           buf[i] = 0xc3;
           modified = true;
-          this.output.appendLine(`[GDB Debug] Neutralized 32-bit stoppoint stub to immediate return at offset 0x${i.toString(16)}.`);
+          this.traceOutput.appendLine(`[GDB Debug] Neutralized 32-bit stoppoint stub to immediate return at offset 0x${i.toString(16)}.`);
           break;
         }
       }
@@ -491,7 +491,7 @@ export class CviGdbDebugService {
 
       availableSlack = debugFrameSec.sizeOfRawData - debugFrameSec.virtualSize;
       modified = true;
-      this.output.appendLine(`[GDB Debug] Expanded .debug_frame raw section by ${expandBytes} bytes to accommodate all runtime unwinding FDEs.`);
+      this.traceOutput.appendLine(`[GDB Debug] Expanded .debug_frame raw section by ${expandBytes} bytes to accommodate all runtime unwinding FDEs.`);
     }
 
     let writeOffset = debugFrameSec.pointerToRawData + debugFrameSec.virtualSize;
@@ -509,7 +509,7 @@ export class CviGdbDebugService {
       writeOffset += 16;
       injectedCount++;
       modified = true;
-      this.output.appendLine(`[GDB Debug] Injected 32-bit DWARF FDE for unmapped code range [0x${gap.start.toString(16)} - 0x${gap.end.toString(16)}] (${gap.size} bytes).`);
+      this.traceOutput.appendLine(`[GDB Debug] Injected 32-bit DWARF FDE for unmapped code range [0x${gap.start.toString(16)} - 0x${gap.end.toString(16)}] (${gap.size} bytes).`);
     }
 
     if (injectedCount > 0) {
@@ -520,7 +520,7 @@ export class CviGdbDebugService {
     if (modified) {
       fs.writeFileSync(executablePath, currentBuf);
       if (injectedCount > 0) {
-        this.output.appendLine(`[GDB Debug] Injected ${injectedCount} 32-bit DWARF runtime unwinding FDE(s) into ${path.basename(executablePath)}.`);
+        this.traceOutput.appendLine(`[GDB Debug] Injected ${injectedCount} 32-bit DWARF runtime unwinding FDE(s) into ${path.basename(executablePath)}.`);
       }
     }
   }

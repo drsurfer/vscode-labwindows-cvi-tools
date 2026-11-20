@@ -12,6 +12,10 @@ export class CviDebugConfigurationProvider implements vscode.DebugConfigurationP
     _folder: vscode.WorkspaceFolder | undefined,
     _token?: vscode.CancellationToken
   ): vscode.ProviderResult<vscode.DebugConfiguration[]> {
+    const isDebug = this.builds.buildMode === 'debug' || this.builds.buildMode === 'debug64';
+    if (!isDebug) {
+      return [];
+    }
     return [
       {
         name: 'LabWindows/CVI: Debug Active Project',
@@ -26,6 +30,12 @@ export class CviDebugConfigurationProvider implements vscode.DebugConfigurationP
     config: vscode.DebugConfiguration,
     _token?: vscode.CancellationToken
   ): Promise<vscode.DebugConfiguration | undefined | null> {
+    const isDebug = this.builds.buildMode === 'debug' || this.builds.buildMode === 'debug64';
+    if (!isDebug) {
+      vscode.window.showWarningMessage('Run and Debug is disabled in Release configurations. Switch build mode to Debug or Debug64 to debug.');
+      return undefined;
+    }
+
     // If empty config (e.g. user pressed F5 without launch.json)
     if (!config.type && !config.request && !config.name) {
       config.type = 'cvi';
