@@ -252,23 +252,24 @@ export class CviDiscreteBuildService {
         targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
       });
 
-      this.output.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);
-      this.output.appendLine(`  Target Path  : ${normTarget}`);
-      this.output.appendLine(`  Output Dir   : ${outputDir}`);
-      this.output.appendLine(`  Target Type  : ${project.targetType}`);
-      this.output.appendLine(`  Embed UIRs   : ${embedProjectUirs ? 'Yes' : 'No'}`);
-      this.output.appendLine(`  Embed Manifest: ${manifestEmbed ? (manifestPath ? `Yes (${path.basename(manifestPath)})` : 'Yes (Default)') : 'No'}`);
-      this.output.appendLine(`  Icon File    : ${iconFile ? path.basename(iconFile) : (project.targetType === 'Executable' ? 'Default' : 'None')}`);
-      this.output.appendLine(`  Build Steps  : Custom (${settings.customBuildActions.length}) · Pre (${settings.preBuildActions.length}) · Post (${settings.postBuildActions.length})`);
-      this.output.appendLine('');
+      this.traceOutput.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);
+      this.traceOutput.appendLine(`  Target Path  : ${normTarget}`);
+      this.traceOutput.appendLine(`  Output Dir   : ${outputDir}`);
+      this.traceOutput.appendLine(`  Target Type  : ${project.targetType}`);
+      this.traceOutput.appendLine(`  Embed UIRs   : ${embedProjectUirs ? 'Yes' : 'No'}`);
+      this.traceOutput.appendLine(`  Embed Manifest: ${manifestEmbed ? (manifestPath ? `Yes (${path.basename(manifestPath)})` : 'Yes (Default)') : 'No'}`);
+      this.traceOutput.appendLine(`  Icon File    : ${iconFile ? path.basename(iconFile) : (project.targetType === 'Executable' ? 'Default' : 'None')}`);
+      this.traceOutput.appendLine(`  Build Steps  : Custom (${settings.customBuildActions.length}) · Pre (${settings.preBuildActions.length}) · Post (${settings.postBuildActions.length})`);
+      this.traceOutput.appendLine('');
 
       // 1. Clean phase: in Rebuild mode, clean MUST occur strictly BEFORE any build steps
       if (rebuild) {
-        this.output.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+        this.traceOutput.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+        this.output.appendLine(`Cleaning previous build artifacts for ${item.name}`);
         if (fs.existsSync(outputDir)) {
           try {
             fs.rmSync(outputDir, { recursive: true, force: true });
-            this.output.appendLine(`  [OK] Cleaned ${outputDir}`);
+            this.traceOutput.appendLine(`  [OK] Cleaned ${outputDir}`);
           } catch (err: any) {
             this.output.appendLine(`  [!] Warning removing ${outputDir}: ${err?.message || err}`);
           }
@@ -476,9 +477,9 @@ export class CviDiscreteBuildService {
     }
 
     this.publishDiagnostics(allDiagnostics);
-    this.output.appendLine(bar);
-    this.output.appendLine(` DISCRETE BUILD (NINJA) COMPLETED SUCCESSFULLY (${order.length} project(s))`);
-    this.output.appendLine(bar);
+    this.traceOutput.appendLine(bar);
+    this.traceOutput.appendLine(` DISCRETE BUILD (NINJA) COMPLETED SUCCESSFULLY (${order.length} project(s))`);
+    this.traceOutput.appendLine(bar);
     vscode.window.showInformationMessage(`LabWindows/CVI (Ninja): ${rebuild ? 'Rebuild' : 'Build'} completed successfully.`);
     return true;
   }
@@ -497,7 +498,7 @@ export class CviDiscreteBuildService {
 
     for (const item of order) {
       const projectDir = path.dirname(item.absolutePath);
-      this.output.appendLine(`Cleaning discrete build artifacts for ${item.name}...`);
+      this.traceOutput.appendLine(`Cleaning build artifacts for ${item.name}`);
       totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output);
 
       // Also remove target output if exists
@@ -507,7 +508,7 @@ export class CviDiscreteBuildService {
       if (targetPath && fs.existsSync(targetPath)) {
         try {
           fs.rmSync(targetPath, { force: true });
-          this.output.appendLine(`[OK] Removed target executable: ${targetPath}`);
+          this.traceOutput.appendLine(`[OK] Removed target executable: ${targetPath}`);
           totalRemoved++;
         } catch { /* ignored */ }
       }

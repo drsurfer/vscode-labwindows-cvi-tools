@@ -2,6 +2,29 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.51] - 2026-11-23
+
+### Refactored & Improved
+- **Code Efficiency & Modular Decomposition of `cviParser.ts`**:
+  - Decomposed the 2,817-line monolithic project parser into dedicated, single-responsibility domain submodules under `src/model/`:
+    - `cviIniUtils.ts`: Low-level INI file I/O, atomic temporary file replacement, backup rotation, long value chunking/reconstruction, and workspace section creation templates.
+    - `cviTargetSettings.ts`: Target settings, version info macros expansion, code signing models, and native parsing/persistence.
+    - `cviBuildOptionsModel.ts`: Compiler build options, warning catalog mappings, and custom build configuration management.
+    - `cviLibrarySync.ts`: Deterministic static library (`.lib`) synchronization, `_debug.lib` auto-toggling, and `/msvc/` $\leftrightarrow$ `/msvc64/` bitness path conversion.
+    - `cviFolderManager.ts`: Virtual folder hierarchy manipulation, file ordering, resequencing, and exclusion control.
+    - `cviParser.ts`: Streamlined orchestrator facade retaining 100% backward-compatible public APIs, reducing file size to ~520 lines.
+- **Decomposition of `cviBuildService.ts`**:
+  - Extracted `cviBuildDiagnostics.ts`: Centralized diagnostic parsing, severity normalization, compiler/linker regex matching, concise formatting, and location resolution.
+  - Extracted `cviDebugLauncherService.ts`: Encapsulated VS Code native debug session configuration and GDB trap script generation.
+- **Elimination of Embedded Python Scripts**:
+  - Extracted 110+ lines of inline Python debugger scripting into a dedicated static file (`data/scripts/cvi_gdb_hooks.py`).
+  - Streamlined GDB trap generation (`cvi_gdb_exit_trap.gdb`) to directly source the static Python hooks script, improving execution performance and eliminating string interpolation escaping overhead.
+- **Documentation Consolidation (`PROJECT_ROADBOOK.md`)**:
+  - Merged and unified `PROJECT_HANDOVER.md` and `antigravity/PROJECT_STATUS.md` into a single, self-contained single source of truth (`PROJECT_ROADBOOK.md`) at the repository root.
+  - Preserved original handover and status files for archival fidelity.
+  - Purged obsolete 32-bit WinGet dependency management items (resolved via bundled toolchain in `bin/toolchain/`).
+  - Added forward-looking engineering hypotheses (AST project model & incremental flushing, PCH caching, native UIR visual preview, and `.cds` distribution packaging).
+
 ## [0.0.50] - 2026-11-20
 
 ### Added & Improved

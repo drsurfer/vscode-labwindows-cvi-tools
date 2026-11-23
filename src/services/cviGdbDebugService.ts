@@ -15,6 +15,10 @@ export class CviGdbDebugService {
     private readonly traceOutput: vscode.OutputChannel
   ) {}
 
+  public get extensionPath(): string {
+    return this.context.extensionPath;
+  }
+
   /**
    * Discovers gdb.exe from architecture-specific settings, generic settings, PATH, or common install locations.
    */

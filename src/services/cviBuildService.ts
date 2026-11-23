@@ -12,26 +12,37 @@ import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviGdbDebugService } from './cviGdbDebugService';
 import { CviDiscreteBuildService } from './cviDiscreteBuildService';
 import { CviBuildStepService } from './cviBuildStepService';
+import { CviDebugLauncherService } from './cviDebugLauncherService';
 import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 import { executeExtendedClean } from '../utils/cleanUtils';
+import {
+  ParsedCviDiagnostic,
+  formatConfigurationLabel,
+  formatCviDiagnosticConcise,
+  countCompiledSources,
+  formatDateTime,
+  formatDuration,
+  indentBlock,
+  formatDiagnosticLocation,
+  parseCviDiagnostics,
+  resolveDiagnosticFile,
+  normalizeSeverity,
+  findLikelySourceLine,
+  parseLinkerDiagnostic,
+  hintForDiagnostic,
+  isLikelyCviDiagnosticLine,
+  coalesceDiagnostics
+} from './cviBuildDiagnostics';
 
+export {
+  ParsedCviDiagnostic,
+  formatConfigurationLabel,
+  formatCviDiagnosticConcise
+};
 
 type CviBuildLogDetail = 'compact' | 'normal' | 'verbose';
-
-interface ParsedCviDiagnostic {
-  severity: 'error' | 'warning' | 'note';
-  file?: string;
-  line?: number;
-  column?: number;
-  code?: string;
-  message: string;
-  sourceLine?: string;
-  hint?: string;
-  toolLabel: string;
-  rawLine: string;
-}
 
 interface CviToolRunResult {
   success: boolean;
@@ -42,36 +53,6 @@ interface CviToolRunResult {
   logFile: string;
   durationMs: number;
   diagnostics: ParsedCviDiagnostic[];
-}
-
-export function formatConfigurationLabel(mode: string, customConfig?: string): string {
-  const trimmed = customConfig?.trim();
-  if (trimmed) {
-    return trimmed;
-  }
-  switch (mode) {
-    case 'debug':
-      return 'Debug x86';
-    case 'release':
-      return 'Release x86';
-    case 'debug64':
-      return 'Debug x64';
-    case 'release64':
-      return 'Release x64';
-    default:
-      return mode;
-  }
-}
-
-export function formatCviDiagnosticConcise(diagnostic: ParsedCviDiagnostic): string {
-  if (diagnostic.rawLine && /line\s+\d+/i.test(diagnostic.rawLine)) {
-    return diagnostic.rawLine.trim();
-  }
-  const fileStr = diagnostic.file ? `"${diagnostic.file}"` : '<unknown>';
-  const lineStr = diagnostic.line !== undefined ? `, line ${diagnostic.line}` : '';
-  const colStr = diagnostic.column !== undefined ? `, column ${diagnostic.column}` : '';
-  const sevStr = diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warning' : 'note';
-  return `${fileStr}${lineStr}${colStr}: ${sevStr}: ${diagnostic.message}`;
 }
 
 interface CviBuildReport {
@@ -92,6 +73,7 @@ interface CviBuildReport {
 
 export class CviBuildService {
   private discreteBuilds?: CviDiscreteBuildService;
+  private readonly debugLauncher: CviDebugLauncherService;
 
   constructor(
     private readonly parser: CviParser,
@@ -102,7 +84,17 @@ export class CviBuildService {
     private readonly output: vscode.OutputChannel,
     private readonly traceOutput: vscode.OutputChannel,
     private readonly diagnostics: vscode.DiagnosticCollection
-  ) {}
+  ) {
+    this.debugLauncher = new CviDebugLauncherService(
+      this.parser,
+      this.workspaces,
+      this.projectSettings,
+      this.gdbService,
+      this,
+      this.output,
+      this.traceOutput
+    );
+  }
 
   public setDiscreteBuildService(discreteBuilds: CviDiscreteBuildService): void {
     this.discreteBuilds = discreteBuilds;
@@ -156,10 +148,10 @@ export class CviBuildService {
   async chooseBuildAction(projectRef?: CviWorkspaceProjectRef): Promise<void> {
     const engineName = this.buildEngine === 'ninja' ? 'Ninja' : 'Compile.exe';
     const selected = await vscode.window.showQuickPick([
-      { label: '$(tools) Build', value: 'build', description: `Build target using ${engineName}` },
-      { label: '$(sync) Rebuild', value: 'rebuild', description: `Full clean rebuild using ${engineName}` },
-      { label: '$(trash) Clean generated target and artifacts', value: 'clean', description: 'Clean generated files without touching source files' },
-      { label: '$(tasklist) Batch Build...', value: 'batch', description: 'Build or rebuild multiple configurations sequentially' }
+      { label: '$(tools) Build', value: 'build', description: `Build target ${engineName}` },
+      { label: '$(sync) Rebuild', value: 'rebuild', description: `Full clean rebuild ${engineName}` },
+      { label: '$(trash) Clean generated target and artifacts', value: 'clean', description: 'Clean generated files' },
+      { label: '$(tasklist) Batch Build...', value: 'batch', description: 'Build, rebuild or clean multiple configurations sequentially' }
     ], { title: `LabWindows/CVI build action (${engineName})` });
     
     if (!selected) {
@@ -178,8 +170,8 @@ export class CviBuildService {
   async chooseRunAction(projectRef?: CviWorkspaceProjectRef): Promise<void> {
     const selected = await vscode.window.showQuickPick([
       { label: '$(play) Build and run', value: 'buildRun', description: 'Build the active target and launch the resulting executable' },
-      { label: '$(run) Run without build', value: 'runOnly', description: 'Launch the existing target without invoking compile.exe' },
-      { label: '$(debug) Build and Debug in VS Code (Native GDB)', value: 'debugVsCode', description: 'Build and start native VS Code debugger (GDB with DWARF symbols)' }
+      { label: '$(run) Run without build', value: 'runOnly', description: 'Launch the existing target without building it' },
+      { label: '$(debug) Build and Debug', value: 'debugVsCode', description: 'Build and start debugger' }
     ], { title: 'LabWindows/CVI run action' });
     if (!selected) {
       return;
@@ -464,8 +456,8 @@ export class CviBuildService {
         }
 
         if (nativeBuildActions) {
-          this.traceOutput.appendLine(`[CVI] Native CVI build steps detected for ${item.name}; compile.exe will execute the .prj pre-build, custom and post-build actions.`);
-          this.traceOutput.appendLine('');
+          /* this.traceOutput.appendLine(`[CVI] Native CVI build steps detected for ${item.name}; compile.exe will execute the .prj pre-build, custom and post-build actions.`); 
+          this.traceOutput.appendLine(''); */
         } else {
           if (settings.customBuildActions.length > 0) {
             const customOk = await this.buildStepService.executeStep({
@@ -632,7 +624,7 @@ export class CviBuildService {
                 }
               }
 
-              this.appendSection(`CLEAN GENERATED TARGET — ${item.name}`, this.traceOutput);
+              this.appendSection(`CLEAN ${item.name}`, this.traceOutput);
               this.traceOutput.appendLine(`  Project   : ${item.name}`);
               this.traceOutput.appendLine(`  Target    : ${target ? normalizeRuntimePath(target) : '<not resolved from .prj>'}`);
               this.traceOutput.appendLine(`  Type      : ${project?.targetType ?? '<unknown>'}`);
@@ -729,7 +721,7 @@ export class CviBuildService {
         { label: 'Rebuild', description: 'Sequential full rebuild (Rebuild All)', action: 'rebuild', rebuild: true },
         { label: 'Clean', description: 'Sequential clean of generated files and build artifacts', action: 'clean', rebuild: false }
       ],
-      { placeHolder: 'Select the batch build action' }
+      { placeHolder: 'Select the batch action' }
     );
 
     if (!actionChoice) {
@@ -750,13 +742,15 @@ export class CviBuildService {
     const originalCustomConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '');
     let successCount = 0;
 
-    const actionTitle = actionChoice.action === 'clean' ? 'CLEAN' : 'BUILD';
+    const actionTitle = actionChoice.action === 'clean' ? 'Clean' : 'Build';
     this.output.show(true);
-    this.output.appendLine('='.repeat(80));
-    this.output.appendLine(` CVI BATCH ${actionTitle} (${useNinja ? 'NINJA' : 'COMPILE.EXE'}) | ${ref.name}`);
-    this.output.appendLine('='.repeat(80));
-    this.output.appendLine('');
-
+    this.traceOutput.appendLine('='.repeat(80));
+    this.traceOutput.appendLine(`Batch ${actionTitle} (${useNinja ? 'Ninja' : 'Legacy'}) | ${ref.name}`);
+    this.traceOutput.appendLine('='.repeat(80));
+    this.traceOutput.appendLine('');
+    
+    this.output.appendLine(`Batch ${actionTitle} (${useNinja ? 'Ninja' : 'Legacy'}) | ${ref.name}`);
+    
     this._isBuilding = true;
     this._buildingProject = ref.absolutePath;
     this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Batch ${actionChoice.label}ing ${ref.name}` });
@@ -774,7 +768,9 @@ export class CviBuildService {
             const item = selected[i];
             const configLabel = item.isCustom ? item.customName! : item.mode.toUpperCase();
             progress.report({ message: `[${i + 1}/${selected.length}] ${configLabel}...` });
-            this.output.appendLine(`--- [Batch ${actionChoice.label}] Setting build mode to: ${configLabel} ---`);
+            this.traceOutput.appendLine(`--- [Batch ${actionChoice.label}] Setting build mode to: ${configLabel} ---`);
+            
+            this.output.appendLine(`${actionChoice.label} ${configLabel}`);
             
             // set the base buildMode
             await vscode.workspace.getConfiguration('labwindowsCvi').update('buildMode', item.mode, vscode.ConfigurationTarget.Workspace);
@@ -810,11 +806,12 @@ export class CviBuildService {
             successCount++;
           }
 
-          this.output.appendLine('');
-          this.output.appendLine('='.repeat(80));
-          this.output.appendLine(` BATCH ${actionTitle} COMPLETED SUCCESSFULLY (${successCount}/${selected.length} configurations)`);
-          this.output.appendLine('='.repeat(80));
-          vscode.window.showInformationMessage(`LabWindows/CVI: Batch ${actionChoice.label} completed successfully (${successCount} configurations).`);
+          this.traceOutput.appendLine('');
+          this.traceOutput.appendLine('='.repeat(80));
+          this.traceOutput.appendLine(` BATCH ${actionTitle} COMPLETED SUCCESSFULLY (${successCount}/${selected.length} configurations)`);
+          this.traceOutput.appendLine('='.repeat(80));
+          this.output.appendLine(`Batch ${actionTitle} completed.`);
+          vscode.window.showInformationMessage(`LabWindows/CVI: batch ${actionChoice.label} completed successfully (${successCount} configurations).`);
         }
       );
     } finally {
@@ -968,314 +965,11 @@ export class CviBuildService {
   }
 
   async prepareDebugConfiguration(projectRef?: CviWorkspaceProjectRef): Promise<vscode.DebugConfiguration | undefined> {
-    const ref = projectRef ?? this.workspaces.activeProjectRef;
-    if (!ref?.exists) {
-      vscode.window.showErrorMessage('No existing CVI project is available for debugging.');
-      return undefined;
-    }
-    if (this.buildMode === 'release' || this.buildMode === 'release64') {
-      const debugMode: CviBuildMode = this.buildMode === 'release64' ? 'debug64' : 'debug';
-      const answer = await vscode.window.showWarningMessage(
-        `The active build mode is ${this.buildMode}. Switch to ${debugMode}, build the project and launch the VS Code debugger?`,
-        'Switch and Debug', 'Cancel'
-      );
-      if (answer !== 'Switch and Debug') {
-        return undefined;
-      }
-      await vscode.workspace.getConfiguration('labwindowsCvi').update('buildMode', debugMode, vscode.ConfigurationTarget.Workspace);
-    }
-
-    const success = await this.build(false, ref);
-    if (!success) {
-      return undefined;
-    }
-
-    const project = this.workspaces.getProject(ref);
-    const run = this.projectSettings.getSettings(ref).run;
-    const effective = this.resolveProjectEffectiveBuildConfig(ref, ref);
-    const targetPath = this.parser.getTargetPath(ref.absolutePath, effective.customName || effective.mode);
-    const useExternalHost = project?.targetType === 'Dynamic Link Library' && run.externalProcessPath.trim().length > 0;
-    const rawExecutablePath = useExternalHost ? run.externalProcessPath.trim() : targetPath;
-    if (!rawExecutablePath) {
-      vscode.window.showErrorMessage(`The output target for ${ref.name} could not be resolved from the CVI project.`);
-      return undefined;
-    }
-    const executablePath = normalizeRuntimePath(rawExecutablePath);
-    if (!fs.existsSync(executablePath)) {
-      vscode.window.showErrorMessage(`The executable does not exist: ${executablePath}`);
-      return undefined;
-    }
-
-    // Verify cpptools extension
-    const cppExt = vscode.extensions.getExtension('ms-vscode.cpptools') || vscode.extensions.getExtension('ms-vscode.cpptools-extension-pack');
-    if (!cppExt) {
-      const answer = await vscode.window.showWarningMessage(
-        'Native debugging in VS Code requires the "C/C++" extension (ms-vscode.cpptools). Would you like to install it now?',
-        'Install Extension', 'Cancel'
-      );
-      if (answer === 'Install Extension') {
-        await vscode.commands.executeCommand('workbench.extensions.installExtension', 'ms-vscode.cpptools');
-      }
-      return undefined;
-    }
-
-    const envObj = this.projectSettings.parseEnvironment(run.environmentOptions);
-    const envList = Object.entries(envObj).map(([name, value]) => ({ name, value }));
-    const workingDir = run.workingDirectory.trim() ? normalizeRuntimePath(run.workingDirectory.trim()) : path.dirname(executablePath);
-    const argsList = run.arguments.trim() ? this.projectSettings.parseArguments(run.arguments) : [];
-
-          const is64 = this.buildMode === 'debug64' || this.buildMode === 'release64';
-      const gdbPath = await this.gdbService.ensureGdb(is64);
-      if (!gdbPath) {
-        return undefined;
-      }
-
-      // Ensure DWARF symbols are enabled via objcopy and stoppoint FDE is injected for 32-bit
-      await this.gdbService.enableDwarfSymbols(executablePath);
-
-      // Clean up previous dump file
-      const dumpPathNormalized = path.join(os.tmpdir(), 'cvi_res_dump.txt').replace(/\\/g, '/');
-      const trapScriptPath = path.join(os.tmpdir(), 'cvi_gdb_exit_trap.gdb').replace(/\\/g, '/');
-      try {
-        if (fs.existsSync(dumpPathNormalized)) fs.unlinkSync(dumpPathNormalized);
-      } catch { /* ignore */ }
-
-      // Find return address of main for silent leak detection trap
-      const mainRetAddr = await this.gdbService.findMainReturnAddress(executablePath, gdbPath);
-      // In GDB, 32-bit symbol table has one leading underscore (_CVI_Resource_DumpToFile, _SetCurrentDebuggingLevel),
-      // while 64-bit has two (__CVI_Resource_DumpToFile, __SetCurrentDebuggingLevel).
-      const dumpSymbol = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
-      let gdbTrapScript = 'set breakpoint pending on\n';
-
-      // Python silent startup hook to initialize CVI tracking level 3 at main
-      // and silent internal hook to capture DebugPrintf output via OutputDebugStringA
-      // without stopping or interfering with MIEngine DAP session state
-      gdbTrapScript += `python
-import gdb, struct
-
-class _CviTrackingInitBp(gdb.Breakpoint):
-    def stop(self):
-        for sym in ["_SetCurrentDebuggingLevel", "__SetCurrentDebuggingLevel"]:
-            try:
-                gdb.parse_and_eval("(void)" + sym + "(3)")
-                break
-            except Exception:
-                pass
-        return False
-try:
-    _CviTrackingInitBp("main")
-except Exception:
-    pass
-
-class _CviDebugPrintfHook(gdb.Breakpoint):
-    def __init__(self, spec):
-        super().__init__(spec, internal=True)
-
-    def stop(self):
-        try:
-            frame = gdb.newest_frame()
-            arch = frame.architecture().name()
-            inferior = gdb.selected_inferior()
-            if '64' in arch:
-                try:
-                    str_ptr = int(frame.read_register('rcx'))
-                except Exception:
-                    str_ptr = int(gdb.parse_and_eval('(unsigned long long)$rcx'))
-            else:
-                try:
-                    esp = int(frame.read_register('esp'))
-                except Exception:
-                    esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
-                str_ptr = struct.unpack('<I', inferior.read_memory(esp + 4, 4))[0]
-            if str_ptr != 0:
-                mem = inferior.read_memory(str_ptr, 4096)
-                null_idx = bytes(mem).find(b'\\0')
-                if null_idx != -1:
-                    mem = mem[:null_idx]
-                raw_bytes = bytes(mem)
-                try:
-                    msg = raw_bytes.decode('utf-8')
-                except UnicodeDecodeError:
-                    msg = raw_bytes.decode('latin1', 'replace')
-                for line in msg.splitlines():
-                    if line:
-                        gdb.write('[CVI_DEBUG_PRINTF] ' + line + '\\n', gdb.STDOUT)
-        except Exception:
-            pass
-        return False
-
-for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
-    try:
-        _CviDebugPrintfHook(sym)
-        break
-    except Exception:
-        pass
-
-class _CviDumpResourcesCmd(gdb.Command):
-    """Dump CVI active resources into file using a persistent VirtualAlloc buffer to prevent CRT heap leaks."""
-    def __init__(self):
-        super().__init__("cvi_dump_resources", gdb.COMMAND_USER)
-        self.buf_addr = None
-
-    def invoke(self, arg, from_tty):
-        path_str = arg.strip().strip('"').strip("'")
-        if not path_str:
-            return
-        if self.buf_addr is None:
-            # Allocate non-CRT memory via Windows VirtualAlloc so cvirte.dll does not track it as a leak
-            try:
-                res = gdb.parse_and_eval("(void*)VirtualAlloc(0, 512, 0x3000, 4)")
-                self.buf_addr = int(res)
-            except Exception:
-                for alloc_fn in ["malloc", "_malloc", "CVI_Alloc"]:
-                    try:
-                        res = gdb.parse_and_eval("(void*)" + alloc_fn + "(512)")
-                        self.buf_addr = int(res)
-                        break
-                    except Exception:
-                        pass
-        if self.buf_addr:
-            try:
-                raw = (path_str + '\\0').encode('utf-8')
-                gdb.selected_inferior().write_memory(self.buf_addr, raw)
-                for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
-                    try:
-                        gdb.parse_and_eval("(int)" + dump_fn + "((const char*)" + str(self.buf_addr) + ")")
-                        return
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-        # Fallback to direct string evaluation if memory write is unsupported
-        for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
-            try:
-                gdb.parse_and_eval('(int)' + dump_fn + '("' + path_str + '")')
-                return
-            except Exception:
-                pass
-
-try:
-    _CviDumpResourcesCmd()
-except Exception:
-    pass
-end
-`;
-
-      // Silently hook main return and CloseCVIRTE for leak detection dump
-      if (mainRetAddr) {
-        this.output.appendLine(`[CVI Debug] Configured silent exit leak trap at main return: ${mainRetAddr}`);
-        gdbTrapScript += `break *${mainRetAddr}\ncommands\nsilent\ncvi_dump_resources "${dumpPathNormalized}"\ncontinue\nend\n`;
-      }
-      gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncvi_dump_resources "${dumpPathNormalized}"\ncontinue\nend\n`;
-
-      const breakOnRuntimeErrors = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.breakOnRuntimeErrors', true);
-      if (breakOnRuntimeErrors) {
-        this.output.appendLine('[CVI Debug] Configured break interception for CVI runtime and library errors.');
-        if (is64) {
-          const hookOffset = 247;
-          const msgExpr = '(char*)$rdx';
-          const sevExpr = '$rcx';
-
-          gdbTrapScript += `break ReportUPError\ncommands\nsilent\ntb *ReportUPError+${hookOffset}\ncommands\nsilent\nprintf "\\n================================================================================\\n"\nif ${sevExpr} == 1\nprintf " [LABWINDOWS/CVI FATAL RUN-TIME ERROR]\\n A FATAL run-time memory error occurred in user code!\\n"\nelse\nprintf " [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n"\nend\nprintf "\\n CVI Error: %s\\n\\n", ${msgExpr}\nprintf " Offending line is highlighted in the VS Code editor.\\n"\nprintf " Check Call Stack and Variables in VS Code to inspect the state.\\n================================================================================\\n\\n"\nreturn\nend\ncontinue\nend\n`;
-        } else {
-          // 32-bit x86: ReportUPError is cdecl. Intercept at entry point safely without stack distortion
-          gdbTrapScript += `break ReportUPError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n Check Call Stack and Variables in VS Code to inspect the offending line.\\n================================================================================\\n\\n"\nend\n`;
-        }
-        gdbTrapScript += `break _UPLibReportError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI LIBRARY ERROR]\\n Execution paused: A LabWindows/CVI library function reported a run-time error.\\n Check Call Stack in VS Code to identify the library call.\\n================================================================================\\n\\n"\nend\n`;
-        gdbTrapScript += `break _UPLibBreakpoint\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI BREAKPOINT]\\n Execution paused: Breakpoint() triggered from LabWindows/CVI code.\\n================================================================================\\n\\n"\nend\n`;
-        gdbTrapScript += `break CVIAssert\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI ASSERTION FAILURE]\\n Execution paused: A LabWindows/CVI assertion (CVIAssert) failed.\\n Check the offending condition and Call Stack in VS Code.\\n================================================================================\\n\\n"\nend\n`;
-      }
-      fs.writeFileSync(trapScriptPath, gdbTrapScript, 'utf8');
-
-      const setupCommands: any[] = [
-        {
-          description: 'Set debugger target architecture',
-          text: is64 ? 'set architecture i386:x86-64' : 'set architecture i386',
-          ignoreFailures: true
-        },
-        {
-          description: 'Enable pretty-printing for gdb',
-          text: '-enable-pretty-printing',
-          ignoreFailures: true
-        },
-        {
-          description: 'Do not stop on DLL load/unload events',
-          text: 'set stop-on-solib-events 0',
-          ignoreFailures: true
-        },
-        {
-          description: 'Allow pending breakpoints for shared libraries',
-          text: 'set breakpoint pending on',
-          ignoreFailures: true
-        },
-        {
-          description: 'Disable thread creation/exit log spam',
-          text: 'set print thread-events off',
-          ignoreFailures: true
-        },
-        {
-          description: 'Disable kernel debug event noise',
-          text: 'set debugevents off',
-          ignoreFailures: true
-        },
-        {
-          description: 'Disable kernel exception event trapping on break',
-          text: 'set debugexceptions off',
-          ignoreFailures: true
-        },
-        {
-          description: 'Keep breakpoints always inserted',
-          text: 'set breakpoint always-inserted on',
-          ignoreFailures: true
-        },
-        {
-          description: 'Install silent exit resource trap',
-          text: `source ${trapScriptPath}`,
-          ignoreFailures: true
-        }
-      ];
-
-
-
-      const toolchainDataDir = path.win32.join(path.win32.dirname(gdbPath), 'share', 'gdb');
-      const hasDataDir = fs.existsSync(toolchainDataDir);
-
-      const debugConfig: vscode.DebugConfiguration = {
-        name: `CVI Debug (GDB): ${ref.name}`,
-        type: 'cppdbg',
-        request: 'launch',
-        targetArchitecture: is64 ? 'x64' : 'x86',
-        cviArchitecture: is64 ? 'x64' : 'x86',
-        program: executablePath,
-        args: argsList,
-        stopAtEntry: false,
-        cwd: workingDir,
-        environment: envList,
-        externalConsole: true,
-        MIMode: 'gdb',
-        miDebuggerPath: gdbPath,
-        ...(hasDataDir ? { miDebuggerArgs: `--data-directory="${toolchainDataDir}"` } : {}),
-        unknownBreakpointHandling: 'stop',
-        logging: {
-          programOutput: true,
-          exceptions: false,
-          moduleLoad: false
-        },
-        setupCommands
-      };
-
-      this.output.appendLine(`[CVI Debug] Prepared VS Code native debugging session (GDB) for ${executablePath}...`);
-      this.output.appendLine(`  Debugger : ${gdbPath}`);
-      return debugConfig;
+    return this.debugLauncher.prepareDebugConfiguration(projectRef);
   }
 
   async debugWithVsCode(projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
-    const debugConfig = await this.prepareDebugConfiguration(projectRef);
-    if (!debugConfig) {
-      return false;
-    }
-    const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-    return await vscode.debug.startDebugging(workspaceFolder, debugConfig);
+    return this.debugLauncher.debugWithVsCode(projectRef);
   }
 
   async openWorkspaceInCvi(): Promise<void> {
@@ -1857,288 +1551,6 @@ end
     if (allowExternalFallback && await vscode.env.openExternal(vscode.Uri.file(filePath))) return;
     vscode.window.showErrorMessage('cvi.exe was not found. Select the correct LabWindows/CVI installation directory.');
   }
-}
-
-
-function countCompiledSources(files: Array<{ absolutePath: string; excluded: boolean; compileIntoObjectFile: boolean }>): number {
-  return files.filter((file) => !file.excluded && file.compileIntoObjectFile && path.extname(file.absolutePath).toLowerCase() === '.c').length;
-}
-
-function formatDateTime(date: Date): string {
-  return date.toLocaleString();
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) {
-    return `${ms} ms`;
-  }
-  return `${(ms / 1000).toFixed(2)} s`;
-}
-
-function indentBlock(text: string, prefix: string): string {
-  return text.split(/\r?\n/).map((line) => `${prefix}${line}`).join('\n');
-}
-
-function formatDiagnosticLocation(diagnostic: ParsedCviDiagnostic): string {
-  if (!diagnostic.file) {
-    return '';
-  }
-  if (diagnostic.line !== undefined && diagnostic.column !== undefined) {
-    return `${diagnostic.file}:${diagnostic.line}:${diagnostic.column}`;
-  }
-  if (diagnostic.line !== undefined) {
-    return `${diagnostic.file}:${diagnostic.line}`;
-  }
-  return diagnostic.file;
-}
-
-function parseCviDiagnostics(output: string, toolLabel: string, cwd?: string): ParsedCviDiagnostic[] {
-  const diagnostics: ParsedCviDiagnostic[] = [];
-  const lines = output.split(/\r?\n/);
-  const compilingLine = /^\s*Compiling\s+(.+?\.(?:c|cpp|cc|cxx))\s*$/i;
-  const compiledFiles = new Map<string, string>();
-  let lastCompiledFile: string | undefined;
-  const gccLocation = /^(.+?):(\d+):(\d+):\s*(fatal error|error|warning|note):\s*(.+)$/i;
-  const gccLocationNoColumn = /^(.+?):(\d+):\s*(fatal error|error|warning|note):\s*(.+)$/i;
-  const msvcLocation = /^(.+?)\((\d+)(?:,(\d+))?\):\s*(fatal error|error|warning)\s*([A-Z]+\d+)?\s*:\s*(.+)$/i;
-  const cviQuotedLocation = /^"?([^"\r\n]+?\.(?:c|h|uir|prj))"?\s*,?\s*line\s+(\d+)(?:\s*,?\s*column\s+(\d+))?\s*[:\-]\s*(fatal error|error|warning|note)\s*[:\-]?\s*(.+)$/i;
-  const cviLocation = /^(.+?\.(?:c|h|uir|prj))\s*\((\d+)(?:\s*,\s*(\d+))?\)\s*[:\-]\s*(fatal error|error|warning|note)\s*[:\-]?\s*(.+)$/i;
-  const cviCodeFirst = /^(fatal error|error|warning|note)\s*(?:([A-Z]+\d+|\-?\d+)\s*)?[:\-]\s*(.+)$/i;
-
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    const compilingMatch = line.match(compilingLine);
-    if (compilingMatch) {
-      const fullCompiledPath = resolveDiagnosticFile(compilingMatch[1], cwd);
-      lastCompiledFile = fullCompiledPath;
-      compiledFiles.set(path.basename(fullCompiledPath).toLowerCase(), fullCompiledPath);
-      continue;
-    }
-    let match = line.match(gccLocation);
-    if (match) {
-      const message = match[5].trim();
-      diagnostics.push({
-        severity: normalizeSeverity(match[4]),
-        file: resolveDiagnosticFile(match[1], cwd, compiledFiles, lastCompiledFile),
-        line: Number(match[2]),
-        column: Number(match[3]),
-        message,
-        sourceLine: findLikelySourceLine(lines, index + 1),
-        hint: hintForDiagnostic(message),
-        toolLabel,
-        rawLine: line
-      });
-      continue;
-    }
-    match = line.match(gccLocationNoColumn);
-    if (match) {
-      const message = match[4].trim();
-      diagnostics.push({
-        severity: normalizeSeverity(match[3]),
-        file: resolveDiagnosticFile(match[1], cwd, compiledFiles, lastCompiledFile),
-        line: Number(match[2]),
-        message,
-        sourceLine: findLikelySourceLine(lines, index + 1),
-        hint: hintForDiagnostic(message),
-        toolLabel,
-        rawLine: line
-      });
-      continue;
-    }
-    match = line.match(msvcLocation);
-    if (match) {
-      const message = match[6].trim();
-      diagnostics.push({
-        severity: normalizeSeverity(match[4]),
-        file: resolveDiagnosticFile(match[1], cwd, compiledFiles, lastCompiledFile),
-        line: Number(match[2]),
-        column: match[3] ? Number(match[3]) : undefined,
-        code: match[5]?.trim(),
-        message,
-        sourceLine: findLikelySourceLine(lines, index + 1),
-        hint: hintForDiagnostic(message),
-        toolLabel,
-        rawLine: line
-      });
-      continue;
-    }
-    match = line.match(cviQuotedLocation) ?? line.match(cviLocation);
-    if (match) {
-      const message = match[5].trim();
-      diagnostics.push({
-        severity: normalizeSeverity(match[4]),
-        file: resolveDiagnosticFile(match[1], cwd, compiledFiles, lastCompiledFile),
-        line: Number(match[2]),
-        column: match[3] ? Number(match[3]) : undefined,
-        message,
-        sourceLine: findLikelySourceLine(lines, index + 1),
-        hint: hintForDiagnostic(message),
-        toolLabel,
-        rawLine: line
-      });
-      continue;
-    }
-
-    const linkerDiagnostic = parseLinkerDiagnostic(line, toolLabel);
-    if (linkerDiagnostic) {
-      diagnostics.push(linkerDiagnostic);
-      continue;
-    }
-
-    match = line.trim().match(cviCodeFirst);
-    if (match && isLikelyCviDiagnosticLine(line)) {
-      const message = match[3].trim();
-      diagnostics.push({
-        severity: normalizeSeverity(match[1]),
-        code: match[2]?.trim(),
-        message,
-        hint: hintForDiagnostic(message),
-        toolLabel,
-        rawLine: line
-      });
-    }
-  }
-
-  return coalesceDiagnostics(diagnostics);
-}
-
-function resolveDiagnosticFile(
-  rawFile: string,
-  cwd?: string,
-  compiledFiles?: Map<string, string>,
-  lastCompiledFile?: string
-): string {
-  let cleaned = normalizeRuntimePath(rawFile.trim().replace(/^["']+|["']+$/g, '').trim());
-  if (/^[\\/][^\\/]/.test(cleaned) && !/^[a-zA-Z]:/.test(cleaned)) {
-    cleaned = cleaned.replace(/^[\\/]+/, '');
-  }
-  if (path.isAbsolute(cleaned)) {
-    return cleaned;
-  }
-  const baseLower = path.basename(cleaned).toLowerCase();
-  if (lastCompiledFile && path.basename(lastCompiledFile).toLowerCase() === baseLower) {
-    return lastCompiledFile;
-  }
-  const fromCompiled = compiledFiles?.get(baseLower);
-  if (fromCompiled) {
-    return fromCompiled;
-  }
-  if (cwd && cleaned) {
-    return path.resolve(cwd, cleaned);
-  }
-  return cleaned;
-}
-
-function normalizeSeverity(value: string): ParsedCviDiagnostic['severity'] {
-  if (/warning/i.test(value)) {
-    return 'warning';
-  }
-  if (/note/i.test(value)) {
-    return 'note';
-  }
-  return 'error';
-}
-
-function findLikelySourceLine(lines: string[], start: number): string | undefined {
-  for (let index = start; index < Math.min(lines.length, start + 3); index++) {
-    const candidate = lines[index]?.trimEnd();
-    if (!candidate || /^\s*\^/.test(candidate) || /^\s*~/.test(candidate)) {
-      continue;
-    }
-    if (/^(?:In file included from|from )/i.test(candidate)) {
-      continue;
-    }
-    if (/^.+?:\d+(:\d+)?:\s*(fatal error|error|warning|note):/i.test(candidate)) {
-      continue;
-    }
-    return candidate;
-  }
-  return undefined;
-}
-
-function parseLinkerDiagnostic(line: string, toolLabel: string): ParsedCviDiagnostic | undefined {
-  const trimmed = line.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  const patterns: Array<{ regex: RegExp; message?: (match: RegExpMatchArray) => string }> = [
-    { regex: /undefined reference to [`'](.+?)[`']/i, message: (match) => `undefined reference to ${match[1]}` },
-    { regex: /unresolved external symbol\s+(.+)/i, message: (match) => `unresolved external symbol ${match[1]}` },
-    { regex: /cannot find\s+(-l\S+)/i, message: (match) => `cannot find ${match[1]}` },
-    { regex: /cannot open (?:input )?file\s+[`']?(.+?)[`']?$/i, message: (match) => `cannot open input file ${match[1]}` },
-    { regex: /multiple definition of [`'](.+?)[`']/i, message: (match) => `multiple definition of ${match[1]}` },
-    { regex: /ld(?:\.exe)?:\s+cannot find\s+(.+)/i, message: (match) => `cannot find ${match[1]}` },
-    { regex: /collect2(?:\.exe)?: error: ld returned \d+ exit status/i },
-    { regex: /link(?:\.exe)?\s*:\s*fatal error/i }
-  ];
-  for (const pattern of patterns) {
-    const match = trimmed.match(pattern.regex);
-    if (match) {
-      const message = pattern.message ? pattern.message(match) : trimmed;
-      return {
-        severity: 'error',
-        message,
-        hint: hintForDiagnostic(message),
-        toolLabel,
-        rawLine: line
-      };
-    }
-  }
-  return undefined;
-}
-
-function hintForDiagnostic(message: string): string | undefined {
-  const lower = message.toLowerCase();
-  if (lower.includes('undeclared identifier') || lower.includes('not declared in this scope')) {
-    return 'The identifier is used without a visible declaration. Check the variable name, include the declaring header, or use the correct object/member scope.';
-  }
-  if (lower.includes('missing prototype') || lower.includes('implicit declaration')) {
-    return 'A function is called without a visible prototype. Include the correct header or generate/update prototypes for the CVI source file.';
-  }
-  if (lower.includes('incompatible pointer') || lower.includes('different levels of indirection')) {
-    return 'Check pointer type, address-of/dereference usage and CVI API parameter types. This often comes from passing a value where a pointer is expected, or the reverse.';
-  }
-  if (lower.includes('too few arguments') || lower.includes('too many arguments') || lower.includes('argument') && lower.includes('incompatible')) {
-    return 'The call does not match the function prototype. Check argument count, order, pointer/reference usage and CVI control/panel handle types.';
-  }
-  if (lower.includes('undefined reference') || lower.includes('unresolved external symbol')) {
-    return 'This is a linker error. Add the source/object/library that defines the symbol, or add the missing .lib/.obj/.c file in the CVI project build settings.';
-  }
-  if (lower.includes('cannot find -l') || lower.includes('cannot open input file')) {
-    return 'The linker cannot locate a required library or object file. Check library paths, x86/x64 architecture, generated import libraries and project dependencies.';
-  }
-  if (lower.includes('no such file or directory') || lower.includes('cannot open include file') || lower.includes('could not open include file')) {
-    return 'A header or file path is missing. Check include paths, generated files, external SDK installation paths and CVI project-relative paths.';
-  }
-  if (lower.includes('multiple definition') || lower.includes('already defined')) {
-    return 'The same symbol is defined in more than one translation unit. Move definitions to one .c file, or make header-local helpers static when appropriate.';
-  }
-  if (lower.includes('module machine type') || lower.includes('x86') && lower.includes('x64') || lower.includes('architecture')) {
-    return 'This looks like an architecture mismatch. Check the active CVI build mode and ensure every .lib/.obj/.dll import library matches x86 or x64.';
-  }
-  if (lower.includes('winmain') || lower.includes('main')) {
-    return 'The selected target type or subsystem may not match the entry point. Check whether the CVI project is configured as EXE, DLL or static library and verify the expected entry function.';
-  }
-  return undefined;
-}
-
-function isLikelyCviDiagnosticLine(line: string): boolean {
-  const lower = line.toLowerCase();
-  return lower.includes('error') || lower.includes('warning') || lower.includes('fatal');
-}
-
-function coalesceDiagnostics(diagnostics: ParsedCviDiagnostic[]): ParsedCviDiagnostic[] {
-  const seen = new Set<string>();
-  const result: ParsedCviDiagnostic[] = [];
-  for (const diagnostic of diagnostics) {
-    const key = [diagnostic.severity, diagnostic.file ?? '', diagnostic.line ?? '', diagnostic.column ?? '', diagnostic.code ?? '', diagnostic.message].join('|');
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    result.push(diagnostic);
-  }
-  return result;
 }
 
 function renderArgument(value: string): string { return /\s/.test(value) ? `"${value}"` : value; }

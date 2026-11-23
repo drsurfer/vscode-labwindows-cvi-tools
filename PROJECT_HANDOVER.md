@@ -1,7 +1,7 @@
 # PROJECT HANDOVER: LabWindows/CVI Tools for Visual Studio Code
 ## Recap Tecnico, Analisi Architetturale e Post-Mortem di Sviluppo
 
-> **Versione Progetto:** `0.0.50` (Novembre 2026)  
+> **Versione Progetto:** `0.0.51` (Consolidato in `PROJECT_ROADBOOK.md` - Novembre 2026)  
 > **Target:** Sviluppo, manutenzione ed evoluzione dell'estensione VS Code per National Instruments LabWindows™/CVI™  
 > **Scopo del Documento:** Fornire a un subentrante o a una nuova sessione di refactoring una panoramica esaustiva dell'architettura interna, delle soluzioni ingegneristiche ai problemi critici Win32/GDB/Ninja/CVI, degli errori da non ripetere e della roadmap dei debiti tecnici aggiornata alla release v0.0.50.
 

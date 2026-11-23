@@ -348,7 +348,7 @@ function renderHtml(state: HomeState): string {
       background: var(--vscode-editor-background);
     }
 
-    /* --- TOP HEADER ROW (PlatformIO Inspired) --- */
+    /* --- TOP HEADER ROW --- */
     .top-header {
       height: 46px;
       display: flex;
@@ -417,7 +417,7 @@ function renderHtml(state: HomeState): string {
       overflow: hidden;
     }
 
-    /* --- LEFT NAVIGATION RAIL (PlatformIO Style) --- */
+    /* --- LEFT NAVIGATION RAIL --- */
     .nav-rail {
       width: 72px;
       min-width: 72px;
