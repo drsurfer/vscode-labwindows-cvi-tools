@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { CviResourceCategory, CviResourceItem, formatBytes } from '../model/cviResourceModel';
+import { CviResourceCategory, CviResourceItem, CviStackFrame, formatBytes } from '../model/cviResourceModel';
 import { CviResourceTrackerService } from '../services/cviResourceTrackerService';
 
 export type CviResourceTreeNode = CviStatusNode | CviCategoryGroupNode | CviResourceItemNode | CviStackFrameNode;
@@ -37,8 +37,11 @@ export class CviResourceTreeProvider implements vscode.TreeDataProvider<CviResou
     }
 
     if (element instanceof CviResourceItemNode) {
+      if (element.item.stackFrames && element.item.stackFrames.length > 0) {
+        return element.item.stackFrames.map((frame, index) => new CviStackFrameNode(frame, index, element.item.sourceFile));
+      }
       if (element.item.callStack && element.item.callStack.length > 0) {
-        return element.item.callStack.map((frame, index) => new CviStackFrameNode(frame, index));
+        return element.item.callStack.map((frame, index) => new CviStackFrameNode(frame, index, element.item.sourceFile));
       }
       return [];
     }
@@ -260,9 +263,39 @@ export class CviResourceItemNode extends vscode.TreeItem {
 }
 
 export class CviStackFrameNode extends vscode.TreeItem {
-  constructor(frameText: string, index: number) {
+  constructor(frame: string | CviStackFrame, index: number, fallbackFile?: string) {
+    if (typeof frame === 'object') {
+      const displayFile = path.basename(frame.sourceFile);
+      super(`${frame.functionName} at ${displayFile}:${frame.lineNumber}`, vscode.TreeItemCollapsibleState.None);
+      this.iconPath = new vscode.ThemeIcon('debug-stackframe');
+      this.description = frame.sourceFile;
+      this.command = {
+        command: 'labwindowsCvi.openResourceLocation',
+        title: 'Open Source Location',
+        arguments: [{ file: frame.sourceFile, line: frame.lineNumber }]
+      };
+      return;
+    }
+
+    const frameText = frame;
     super(frameText, vscode.TreeItemCollapsibleState.None);
     this.iconPath = new vscode.ThemeIcon('debug-stackframe');
+
+    // Parse "<function_name> at <file_path>:<line_number>"
+    const stdMatch = frameText.match(/^(?:#\d+\s+)?([a-zA-Z0-9_]+)\s+at\s+(.+):(\d+)$/);
+    if (stdMatch) {
+      const funcName = stdMatch[1];
+      const filePath = stdMatch[2].trim();
+      const line = parseInt(stdMatch[3], 10);
+      this.label = `${funcName} at ${path.basename(filePath)}:${line}`;
+      this.description = filePath;
+      this.command = {
+        command: 'labwindowsCvi.openResourceLocation',
+        title: 'Open Source Location',
+        arguments: [{ file: filePath, line }]
+      };
+      return;
+    }
 
     const locMatch = frameText.match(/([a-zA-Z0-9_\-\.\/\\]+\.[cChHpP]+)(?::(\d+))?/);
     if (locMatch) {
@@ -272,6 +305,14 @@ export class CviStackFrameNode extends vscode.TreeItem {
         command: 'labwindowsCvi.openResourceLocation',
         title: 'Open Source Location',
         arguments: [{ file, line }]
+      };
+    } else if (fallbackFile) {
+      const lineMatch = frameText.match(/line\s+(\d+)/i) || frameText.match(/:(\d+)/);
+      const line = lineMatch ? parseInt(lineMatch[1], 10) : 1;
+      this.command = {
+        command: 'labwindowsCvi.openResourceLocation',
+        title: 'Open Source Location',
+        arguments: [{ file: fallbackFile, line }]
       };
     }
   }

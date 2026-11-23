@@ -530,15 +530,16 @@ export class CviGdbDebugService {
   }
 
   /**
-   * Disassembles main to find its return address (the 'ret' instruction),
-   * which serves as the precise exit breakpoint trap for resource leak detection.
+   * Disassembles main to find all return addresses (every 'ret' instruction),
+   * which serve as precise exit breakpoint traps for resource leak detection.
    */
-  async findMainReturnAddress(executablePath: string, gdbPath?: string): Promise<string | undefined> {
+  async findMainReturnAddresses(executablePath: string, gdbPath?: string): Promise<string[]> {
     const resolvedGdb = gdbPath ?? await this.findGdb();
     if (!resolvedGdb || !fs.existsSync(executablePath)) {
-      return undefined;
+      return [];
     }
 
+    const retAddrs: string[] = [];
     try {
       const dataDir = path.win32.join(path.win32.dirname(resolvedGdb), 'share', 'gdb');
       const args = fs.existsSync(dataDir)
@@ -551,15 +552,14 @@ export class CviGdbDebugService {
       });
       if (res.status === 0 && res.stdout) {
         const lines = res.stdout.split(/\r?\n/);
-        for (let i = lines.length - 1; i >= 0; i--) {
-          const line = lines[i];
+        for (const line of lines) {
           if (line.includes('ret')) {
             const clean = line.replace('=>', '').trim();
             const parts = clean.split(':');
             if (parts.length > 0) {
               const addr = parts[0].trim().split(/\s+/)[0];
-              if (addr && addr.startsWith('0x')) {
-                return addr;
+              if (addr && addr.startsWith('0x') && !retAddrs.includes(addr)) {
+                retAddrs.push(addr);
               }
             }
           }
@@ -568,6 +568,15 @@ export class CviGdbDebugService {
     } catch {
       // Ignore
     }
-    return undefined;
+    return retAddrs;
+  }
+
+  /**
+   * Disassembles main to find its return address (the 'ret' instruction),
+   * which serves as the precise exit breakpoint trap for resource leak detection.
+   */
+  async findMainReturnAddress(executablePath: string, gdbPath?: string): Promise<string | undefined> {
+    const addrs = await this.findMainReturnAddresses(executablePath, gdbPath);
+    return addrs.length > 0 ? addrs[addrs.length - 1] : undefined;
   }
 }

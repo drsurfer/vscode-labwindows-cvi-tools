@@ -1,7 +1,18 @@
 import { test, describe } from 'node:test';
 import * as assert from 'node:assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import '../setup';
-import { parseResourceDump, formatBytes } from '../../model/cviResourceModel';
+import {
+  parseResourceDump,
+  formatBytes,
+  buildSourceFunctionMap,
+  findEnclosingFunctionName,
+  isInternalCviStubFrame,
+  resolveSourceFileAndFunction
+} from '../../model/cviResourceModel';
+import { CviStackFrameNode } from '../../providers/cviResourceTreeProvider';
 
 describe('CviResourceTrackerService Model Tests', () => {
   test('formats bytes properly into human-readable strings', () => {
@@ -60,5 +71,178 @@ describe('CviResourceTrackerService Model Tests', () => {
     assert.strictEqual(snapshot.items[0].sizeBytes, 51, 'User 51-byte allocation must be preserved');
     assert.ok(snapshot.items[0].callStack && snapshot.items[0].callStack.length > 0, 'User allocation has call stack');
     assert.strictEqual(snapshot.items[1].sizeBytes, 1024);
+  });
+
+  test('buildSourceFunctionMap and findEnclosingFunctionName correctly index C function spans', () => {
+    const cSource = `
+#include <stdio.h>
+
+void helperFunc(int a) {
+    printf("%d", a);
+}
+
+int main(int argc, char *argv[])
+{
+    int x = 10;
+    helperFunc(x);
+    return 0;
+}
+`;
+    const spans = buildSourceFunctionMap(cSource);
+    assert.strictEqual(spans.length, 2, 'Expected 2 functions indexed');
+    assert.strictEqual(spans[0].name, 'helperFunc');
+    assert.strictEqual(spans[1].name, 'main');
+
+    assert.strictEqual(findEnclosingFunctionName(spans, 5), 'helperFunc');
+    assert.strictEqual(findEnclosingFunctionName(spans, 10), 'main');
+    assert.strictEqual(findEnclosingFunctionName(spans, 2), undefined);
+  });
+
+  test('isInternalCviStubFrame correctly identifies compiler stubs and internal runtime wrappers', () => {
+    assert.strictEqual(isInternalCviStubFrame('0x00401230 in cvirte!_CVI_Alloc () from cvirte.dll'), true);
+    assert.strictEqual(isInternalCviStubFrame('#0 stoppoint.c:201 in __cvi_stoppoint'), true);
+    assert.strictEqual(isInternalCviStubFrame('#0 in rte_smarttypes.c:104'), true);
+    assert.strictEqual(isInternalCviStubFrame('ReportUPError at 0x401200'), true);
+    assert.strictEqual(isInternalCviStubFrame('CVIAssert failed'), true);
+    assert.strictEqual(isInternalCviStubFrame('main at Demo Antigravity.c:35'), false);
+    assert.strictEqual(isInternalCviStubFrame('#1 in myProcessFunction () at process.c:88'), false);
+  });
+
+  test('standardizes call stack formatting to <function_name> at <file_path>:<line_number>', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_test_stack_'));
+    try {
+      const srcFile = path.join(tmpDir, 'test_module.c');
+      const srcContent = `
+#include <stdlib.h>
+
+void *allocateMyBuffer(void)
+{
+    char *buf = malloc(256);
+    return buf;
+}
+
+int main(void)
+{
+    void *b = allocateMyBuffer();
+    return 0;
+}
+`;
+      fs.writeFileSync(srcFile, srcContent, 'utf8');
+
+      const nativeDump = `
+0x0000000004786B30 22180 (Memory) Block 0x0000000004786B30 of 256 bytes
+   0: 0x00401320:6.17-6.28 (0x00401000)
+`;
+
+      const snapshot = parseResourceDump(nativeDump, tmpDir, srcFile, undefined, [srcFile]);
+      assert.strictEqual(snapshot.items.length, 1);
+      const item = snapshot.items[0];
+      assert.strictEqual(item.lineNumber, 6);
+      assert.strictEqual(item.variableName, 'buf');
+      assert.ok(item.callStack && item.callStack.length > 0, 'Item must have call stack');
+      assert.strictEqual(item.callStack[0], 'allocateMyBuffer at test_module.c:6');
+      assert.ok(item.stackFrames && item.stackFrames.length > 0, 'Item must have structured stack frames');
+      assert.strictEqual(item.stackFrames[0].functionName, 'allocateMyBuffer');
+      assert.strictEqual(item.stackFrames[0].lineNumber, 6);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('disambiguates allocation source file in multi-file project and skips stubs', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_test_multi_'));
+    try {
+      const mainFile = path.join(tmpDir, 'main.c');
+      const utilsFile = path.join(tmpDir, 'utils.c');
+
+      // In main.c line 10 is an empty comment line
+      fs.writeFileSync(mainFile, `// main.c\n\n\n\n\n\n\n\n\n// line 10 comment\nint main() { return 0; }\n`, 'utf8');
+
+      // In utils.c line 10 has an allocation
+      fs.writeFileSync(utilsFile, `// utils.c\n#include <stdlib.h>\n\nvoid *initUtils() {\n    void *p = NULL;\n    int a = 1;\n    int b = 2;\n    int c = 3;\n    int d = 4;\n    char *data = calloc(500, 1);\n    return data;\n}\n`, 'utf8');
+
+      const dump = `
+0x0000000004786B30 22180 (Memory) Block 0x0000000004786B30 of 500 bytes
+   0: 0x00401320:10.18-10.35 (0x00401000)
+`;
+
+      const snapshot = parseResourceDump(dump, tmpDir, mainFile, undefined, [mainFile, utilsFile]);
+      assert.strictEqual(snapshot.items.length, 1);
+      const item = snapshot.items[0];
+      assert.strictEqual(path.basename(item.sourceFile || ''), 'utils.c', 'Should disambiguate to utils.c where calloc is located');
+      assert.strictEqual(item.lineNumber, 10);
+      assert.strictEqual(item.variableName, 'data');
+      assert.strictEqual(item.callStack?.[0], 'initUtils at utils.c:10');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('CviStackFrameNode parses standardized frame and sets command arguments', () => {
+    const node = new CviStackFrameNode('main at Demo Antigravity.c:35', 0);
+    assert.strictEqual(node.label, 'main at Demo Antigravity.c:35');
+    assert.strictEqual(node.command?.command, 'labwindowsCvi.openResourceLocation');
+    assert.deepStrictEqual(node.command?.arguments, [{ file: 'Demo Antigravity.c', line: 35 }]);
+  });
+
+  test('finalizeSession ignores stale live breakpoint dump and reports clean exit when no exit dump exists', () => {
+    const liveFile = path.join(os.tmpdir(), 'cvi_res_dump_live.txt');
+    const exitFile = path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
+
+    try {
+      // Simulate leftover live dump from a breakpoint
+      fs.writeFileSync(liveFile, `0x0000000004786B30 22180 (Memory) Block 0x0000000004786B30 of 100 bytes\n   0: 0x00401320:29.1-29.30 (0x00401320)\n`, 'utf8');
+      if (fs.existsSync(exitFile)) {
+        fs.unlinkSync(exitFile);
+      }
+
+      const mockOutput: any = { appendLine: () => {} };
+      const tracker = new (require('../../services/cviResourceTrackerService').CviResourceTrackerService)(mockOutput);
+
+      // Simulate natural session exit
+      (tracker as any).sessionExitedNaturally = true;
+      (tracker as any).liveDumpFilePath = liveFile;
+      (tracker as any).exitDumpFilePath = exitFile;
+
+      (tracker as any).finalizeSession();
+
+      const snap = tracker.snapshot;
+      assert.ok(snap, 'Snapshot should be created');
+      assert.strictEqual(snap.isCleanExit, true, 'Must report clean exit when exit dump does not exist');
+      assert.strictEqual(snap.items.length, 0, 'Must have 0 leaked items, ignoring live dump');
+      assert.strictEqual(fs.existsSync(liveFile), false, 'Live dump must be cleaned up');
+    } finally {
+      if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
+      if (fs.existsSync(exitFile)) fs.unlinkSync(exitFile);
+    }
+  });
+
+  test('finalizeSession parses genuine exit dump and reports leaks', () => {
+    const liveFile = path.join(os.tmpdir(), 'cvi_res_dump_live.txt');
+    const exitFile = path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
+
+    try {
+      if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
+      fs.writeFileSync(exitFile, `0x0000000004786B30 22180 (Memory) Block 0x0000000004786B30 of 256 bytes\n   0: 0x00401320:29.1-29.30 (0x00401320)\n`, 'utf8');
+
+      const mockOutput: any = { appendLine: () => {} };
+      const tracker = new (require('../../services/cviResourceTrackerService').CviResourceTrackerService)(mockOutput);
+
+      (tracker as any).sessionExitedNaturally = true;
+      (tracker as any).liveDumpFilePath = liveFile;
+      (tracker as any).exitDumpFilePath = exitFile;
+
+      (tracker as any).finalizeSession();
+
+      const snap = tracker.snapshot;
+      assert.ok(snap, 'Snapshot should be created');
+      assert.strictEqual(snap.isCleanExit, false, 'Must report leaks when exit dump exists with items');
+      assert.strictEqual(snap.items.length, 1, 'Must report exactly 1 leaked item from exit dump');
+      assert.strictEqual(snap.items[0].sizeBytes, 256);
+      assert.strictEqual(fs.existsSync(exitFile), false, 'Exit dump must be unlinked after finalization');
+    } finally {
+      if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
+      if (fs.existsSync(exitFile)) fs.unlinkSync(exitFile);
+    }
   });
 });

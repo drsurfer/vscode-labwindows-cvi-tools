@@ -2,6 +2,20 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.52] - 2026-11-23
+
+### Fixed & Improved
+- **Resource Tracking - Stale Breakpoint Leak False Positives**:
+  - Segregated live diagnostic dumps (`cvi_res_dump_live.txt`) from final process exit leak dumps (`cvi_res_dump_exit.txt`).
+  - Added deterministic clearing of live breakpoint dumps on execution resume (`continue`, `step`, `next`, `restart`).
+  - Prevented process exit leak analysis from ever falling back to mid-session breakpoint dumps: `finalizeSession()` checks exclusively for `cvi_res_dump_exit.txt`, reporting clean exit (0 leaks) when no exit dump was produced.
+  - Intercepted all `main` return addresses and standard termination functions (`ExitProcess`, `exit`, `_exit`, `quick_exit`, `CloseCVIRTE`, `_CloseCVIRTE`, CRT variants) via internal silent exit breakpoints in `cvi_gdb_hooks.py` (`cvi_install_exit_trap`) and launcher fallback scripts.
+- **Resource Tracking - Call Stack Standardization & Stub Filtering**:
+  - Filtered out compiler internal stubs and runtime wrappers (`stoppoint.c`, `rte_smarttypes.c`, `cvirte.dll`, `__cvi_*`, `_CVI_*`, `_UP_*`, `ReportUPError`, `CVIAssert`, `_LocalsRuntimeCheck`) from user-visible call stacks.
+  - Standardized call stack frame strings to `<function_name> at <file_path>:<line_number>`.
+  - Implemented multi-file allocation disambiguation (`resolveSourceFileAndFunction`, `buildSourceFunctionMap`, `findEnclosingFunctionName`) matching C allocation expressions across project translation units instead of falling back to unrelated active editors.
+  - Enhanced `CviStackFrameNode` tree item to support spaces in file paths and provide direct click navigation (`labwindowsCvi.openResourceLocation`) to the offending source line.
+
 ## [0.0.51] - 2026-11-23
 
 ### Refactored & Improved

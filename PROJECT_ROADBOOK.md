@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.51` (November 2026)  
+> **Current Version:** `0.0.52` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -20,7 +20,7 @@
 4. **Bundled Native Toolchain (Zero External Dependencies):** Native binaries bundled directly in `bin/toolchain/` (`ninja.exe` v1.13.2, `objcopy.exe` v2.47, `gdb.exe` v18.1 with Python 3.9 scripting support) resolving all debugging and compilation prerequisites with Priority 0 without requiring WinGet or MSYS2 packages.
 5. **Advanced Native Debugging & Diagnostics (GDB / DWARF 4):**
    - In-memory PE DWARF symbol enabling via `objcopy.exe` and stoppoint FDE injection.
-   - Non-intrusive live and exit resource tracking (memory allocations, UI panels, file handles) using Windows kernel `VirtualAlloc` to avoid CRT heap pollution.
+   - Non-intrusive live and exit resource tracking (memory allocations, UI panels, file handles) using Windows kernel `VirtualAlloc` to avoid CRT heap pollution, with segregated live vs. exit dump streams to eliminate false positive breakpoint leaks and structured call stack frame parsing.
    - Interception and visual decoration of CVI runtime errors (`ReportUPError`, `_UPLibReportError`, `_LocalsRuntimeCheck`, `CVIAssert`) with call stack popping (`return`) to suppress modal blocking message boxes.
    - Real-time kernel telemetry via `bin/cvi_telemetry.exe` (<0.1% CPU overhead) for thread monitoring and CPU stripchart analysis.
    - Streamlined *Run and Debug* sidebar with single dynamic Debug button gated by active configuration (enabled in Debug, disabled in Release).
@@ -316,7 +316,7 @@ For all development sessions, the following operational protocol is **strictly m
    ```pwsh
    npm run compile && npm test
    ```
-   All tests (currently 71 suites/tests) must pass with zero failures.
+   All tests (currently 78 suites/tests) must pass with zero failures.
 3. **Packaging:** Generate the VSIX package without creating Git tags:
    ```pwsh
    npx @vscode/vsce package --no-git-tag-version

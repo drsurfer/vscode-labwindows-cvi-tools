@@ -12,7 +12,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private lastSessionLeaks: CviResourceSnapshot | null = null;
   private exitSnapshot: CviResourceSnapshot | null = null;
   private activeCviSession: vscode.DebugSession | null = null;
-  private dumpFilePath: string | null = null;
+  private liveDumpFilePath: string | null = null;
+  private exitDumpFilePath: string | null = null;
   private disposables: vscode.Disposable[] = [];
   private isRefreshing = false;
   private sessionExitedNaturally = false;
@@ -70,7 +71,9 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.lastSessionLeaks = null;
         this.sessionStartTime = Date.now();
         this.cviBufAllocated = false;
-        this.dumpFilePath = path.join(os.tmpdir(), 'cvi_res_dump.txt');
+        this.liveDumpFilePath = session.configuration?.cviLiveDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_live.txt');
+        this.exitDumpFilePath = session.configuration?.cviExitDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
+        this.clearDumpFiles();
         this.sessionExitedNaturally = false;
         this.sessionAbortedByUser = false;
 
@@ -130,6 +133,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 this.cancelDebouncedRefresh();
                 this.hasPendingRuntimeError = false;
                 this.clearRuntimeErrorDecoration();
+                this.clearLiveDump();
                 if ((message.command === 'disconnect' || message.command === 'terminate') && !this.sessionExitedNaturally) {
                   this.sessionAbortedByUser = true;
                 }
@@ -149,6 +153,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
               )) {
                 this.hasPendingRuntimeError = false;
                 this.clearRuntimeErrorDecoration();
+                this.clearLiveDump();
               }
               if (message.type === 'event' && message.event === 'output') {
                 const outText = message.body?.output ?? '';
@@ -184,6 +189,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
               if (message.type === 'event' && message.event === 'continued') {
                 this.hasPendingRuntimeError = false;
                 this.clearRuntimeErrorDecoration();
+                this.clearLiveDump();
                 return;
               }
 
@@ -252,22 +258,14 @@ export class CviResourceTrackerService implements vscode.Disposable {
     this.isRefreshing = true;
 
     try {
-      if (!this.dumpFilePath) {
-        this.dumpFilePath = path.join(os.tmpdir(), 'cvi_res_dump.txt');
-        this.sessionExitedNaturally = false;
-        this.sessionAbortedByUser = false;
+      const livePath = this.liveDumpFilePath ?? targetSession.configuration?.cviLiveDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_live.txt');
+      this.liveDumpFilePath = livePath;
+      if (!this.exitDumpFilePath) {
+        this.exitDumpFilePath = targetSession.configuration?.cviExitDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
       }
 
-      // Remove stale dump file if present
-      if (fs.existsSync(this.dumpFilePath)) {
-        try {
-          fs.unlinkSync(this.dumpFilePath);
-        } catch {
-          // ignore
-        }
-      }
-
-      const normalizedDumpPath = this.dumpFilePath.replace(/\\/g, '/');
+      this.clearLiveDump();
+      const normalizedDumpPath = livePath.replace(/\\/g, '/');
 
       // 1. Ensure CVI resource tracking level is active (level 3 = full tracking)
       const is64 = targetSession.configuration?.cviArchitecture !== 'x86';
@@ -320,9 +318,9 @@ export class CviResourceTrackerService implements vscode.Disposable {
         // Check if GDB reported an error or abandoned execution
         if (/abandoned|stopped in another thread|Critical error|SIGTRAP|exception|0xc0000374/i.test(resStr)) {
           this.trace.appendLine('[CVI Resources] ⚠️ Live resource query was safely abandoned by GDB to protect process memory.');
-        } else if (fs.existsSync(this.dumpFilePath)) {
-          const stat = fs.statSync(this.dumpFilePath);
-          this.trace.appendLine(`[CVI Resources] Dump file generated: ${this.dumpFilePath} (${stat.size} bytes).`);
+        } else if (fs.existsSync(livePath)) {
+          const stat = fs.statSync(livePath);
+          this.trace.appendLine(`[CVI Resources] Dump file generated: ${livePath} (${stat.size} bytes).`);
           dumpSuccess = true;
         }
       } catch (err: any) {
@@ -331,8 +329,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
       }
 
       // 3. Read dump file if generated
-      if (dumpSuccess && fs.existsSync(this.dumpFilePath)) {
-        const content = fs.readFileSync(this.dumpFilePath, 'utf8');
+      if (dumpSuccess && fs.existsSync(livePath)) {
+        const content = fs.readFileSync(livePath, 'utf8');
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         let defaultSourceFile = vscode.window.activeTextEditor?.document.fileName;
         if (!defaultSourceFile && workspaceRoot) {
@@ -396,23 +394,18 @@ export class CviResourceTrackerService implements vscode.Disposable {
           otherCount: 0
         }
       };
+      this.clearDumpFiles();
+      this.activeCviSession = null;
+      this.currentSnapshot = null;
       this._onDidChangeData.fire();
       return;
     }
 
-    const dumpFile = this.dumpFilePath ?? path.join(os.tmpdir(), 'cvi_res_dump.txt');
-    let fileIsFresh = false;
-    if (fs.existsSync(dumpFile)) {
-      try {
-        const stat = fs.statSync(dumpFile);
-        fileIsFresh = stat.mtimeMs >= (this.sessionStartTime - 2000) || (Date.now() - stat.mtimeMs) < 180000;
-      } catch {
-        fileIsFresh = true;
-      }
-    }
+    const exitFile = this.exitDumpFilePath ?? path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
+    const exitFileExists = fs.existsSync(exitFile);
 
-    if ((this.sessionExitedNaturally || fileIsFresh) && fs.existsSync(dumpFile)) {
-      const content = fs.readFileSync(dumpFile, 'utf8');
+    if (exitFileExists) {
+      const content = fs.readFileSync(exitFile, 'utf8');
       const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
       let defaultSourceFile = vscode.window.activeTextEditor?.document.fileName;
       if (!defaultSourceFile && workspaceRoot) {
@@ -437,7 +430,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
           // ignore
         }
       }
-      const expectedArtifactLength = (dumpFile?.length ?? 50) + 1;
+      const expectedArtifactLength = (exitFile?.length ?? 50) + 1;
       const parsed = parseResourceDump(content, workspaceRoot, defaultSourceFile, expectedArtifactLength);
       if (parsed.items.length > 0) {
         const leakedItems = parsed.items.map((item) => ({ ...item, isLeaked: true }));
@@ -487,7 +480,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.trace.appendLine('[CVI Resources] ✅ Program terminated cleanly. No resource leaks detected.');
       }
     } else {
-      // Normal termination without leaks or session aborted by user
+      // Normal termination without exit dump (target exited cleanly without leaks)
       this.lastSessionLeaks = {
         timestamp: new Date(),
         isActiveSession: false,
@@ -511,18 +504,33 @@ export class CviResourceTrackerService implements vscode.Disposable {
       }
     }
 
-    // Clean up temporary dump file
-    if (this.dumpFilePath && fs.existsSync(this.dumpFilePath)) {
-      try {
-        fs.unlinkSync(this.dumpFilePath);
-      } catch {
-        // ignore
-      }
-    }
+    // Clean up temporary dump files
+    this.clearDumpFiles();
 
     this.activeCviSession = null;
     this.currentSnapshot = null;
     this._onDidChangeData.fire();
+  }
+
+  private clearLiveDump(): void {
+    if (this.liveDumpFilePath && fs.existsSync(this.liveDumpFilePath)) {
+      try {
+        fs.unlinkSync(this.liveDumpFilePath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private clearDumpFiles(): void {
+    this.clearLiveDump();
+    if (this.exitDumpFilePath && fs.existsSync(this.exitDumpFilePath)) {
+      try {
+        fs.unlinkSync(this.exitDumpFilePath);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   clear(): void {

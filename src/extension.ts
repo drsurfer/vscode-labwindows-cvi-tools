@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviParser } from './model/cviParser';
@@ -634,7 +635,36 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     register('labwindowsCvi.openResourceLocation', async (arg?: { file?: string; line?: number }) => {
       if (!arg?.file) return;
       try {
-        const document = await vscode.workspace.openTextDocument(arg.file);
+        let filePath = arg.file;
+        if (!path.isAbsolute(filePath)) {
+          const wsFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+          if (wsFolder) {
+            const direct = path.join(wsFolder, filePath);
+            if (fs.existsSync(direct)) {
+              filePath = direct;
+            } else {
+              const findFile = (dir: string, depth = 0): string | undefined => {
+                if (depth > 4) return undefined;
+                const entries = fs.readdirSync(dir, { withFileTypes: true });
+                for (const e of entries) {
+                  if (e.isFile() && e.name.toLowerCase() === path.basename(filePath).toLowerCase()) {
+                    return path.join(dir, e.name);
+                  }
+                  if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== '.build') {
+                    const sub = findFile(path.join(dir, e.name), depth + 1);
+                    if (sub) return sub;
+                  }
+                }
+                return undefined;
+              };
+              const found = findFile(wsFolder);
+              if (found) {
+                filePath = found;
+              }
+            }
+          }
+        }
+        const document = await vscode.workspace.openTextDocument(filePath);
         const line = Math.max(0, (arg.line ?? 1) - 1);
         const range = new vscode.Range(line, 0, line, 0);
         await vscode.window.showTextDocument(document, { selection: range, preview: true });

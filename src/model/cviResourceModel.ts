@@ -3,6 +3,16 @@ import * as path from 'path';
 
 export type CviResourceCategory = 'memory' | 'ui' | 'file' | 'thread' | 'communication' | 'other';
 
+export interface CviStackFrame {
+  functionName: string;
+  sourceFile: string;
+  lineNumber: number;
+  columnStart?: number;
+  columnEnd?: number;
+  address?: string;
+  raw?: string;
+}
+
 export interface CviResourceItem {
   id: string; // Hex address (e.g. 0x0000021A4B0) or Handle ID
   variableName?: string;
@@ -13,6 +23,7 @@ export interface CviResourceItem {
   sourceFile?: string;
   lineNumber?: number;
   callStack?: string[];
+  stackFrames?: CviStackFrame[];
   isLeaked?: boolean;
   timestamp?: string;
 }
@@ -81,22 +92,269 @@ export function extractVariableNameFromSource(sourceFile?: string, lineNumber?: 
   return undefined;
 }
 
+export interface CviFunctionSpan {
+  name: string;
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * Builds a line-to-function boundary map for a C source file by parsing function definitions
+ * and tracking brace depth.
+ */
+export function buildSourceFunctionMap(fileContent: string): CviFunctionSpan[] {
+  const spans: CviFunctionSpan[] = [];
+  const lines = fileContent.split(/\r?\n/);
+  let braceDepth = 0;
+  let currentFunc: { name: string; startLine: number } | null = null;
+  let inBlockComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    const line = lines[i];
+
+    let sanitized = '';
+    let inString = false;
+    let inChar = false;
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c];
+      const next = c + 1 < line.length ? line[c + 1] : '';
+
+      if (inBlockComment) {
+        if (ch === '*' && next === '/') {
+          inBlockComment = false;
+          c++;
+        }
+        continue;
+      }
+      if (inString) {
+        if (ch === '\\') {
+          c++;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (inChar) {
+        if (ch === '\\') {
+          c++;
+        } else if (ch === "'") {
+          inChar = false;
+        }
+        continue;
+      }
+
+      if (ch === '/' && next === '*') {
+        inBlockComment = true;
+        c++;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        break;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "'") {
+        inChar = true;
+        continue;
+      }
+
+      sanitized += ch;
+    }
+
+    if (braceDepth === 0 && !currentFunc) {
+      const funcMatch = line.match(/(?:^|\s)(?:(?:static|inline|extern|const|void|int|char|short|long|float|double|signed|unsigned|size_t|[A-Za-z_][A-Za-z0-9_]*_t|[A-Za-z_][A-Za-z0-9_]*)\s+[*&\s]*)+([a-zA-Z_][a-zA-Z0-9_]*)\s*\([^;)]*\)\s*(?:\{|$)/);
+      if (funcMatch) {
+        const candidateName = funcMatch[1];
+        if (!['if', 'while', 'for', 'switch', 'return', 'else', 'sizeof'].includes(candidateName)) {
+          currentFunc = { name: candidateName, startLine: lineNum };
+        }
+      }
+    }
+
+    for (const ch of sanitized) {
+      if (ch === '{') {
+        braceDepth++;
+      } else if (ch === '}') {
+        braceDepth = Math.max(0, braceDepth - 1);
+        if (braceDepth === 0 && currentFunc) {
+          spans.push({
+            name: currentFunc.name,
+            startLine: currentFunc.startLine,
+            endLine: lineNum
+          });
+          currentFunc = null;
+        }
+      }
+    }
+  }
+
+  if (currentFunc) {
+    spans.push({
+      name: currentFunc.name,
+      startLine: currentFunc.startLine,
+      endLine: lines.length
+    });
+  }
+
+  return spans;
+}
+
+export function findEnclosingFunctionName(spans: CviFunctionSpan[], lineNumber: number): string | undefined {
+  for (const span of spans) {
+    if (lineNumber >= span.startLine && lineNumber <= span.endLine) {
+      return span.name;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Checks if a stack frame represents internal compiler stubs or runtime wrappers
+ * that should be filtered out from the user-facing call stack.
+ */
+export function isInternalCviStubFrame(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (
+    lower.includes('stoppoint.c') ||
+    lower.includes('rte_smarttypes.c') ||
+    lower.includes('cvirte.dll') ||
+    lower.includes('kernel32.dll') ||
+    lower.includes('ntdll.dll') ||
+    lower.includes('ucrtbase.dll') ||
+    lower.includes('msvcrt.dll')
+  ) {
+    return true;
+  }
+  if (/\b(?:__cvi_[a-z0-9_]*|_CVI_[A-Za-z0-9_]*|ReportUPError|_UPLib[A-Za-z0-9_]*|CVIAssert|_LocalsRuntimeCheck|_SetCurrentDebuggingLevel)\b/i.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Resolves the source file and function name for a specific line number by matching
+ * against project source files and identifying allocation keywords.
+ */
+export function resolveSourceFileAndFunction(
+  lineNum: number,
+  colStart?: number,
+  colEnd?: number,
+  candidateFiles?: string[],
+  defaultFile?: string
+): { sourceFile?: string; functionName?: string } {
+  const filesToSearch: string[] = [];
+  if (candidateFiles && candidateFiles.length > 0) {
+    for (const f of candidateFiles) {
+      if (!filesToSearch.includes(f)) {
+        filesToSearch.push(f);
+      }
+    }
+  }
+  if (defaultFile && !filesToSearch.includes(defaultFile)) {
+    filesToSearch.push(defaultFile);
+  }
+
+  let matchedFile: string | undefined;
+  const allocKeywordRegex = /\b(?:calloc|malloc|realloc|strdup|free|LoadPanel|DuplicatePanel|DiscardPanel|fopen|fopen_s|fclose|CmtNewTSQ|CmtNewLock|CreateMutex|OpenMutex|NewBitmap|NewCtrl)\b/;
+
+  // 1. Check for keyword match on lineNum
+  for (const f of filesToSearch) {
+    try {
+      if (!fs.existsSync(f)) {
+        continue;
+      }
+      const content = fs.readFileSync(f, 'utf8');
+      const lines = content.split(/\r?\n/);
+      if (lineNum <= lines.length) {
+        const rawLine = lines[lineNum - 1];
+        if (colStart && colEnd && colStart > 0 && colEnd >= colStart) {
+          const slice = rawLine.substring(Math.max(0, colStart - 1), colEnd);
+          if (allocKeywordRegex.test(slice) || slice.includes('(')) {
+            matchedFile = f;
+            break;
+          }
+        }
+        if (allocKeywordRegex.test(rawLine)) {
+          matchedFile = f;
+          break;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 2. Fallback to defaultFile or first file having enough lines
+  if (!matchedFile) {
+    if (defaultFile && fs.existsSync(defaultFile)) {
+      matchedFile = defaultFile;
+    } else if (filesToSearch.length > 0) {
+      matchedFile = filesToSearch[0];
+    }
+  }
+
+  let functionName: string | undefined;
+  if (matchedFile && fs.existsSync(matchedFile)) {
+    try {
+      const content = fs.readFileSync(matchedFile, 'utf8');
+      const spans = buildSourceFunctionMap(content);
+      functionName = findEnclosingFunctionName(spans, lineNum);
+    } catch {
+      // ignore
+    }
+  }
+
+  return { sourceFile: matchedFile, functionName: functionName || 'main' };
+}
+
 export function parseResourceDump(
   content: string,
   workspaceRoot?: string,
   defaultSourceFile?: string,
-  expectedArtifactLength?: number
+  expectedArtifactLength?: number,
+  candidateFiles?: string[]
 ): CviResourceSnapshot {
   const items: CviResourceItem[] = [];
   const lines = content.split(/\r?\n/);
 
+  // Discover candidate source files in workspace if not explicitly provided
+  const resolvedCandidateFiles: string[] = candidateFiles ? [...candidateFiles] : [];
+  if (resolvedCandidateFiles.length === 0 && workspaceRoot && fs.existsSync(workspaceRoot)) {
+    try {
+      const scanDir = (dir: string, depth = 0) => {
+        if (depth > 4) return;
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const e of entries) {
+          if (e.isFile() && /\.(?:c|cpp|cxx)$/i.test(e.name) && !e.name.startsWith('.')) {
+            resolvedCandidateFiles.push(path.join(dir, e.name));
+          } else if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== '.build') {
+            scanDir(path.join(dir, e.name), depth + 1);
+          }
+        }
+      };
+      scanDir(workspaceRoot);
+    } catch {
+      // ignore
+    }
+  }
+  if (defaultSourceFile && !resolvedCandidateFiles.includes(defaultSourceFile)) {
+    resolvedCandidateFiles.push(defaultSourceFile);
+  }
+
   let currentItem: Partial<CviResourceItem> | null = null;
   let currentCallStack: string[] = [];
+  let currentStackFrames: CviStackFrame[] = [];
 
   const finalizeCurrentItem = () => {
     if (currentItem && currentItem.id) {
       if (currentCallStack.length > 0) {
         currentItem.callStack = [...currentCallStack];
+      }
+      if (currentStackFrames.length > 0) {
+        currentItem.stackFrames = [...currentStackFrames];
       }
       if (!currentItem.sourceFile && defaultSourceFile && currentItem.lineNumber) {
         currentItem.sourceFile = defaultSourceFile;
@@ -126,6 +384,7 @@ export function parseResourceDump(
       if (currentItem.category === 'memory' && hasNoUserOrigin && matchesArtifactSize) {
         currentItem = null;
         currentCallStack = [];
+        currentStackFrames = [];
         return;
       }
 
@@ -133,6 +392,7 @@ export function parseResourceDump(
     }
     currentItem = null;
     currentCallStack = [];
+    currentStackFrames = [];
   };
 
   const cviHeaderRegex = /^(0x[0-9a-fA-F]+)\s+(\d+)\s+\(([^)]+)\)\s*(.*)$/;
@@ -213,11 +473,37 @@ export function parseResourceDump(
       const lineE = parseInt(cviFrameMatch[5], 10);
       const colE = parseInt(cviFrameMatch[6], 10);
 
+      const resolved = resolveSourceFileAndFunction(
+        lineNum,
+        colS,
+        colE,
+        resolvedCandidateFiles,
+        defaultSourceFile
+      );
+
+      const resolvedFile = resolved.sourceFile || defaultSourceFile || 'source.c';
+      const funcName = resolved.functionName || 'main';
+      const displayFile = path.basename(resolvedFile);
+      const formattedFrame = `${funcName} at ${displayFile}:${lineNum}`;
+
+      currentCallStack.push(formattedFrame);
+      currentStackFrames.push({
+        functionName: funcName,
+        sourceFile: resolvedFile,
+        lineNumber: lineNum,
+        columnStart: colS,
+        columnEnd: colE,
+        address: fIp,
+        raw: rawLine.trim()
+      });
+
       if (!currentItem.lineNumber) {
         currentItem.lineNumber = lineNum;
       }
+      if (!currentItem.sourceFile && resolved.sourceFile) {
+        currentItem.sourceFile = resolved.sourceFile;
+      }
 
-      currentCallStack.push(`#${fIdx} line ${lineNum}:${colS}-${lineE}:${colE} (${fIp})`);
       continue;
     }
 
@@ -268,21 +554,57 @@ export function parseResourceDump(
 
     // Generic stack frame line, e.g.: "  at main() main.c:42" or "  #0 0x1234 in func() at file.c:10"
     if (currentItem && (rawLine.startsWith('   ') || rawLine.startsWith('\t') || rawLine.trim().startsWith('#') || rawLine.trim().startsWith('at '))) {
-      currentCallStack.push(rawLine.trim());
+      const trimmed = rawLine.trim();
 
-      if (!currentItem.sourceFile) {
-        const frameLocMatch = line.match(/([a-zA-Z0-9_\-\.\/\\]+\.[cChHpP]+)(?::(\d+))?/);
-        if (frameLocMatch) {
-          let filePath = frameLocMatch[1];
+      // Filter out internal compiler stubs and runtime wrappers
+      if (isInternalCviStubFrame(trimmed)) {
+        continue;
+      }
+
+      const frameParsed = trimmed.match(/(?:#\d+\s+)?(?:0x[0-9a-fA-F]+\s+in\s+)?([a-zA-Z0-9_]+)\s*(?:\([^)]*\))?\s*(?:at\s+)?([a-zA-Z0-9_\-\.\/\\]+\.[cChHpP]+)?(?::(\d+))?/);
+      let funcName = 'main';
+      let filePath: string | undefined;
+      let lineNum: number | undefined;
+
+      if (frameParsed) {
+        if (frameParsed[1] && !['at', 'in'].includes(frameParsed[1])) {
+          funcName = frameParsed[1];
+        }
+        if (frameParsed[2]) {
+          filePath = frameParsed[2];
           if (workspaceRoot && !path.isAbsolute(filePath)) {
             filePath = path.join(workspaceRoot, filePath);
           }
-          currentItem.sourceFile = filePath;
-          if (frameLocMatch[2]) {
-            currentItem.lineNumber = parseInt(frameLocMatch[2], 10);
-          }
+        }
+        if (frameParsed[3]) {
+          lineNum = parseInt(frameParsed[3], 10);
         }
       }
+
+      if (!filePath && defaultSourceFile) {
+        filePath = defaultSourceFile;
+      }
+
+      if (filePath && lineNum) {
+        const displayFile = path.basename(filePath);
+        currentCallStack.push(`${funcName} at ${displayFile}:${lineNum}`);
+        currentStackFrames.push({
+          functionName: funcName,
+          sourceFile: filePath,
+          lineNumber: lineNum,
+          raw: trimmed
+        });
+
+        if (!currentItem.sourceFile) {
+          currentItem.sourceFile = filePath;
+        }
+        if (!currentItem.lineNumber) {
+          currentItem.lineNumber = lineNum;
+        }
+      } else {
+        currentCallStack.push(trimmed);
+      }
+      continue;
     }
   }
 
