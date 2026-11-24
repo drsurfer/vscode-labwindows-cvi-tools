@@ -2,6 +2,24 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.53] - 2026-11-24
+
+### Added & Improved
+- **Compiler Predefined Macros Alignment (Ninja Build Pipeline)**:
+  - Audited and categorized LabWindows/CVI compiler predefined macros between autonomous Clang definitions and batch-injected definitions (`CallCC.bat`).
+  - Implemented dynamic synthesis of all batch-injected predefined macros in `cviNinjaGenerator.ts`:
+    - **Installed CVI Version (`_CVI_`)**: Dynamically calculated from CVI version, label, or PE info (`"2000"` for CVI 2020, `"1900"` for CVI 2019, `"1700"` for CVI 2017, etc.).
+    - **Configuration Mode**: Emits `-DNDEBUG="1"` in Release and `-D_CVI_DEBUG_="1"` in Debug.
+    - **Target Type**: Emits `-D_CVI_EXE_="1"`, `-D_CVI_DLL_="1"`, or `-D_CVI_LIB_="1"` based on target type (fixing previous default to executable for static libraries).
+    - **Console Application**: Emits `-D_CONSOLE="1"` when "Create console application" is enabled for executables.
+    - **Architecture & Bitness**: Strictly aligned 32-bit (`_NI_i386_`, `_NI_mswin32_`, `_M_IX86`) vs 64-bit (`_NI_x64_`, `_NI_mswin64_`, `_WIN64`, `WIN64`, `__WIN64__`, `_M_X64`, `_M_AMD64`).
+    - **Licensing**: Emits `-D_CVI_FDS_="1"` for Full Development System and `-D_CVI_BASE_="1"` for Base Package.
+    - **Run-time Support & Binding**: Dynamic evaluation of `_LINK_CVIRTE_`, `_LINK_INSTRSUP_`, `_LINK_CVI_LVRT_` and `_CVI_RTE_SHARED_`, `_CVI_RTE_SXS_*`.
+    - **Profiling & C99**: Dynamic emission of `_CVI_PROFILE_LEVEL_` (`"0"`, `"1"`, `"2"`) and `_CVI_C99_EXTENSIONS_` (`"1"`, `"0"`).
+    - **Version Info**: Formatted 4-part numeric version strings for `_TARGET_FILE_VERSION_` and `_TARGET_PRODUCT_VERSION_` (stripping increment symbols).
+    - **Configuration Name**: Clean CVI configuration name for `_CVI_CONFIGURATION_NAME_`.
+    - **Encoding**: Emits `-DCVI_UTF8="1"` when UTF-8 encoding is enabled.
+
 ## [0.0.52] - 2026-11-23
 
 ### Fixed & Improved

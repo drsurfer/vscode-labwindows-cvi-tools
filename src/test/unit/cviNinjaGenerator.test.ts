@@ -5,8 +5,9 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { CviParser, CviBuildOptions } from '../../model/cviParser';
-import { CviNinjaGenerator } from '../../services/cviNinjaGenerator';
+import { CviNinjaGenerator, resolveCviVersionMacro, cleanNumericVersion } from '../../services/cviNinjaGenerator';
 import { CviInstallation, CviWorkspaceProjectRef, CviProject } from '../../model/types';
+import { CviNativeTargetSettings } from '../../model/cviTargetSettings';
 
 describe('CviNinjaGenerator Unit Tests', () => {
   const parser = new CviParser();
@@ -1020,5 +1021,312 @@ describe('CviNinjaGenerator Unit Tests', () => {
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
+  });
+
+  describe('Predefined Macros Resolution & Ninja Parity Tests', () => {
+    test('resolveCviVersionMacro resolves year-based and major.minor versions', () => {
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2020', label: 'CVI2020', source: 'scan' }), '2000');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2019', label: 'CVI2019', source: 'scan' }), '1900');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2017', label: 'CVI2017', source: 'scan' }), '1700');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2015', label: 'CVI2015', source: 'scan' }), '1500');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2013', label: 'CVI2013', source: 'scan' }), '1300');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI91', version: '9.1', label: 'CVI91', source: 'scan' }), '910');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI301', version: '3.0.1', label: 'CVI301', source: 'scan' }), '301');
+      assert.strictEqual(resolveCviVersionMacro(undefined), '2000');
+    });
+
+    test('cleanNumericVersion extracts 4-part numeric version string', () => {
+      assert.strictEqual(cleanNumericVersion('1.0.0.0+'), '1.0.0.0');
+      assert.strictEqual(cleanNumericVersion('2.3.4'), '2.3.4.0');
+      assert.strictEqual(cleanNumericVersion('3.0'), '3.0.0.0');
+      assert.strictEqual(cleanNumericVersion(undefined), '1.0.0.0');
+      assert.strictEqual(cleanNumericVersion('invalid'), '1.0.0.0');
+    });
+
+    test('emits exact predefined macros for 32-bit Debug Executable with Console App and FDS', () => {
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+        label: 'CVI2020',
+        source: 'scan'
+      };
+      const project: CviProject = {
+        name: 'test_macros_32',
+        path: 'd:\\test\\test_macros_32.prj',
+        targetType: 'Executable',
+        folders: [],
+        files: []
+      };
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 0,
+        name: 'test_macros_32',
+        relativePath: 'test_macros_32.prj',
+        absolutePath: 'd:\\test\\test_macros_32.prj',
+        exists: true
+      };
+      const targetSettings: CviNativeTargetSettings = {
+        targetType: 'Executable',
+        outputPath: 'd:\\test\\test.exe',
+        applicationTitle: 'Test App',
+        iconFile: '',
+        runtimeSupport: 'Full Runtime Support',
+        runtimeBinding: 'Shared',
+        generateSourceDocumentation: 'None',
+        manifestEmbed: true,
+        manifestPath: '',
+        embedProjectUirs: false,
+        generateMapFile: false,
+        createConsoleApplication: true,
+        embedTimestamp: false,
+        usingLoadExternalModule: false,
+        forcedModules: [],
+        useDefaultImportLibBaseName: true,
+        importLibBaseName: '',
+        whereToCopyDll: 'Do not copy',
+        customDirectoryToCopyDll: '',
+        useIviSubdirectoriesForImportLibraries: false,
+        useVxiPnpSubdirectoriesForImportLibraries: false,
+        dllExports: 'Symbols marked as export',
+        exportFiles: [],
+        addTypeLibToDll: false,
+        includeTypeLibHelpLinks: false,
+        tlbHelpStyle: 'None',
+        typeLibFpFile: '',
+        addNiTypeInfoToDll: false,
+        useSingleHeaderForNiTypeInfo: false,
+        singleHeaderNiTypeInfoFile: '',
+        versionInfo: {
+          numericFileVersion: '1.2.3.4',
+          numericProductVersion: '1.2.3.4',
+          comments: '',
+          companyName: '',
+          fileDescription: '',
+          fileVersion: '1.2.3.4+',
+          internalName: '',
+          legalCopyright: '',
+          legalTrademarks: '',
+          originalFilename: '',
+          privateBuild: '',
+          productName: '',
+          productVersion: '1.2.3.4+',
+          specialBuild: ''
+        },
+        signing: {
+          enabled: false,
+          store: '',
+          certificate: '',
+          timestampUrl: '',
+          descriptionUrl: '',
+          signDebugBuild: false
+        }
+      };
+
+      const macros = generator.generatePredefinedMacros({
+        project,
+        projectRef,
+        installation: dummyInstallation,
+        buildMode: 'debug',
+        effectiveConfig: {
+          mode: 'debug',
+          displayLabel: 'Debug',
+          is64Bit: false,
+          isRelease: false
+        },
+        outputDir: 'd:\\test',
+        finalTargetPath: 'd:\\test\\test.exe',
+        hasFdsLicense: true,
+        targetSettings
+      });
+
+      // Essential symbols for 32-bit Debug Executable with FDS & Console
+      assert.ok(macros.includes('-D_CVI_="2000"'), 'Must define _CVI_="2000"');
+      assert.ok(macros.includes('-D_NI_i386_="1"'), 'Must define _NI_i386_="1"');
+      assert.ok(macros.includes('-D_NI_mswin_="1"'), 'Must define _NI_mswin_="1"');
+      assert.ok(macros.includes('-D_NI_mswin32_="1"'), 'Must define _NI_mswin32_="1"');
+      assert.ok(macros.includes('-D_CVI_DEBUG_="1"'), 'Must define _CVI_DEBUG_="1"');
+      assert.ok(macros.includes('-D_CVI_EXE_="1"'), 'Must define _CVI_EXE_="1"');
+      assert.ok(macros.includes('-D_CONSOLE="1"'), 'Must define _CONSOLE="1" for console app');
+      assert.ok(macros.includes('-D_LINK_CVIRTE_="1"'), 'Must define _LINK_CVIRTE_="1"');
+      assert.ok(macros.includes('-D_CVI_FDS_="1"'), 'Must define _CVI_FDS_="1" for FDS license');
+      assert.ok(macros.includes('-D_M_IX86="400"'), 'Must define _M_IX86="400"');
+      assert.ok(macros.includes('-D_TARGET_FILE_VERSION_="\\"1.2.3.4\\""'), 'Must strip increment symbol');
+      assert.ok(macros.includes('-D_TARGET_PRODUCT_VERSION_="\\"1.2.3.4\\""'), 'Must strip increment symbol');
+      assert.ok(macros.includes('-D_CVI_CONFIGURATION_NAME_="\\"Debug\\""'), 'Must define standard CVI config name');
+      assert.ok(macros.includes('-D_CVI_RTE_SHARED_="1"'), 'Must define _CVI_RTE_SHARED_="1"');
+
+      // Negative assertions
+      assert.ok(!macros.includes('-DNDEBUG="1"'), 'Must not define NDEBUG in Debug mode');
+      assert.ok(!macros.includes('-D_NI_x64_="1"'), 'Must not define 64-bit macro in 32-bit build');
+      assert.ok(!macros.includes('-D_WIN64="1"'), 'Must not define _WIN64 in 32-bit build');
+      assert.ok(!macros.includes('-D_CVI_DLL_="1"'), 'Must not define _CVI_DLL_ for Executable');
+      assert.ok(!macros.includes('-D_CVI_LIB_="1"'), 'Must not define _CVI_LIB_ for Executable');
+    });
+
+    test('emits exact predefined macros for 64-bit Release DLL with Base license and SxS DLL binding', () => {
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2019',
+        label: 'CVI2019',
+        source: 'scan'
+      };
+      const project: CviProject = {
+        name: 'test_dll_64',
+        path: 'd:\\test\\test_dll_64.prj',
+        targetType: 'Dynamic Link Library',
+        folders: [],
+        files: []
+      };
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 0,
+        name: 'test_dll_64',
+        relativePath: 'test_dll_64.prj',
+        absolutePath: 'd:\\test\\test_dll_64.prj',
+        exists: true
+      };
+      const targetSettings: any = {
+        targetType: 'Dynamic Link Library',
+        runtimeSupport: 'Full Runtime Support',
+        runtimeBinding: 'Side-by-side',
+        createConsoleApplication: false
+      };
+
+      const macros = generator.generatePredefinedMacros({
+        project,
+        projectRef,
+        installation: dummyInstallation,
+        buildMode: 'release64',
+        effectiveConfig: {
+          mode: 'release64',
+          displayLabel: 'Release64',
+          is64Bit: true,
+          isRelease: true
+        },
+        outputDir: 'd:\\test',
+        finalTargetPath: 'd:\\test\\test.dll',
+        hasFdsLicense: false,
+        targetSettings
+      });
+
+      assert.ok(macros.includes('-D_CVI_="1900"'), 'Must define _CVI_="1900" for CVI 2019');
+      assert.ok(macros.includes('-D_NI_x64_="1"'), 'Must define _NI_x64_="1"');
+      assert.ok(macros.includes('-D_NI_mswin64_="1"'), 'Must define _NI_mswin64_="1"');
+      assert.ok(macros.includes('-D_WIN64="1"'), 'Must define _WIN64="1"');
+      assert.ok(macros.includes('-DWIN64="1"'), 'Must define WIN64="1"');
+      assert.ok(macros.includes('-D__WIN64__="1"'), 'Must define __WIN64__="1"');
+      assert.ok(macros.includes('-D_M_X64="1"'), 'Must define _M_X64="1"');
+      assert.ok(macros.includes('-D_M_AMD64="1"'), 'Must define _M_AMD64="1"');
+      assert.ok(macros.includes('-DNDEBUG="1"'), 'Must define NDEBUG="1" in Release mode');
+      assert.ok(macros.includes('-D_CVI_DLL_="1"'), 'Must define _CVI_DLL_="1"');
+      assert.ok(macros.includes('-D_CVI_BASE_="1"'), 'Must define _CVI_BASE_="1" when FDS is false');
+      assert.ok(macros.includes('-D_CVI_RTE_SXS_FOR_DLL_ONLY_="1"'), 'Must define _CVI_RTE_SXS_FOR_DLL_ONLY_="1" for SxS DLL');
+      assert.ok(macros.includes('-D_CVI_CONFIGURATION_NAME_="\\"Release64\\""'), 'Must define Release64 config name');
+
+      // Negative assertions
+      assert.ok(!macros.includes('-D_CVI_DEBUG_="1"'), 'Must not define _CVI_DEBUG_ in Release');
+      assert.ok(!macros.includes('-D_NI_i386_="1"'), 'Must not define 32-bit macro in 64-bit build');
+      assert.ok(!macros.includes('-D_M_IX86="400"'), 'Must not define _M_IX86 in 64-bit build');
+      assert.ok(!macros.includes('-D_CVI_EXE_="1"'), 'Must not define _CVI_EXE_ for DLL');
+      assert.ok(!macros.includes('-D_CONSOLE="1"'), 'Must not define _CONSOLE for DLL');
+    });
+
+    test('emits exact predefined macros for Static Library with Instrument Driver support & Profiling', () => {
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2017',
+        label: 'CVI2017',
+        source: 'scan'
+      };
+      const project: CviProject = {
+        name: 'test_lib',
+        path: 'd:\\test\\test_lib.prj',
+        targetType: 'Static Library',
+        folders: [],
+        files: []
+      };
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 0,
+        name: 'test_lib',
+        relativePath: 'test_lib.prj',
+        absolutePath: 'd:\\test\\test_lib.prj',
+        exists: true
+      };
+      const targetSettings: any = {
+        targetType: 'Static Library',
+        runtimeSupport: 'Instrument Driver Support Only'
+      };
+
+      const macros = generator.generatePredefinedMacros({
+        project,
+        projectRef,
+        installation: dummyInstallation,
+        buildMode: 'debug',
+        effectiveConfig: {
+          mode: 'debug',
+          displayLabel: 'Debug',
+          is64Bit: false,
+          isRelease: false
+        },
+        outputDir: 'd:\\test',
+        finalTargetPath: 'd:\\test\\test.lib',
+        targetSettings,
+        buildOptions: {
+          profiling: 'User functions',
+          enableC99: true
+        } as any
+      });
+
+      assert.ok(macros.includes('-D_CVI_="1700"'), 'Must define _CVI_="1700" for CVI 2017');
+      assert.ok(macros.includes('-D_CVI_LIB_="1"'), 'Must define _CVI_LIB_="1" for Static Library');
+      assert.ok(macros.includes('-D_LINK_INSTRSUP_="1"'), 'Must define _LINK_INSTRSUP_="1" for instrument driver support');
+      assert.ok(macros.includes('-D_CVI_PROFILE_LEVEL_="1"'), 'Must define _CVI_PROFILE_LEVEL_="1" for User functions');
+      assert.ok(!macros.includes('-D_CVI_EXE_="1"'), 'Must not define _CVI_EXE_ for Static Library');
+      assert.ok(!macros.includes('-D_CVI_DLL_="1"'), 'Must not define _CVI_DLL_ for Static Library');
+      assert.ok(!macros.includes('-D_LINK_CVIRTE_="1"'), 'Must not define _LINK_CVIRTE_ for instrument driver support');
+    });
+
+    test('honors Custom configuration name, disabled C99 and UTF-8 encoding', () => {
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+        label: 'CVI2020',
+        source: 'scan'
+      };
+      const project: CviProject = {
+        name: 'test_custom',
+        path: 'd:\\test\\test_custom.prj',
+        targetType: 'Executable',
+        folders: [],
+        files: []
+      };
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 0,
+        name: 'test_custom',
+        relativePath: 'test_custom.prj',
+        absolutePath: 'd:\\test\\test_custom.prj',
+        exists: true
+      };
+
+      const macros = generator.generatePredefinedMacros({
+        project,
+        projectRef,
+        installation: dummyInstallation,
+        buildMode: 'debug',
+        effectiveConfig: {
+          mode: 'debug',
+          customName: 'CustomTargetOpt',
+          displayLabel: 'CustomTargetOpt (Debug x86)',
+          is64Bit: false,
+          isRelease: false
+        },
+        outputDir: 'd:\\test',
+        finalTargetPath: 'd:\\test\\test.exe',
+        isUtf8: true,
+        buildOptions: {
+          enableC99: false,
+          profiling: 'User functions and other calls'
+        } as any
+      });
+
+      assert.ok(macros.includes('-D_CVI_CONFIGURATION_NAME_="\\"CustomTargetOpt\\""'), 'Must emit clean custom configuration name');
+      assert.ok(macros.includes('-D_CVI_C99_EXTENSIONS_="0"'), 'Must emit _CVI_C99_EXTENSIONS_="0" when disabled');
+      assert.ok(macros.includes('-D_CVI_PROFILE_LEVEL_="2"'), 'Must emit _CVI_PROFILE_LEVEL_="2" for level 2 profiling');
+      assert.ok(macros.includes('-DCVI_UTF8="1"'), 'Must emit -DCVI_UTF8="1" when isUtf8 is true');
+    });
   });
 });

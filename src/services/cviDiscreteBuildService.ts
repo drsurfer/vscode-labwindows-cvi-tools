@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
+import { CviNativeTargetSettings } from '../model/cviTargetSettings';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
@@ -316,6 +317,12 @@ export class CviDiscreteBuildService {
       // 3. Generate Ninja files
       try {
         const itemBuildOptions = this.parser.getNativeBuildOptions(item.absolutePath, workspacePath, isCustom ? customConfig : mode);
+        let itemTargetSettings: CviNativeTargetSettings | undefined;
+        try {
+          itemTargetSettings = this.parser.getNativeTargetSettings(item.absolutePath, isCustom ? customConfig : mode);
+        } catch {
+          // Fallback to undefined if target settings cannot be parsed
+        }
         this.generator.generate({
           projectRef: item,
           project,
@@ -339,7 +346,8 @@ export class CviDiscreteBuildService {
           manifestEmbed,
           manifestPath,
           compilerDefines: itemBuildOptions.compilerDefines,
-          buildOptions: itemBuildOptions
+          buildOptions: itemBuildOptions,
+          targetSettings: itemTargetSettings
         });
       } catch (err: any) {
         if (this._abortRequested) {

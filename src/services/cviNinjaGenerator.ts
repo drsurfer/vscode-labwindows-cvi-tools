@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } from '../model/types';
 import { CviBuildOptions, CviParser } from '../model/cviParser';
+import { CviNativeTargetSettings } from '../model/cviTargetSettings';
+import { hasFullDevelopmentSystemLicense } from './cviInstallationService';
 
 export interface NinjaGenerationOptions {
   projectRef: CviWorkspaceProjectRef;
@@ -28,6 +30,9 @@ export interface NinjaGenerationOptions {
   manifestPath?: string;
   compilerDefines?: string;
   buildOptions?: CviBuildOptions;
+  targetSettings?: CviNativeTargetSettings;
+  hasFdsLicense?: boolean;
+  isUtf8?: boolean;
 }
 
 export interface ResolvedFunctionPanels {
@@ -46,7 +51,8 @@ export class CviNinjaGenerator {
     const { outputDir, project } = options;
     fs.mkdirSync(outputDir, { recursive: true });
 
-    const targetType = options.targetType || project.targetType || 'Executable';
+    const targetSettings = this.getEffectiveTargetSettings(options);
+    const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
     const isLib = targetType === 'Static Library';
 
     // 0. Resolve Function Panel (Instrument Driver) dependencies
@@ -105,7 +111,8 @@ export class CviNinjaGenerator {
     lines.push(`#include "${sdkHeader}"`);
     lines.push('');
 
-    const targetType = options.targetType || project.targetType || 'Executable';
+    const targetSettings = this.getEffectiveTargetSettings(options);
+    const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
     const isLib = targetType === 'Static Library';
     const isDll = targetType === 'Dynamic Link Library';
     const isExe = !isLib && !isDll;
@@ -251,6 +258,161 @@ export class CviNinjaGenerator {
       enableAssignmentInConditionalWarning: true,
       concurrentCompiles: 4
     };
+  }
+
+  private getEffectiveTargetSettings(options: NinjaGenerationOptions): CviNativeTargetSettings | undefined {
+    if (options.targetSettings) {
+      return options.targetSettings;
+    }
+    if (options.projectRef?.absolutePath && fs.existsSync(options.projectRef.absolutePath)) {
+      try {
+        const configScope = options.effectiveConfig.customName ?? options.effectiveConfig.mode;
+        return this.parser.getNativeTargetSettings(options.projectRef.absolutePath, configScope);
+      } catch {
+        // Fallback to undefined
+      }
+    }
+    return undefined;
+  }
+
+  public generatePredefinedMacros(options: NinjaGenerationOptions): string[] {
+    const { installation, effectiveConfig, project } = options;
+    const is64 = effectiveConfig.is64Bit;
+    const isRelease = effectiveConfig.isRelease;
+    const buildOptions = this.getEffectiveBuildOptions(options);
+    const targetSettings = this.getEffectiveTargetSettings(options);
+
+    const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
+
+    const cviVersion = resolveCviVersionMacro(installation);
+
+    const flags: string[] = [
+      `-D_CVI_="${cviVersion}"`,
+      is64 ? '-D_NI_x64_="1"' : '-D_NI_i386_="1"',
+      '-D_NI_mswin_="1"',
+      is64 ? '-D_NI_mswin64_="1"' : '-D_NI_mswin32_="1"',
+      isRelease ? '-DNDEBUG="1"' : '-D_CVI_DEBUG_="1"',
+      targetType === 'Dynamic Link Library'
+        ? '-D_CVI_DLL_="1"'
+        : targetType === 'Static Library'
+        ? '-D_CVI_LIB_="1"'
+        : '-D_CVI_EXE_="1"'
+    ];
+
+    // Console Application switch (Executables only)
+    if (targetType === 'Executable' && (targetSettings?.createConsoleApplication ?? false)) {
+      flags.push('-D_CONSOLE="1"');
+    }
+
+    // Run-time support
+    const runtimeSupport = (targetSettings?.runtimeSupport ?? '').toLowerCase();
+    if (runtimeSupport.includes('instrument driver')) {
+      flags.push('-D_LINK_INSTRSUP_="1"');
+    } else if (runtimeSupport.includes('labview') || runtimeSupport.includes('lvrt')) {
+      flags.push('-D_LINK_CVI_LVRT_="1"');
+    } else {
+      flags.push('-D_LINK_CVIRTE_="1"');
+    }
+
+    // Full Development System license check
+    const isFds = options.hasFdsLicense ?? hasFullDevelopmentSystemLicense();
+    if (isFds) {
+      flags.push('-D_CVI_FDS_="1"');
+    } else {
+      flags.push('-D_CVI_BASE_="1"');
+    }
+
+    // Common Windows runtime & compiler compatibility macros
+    flags.push(
+      '-D_CVI_USE_FUNCS_FOR_VARS_="1"',
+      '-D__DEFALIGN="8"',
+      '-D_NI_VC_="220"',
+      '-D_WIN32="1"'
+    );
+    if (is64) {
+      flags.push('-D_WIN64="1"');
+    }
+    flags.push('-DWIN32="1"');
+    if (is64) {
+      flags.push('-DWIN64="1"');
+    }
+    flags.push('-D__WIN32__="1"');
+    if (is64) {
+      flags.push('-D__WIN64__="1"');
+    }
+    flags.push(
+      '-D_WINDOWS="1"',
+      '-D__NT__="1"'
+    );
+
+    if (is64) {
+      flags.push('-D_M_X64="1"', '-D_M_AMD64="1"');
+    } else {
+      flags.push('-D_M_IX86="400"');
+    }
+
+    flags.push(
+      '-D__FLAT__="1"',
+      '-D_PUSHPOP_SUPPORTED="1"',
+      `-D_CVI_C99_EXTENSIONS_="${buildOptions.enableC99 ? '1' : '0'}"`
+    );
+
+    // Profiling level (Release is always 0)
+    let profileLevel = '0';
+    if (!isRelease) {
+      const prof = (buildOptions.profiling ?? '').toLowerCase();
+      if (prof.includes('other') || prof.includes('calls') || prof.includes('level 2')) {
+        profileLevel = '2';
+      } else if (prof.includes('func') || prof.includes('level 1')) {
+        profileLevel = '1';
+      }
+    }
+    flags.push(`-D_CVI_PROFILE_LEVEL_="${profileLevel}"`);
+
+    // Target Version Info
+    const fileVer = cleanNumericVersion(
+      targetSettings?.versionInfo?.numericFileVersion || targetSettings?.versionInfo?.fileVersion
+    );
+    const prodVer = cleanNumericVersion(
+      targetSettings?.versionInfo?.numericProductVersion || targetSettings?.versionInfo?.productVersion
+    );
+    flags.push(`-D_TARGET_FILE_VERSION_="\\"${fileVer}\\""`);
+    flags.push(`-D_TARGET_PRODUCT_VERSION_="\\"${prodVer}\\""`);
+
+    // Configuration Name (e.g. "Debug", "Debug64", "Release", "Release64", or customName)
+    let configName: string;
+    if (effectiveConfig.customName) {
+      configName = effectiveConfig.customName;
+    } else {
+      configName = is64 ? (isRelease ? 'Release64' : 'Debug64') : (isRelease ? 'Release' : 'Debug');
+    }
+    flags.push(`-D_CVI_CONFIGURATION_NAME_="\\"${configName}\\""`);
+
+    // Runtime binding
+    const runtimeBinding = (targetSettings?.runtimeBinding ?? '').toLowerCase();
+    if (runtimeBinding.includes('application') || runtimeBinding.includes('entire')) {
+      flags.push('-D_CVI_RTE_SXS_FOR_ENTIRE_APP_="1"');
+    } else if (runtimeBinding.includes('side-by-side') || runtimeBinding.includes('sxs')) {
+      if (targetType === 'Dynamic Link Library') {
+        flags.push('-D_CVI_RTE_SXS_FOR_DLL_ONLY_="1"');
+      } else {
+        flags.push('-D_CVI_RTE_SXS_FOR_EXE_ONLY_="1"');
+      }
+    } else {
+      flags.push('-D_CVI_RTE_SHARED_="1"');
+    }
+
+    // UTF-8 Character Set
+    if (options.isUtf8) {
+      flags.push('-DCVI_UTF8="1"');
+    }
+
+    // User-defined Compiler Defines from Build Options
+    const userDefines = parseUserDefines(options.compilerDefines || buildOptions.compilerDefines || '');
+    const userDefineFlags = userDefines.map(formatDefineFlag);
+    flags.push(...userDefineFlags);
+
+    return flags;
   }
 
   private generateCompilerOptions(
@@ -466,7 +628,8 @@ export class CviNinjaGenerator {
     const { project, projectRef, installation, effectiveConfig, outputDir } = options;
     const is64 = effectiveConfig.is64Bit;
     const isRelease = effectiveConfig.isRelease;
-    const targetType = options.targetType || project.targetType || 'Executable';
+    const targetSettings = this.getEffectiveTargetSettings(options);
+    const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
     const isLib = targetType === 'Static Library';
     const isDll = targetType === 'Dynamic Link Library';
 
@@ -634,44 +797,12 @@ export class CviNinjaGenerator {
     const sdkHeaders = installation.sdkHeaderPath ?? '';
     const debugFlag = isDebug ? '-g' : '';
 
-    // User-defined Compiler Defines from Build Options
-    const userDefines = parseUserDefines(options.compilerDefines || '');
-    const userDefineFlags = userDefines.map(formatDefineFlag);
+    // Predefined & User-defined compiler defines
+    const predefinedFlags = this.generatePredefinedMacros(options);
+    const defines = predefinedFlags.join(' ');
 
-    // Defines for clang
-    const defines = [
-      '-D_CVI_="2000"',
-      is64 ? '-D_NI_x64_="1"' : '-D_NI_i386_="1"',
-      '-D_NI_mswin_="1"',
-      is64 ? '-D_NI_mswin64_="1"' : '-D_NI_mswin32_="1"',
-      !effectiveConfig.isRelease ? '-D_CVI_DEBUG_="1"' : '',
-      project.targetType === 'Dynamic Link Library' ? '-D_CVI_DLL_="1"' : '-D_CVI_EXE_="1"',
-      '-D_LINK_CVIRTE_="1"',
-      '-D_CVI_FDS_="1"',
-      '-D_CVI_USE_FUNCS_FOR_VARS_="1"',
-      '-D__DEFALIGN="8"',
-      '-D_NI_VC_="220"',
-      '-D_WIN32="1"',
-      is64 ? '-D_WIN64="1"' : '',
-      '-DWIN32="1"',
-      is64 ? '-DWIN64="1"' : '',
-      '-D__WIN32__="1"',
-      is64 ? '-D__WIN64__="1"' : '',
-      '-D_WINDOWS="1"',
-      '-D__NT__="1"',
-      is64 ? '-D_M_X64="1" -D_M_AMD64="1"' : '-D_M_IX86="400"',
-      '-D__FLAT__="1"',
-      '-D_PUSHPOP_SUPPORTED="1"',
-      '-D_CVI_C99_EXTENSIONS_="1"',
-      '-D_CVI_PROFILE_LEVEL_="0"',
-      '-D_TARGET_FILE_VERSION_="\\"1.0.0.0\\""',
-      '-D_TARGET_PRODUCT_VERSION_="\\"1.0.0.0\\""',
-      `-D_CVI_CONFIGURATION_NAME_="\\"${effectiveConfig.displayLabel}\\""`,
-      '-D_CVI_RTE_SHARED_="1"',
-      ...userDefineFlags
-    ].filter(Boolean).join(' ');
-
-    const targetType = options.targetType || project.targetType || 'Executable';
+    const targetSettings = this.getEffectiveTargetSettings(options);
+    const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
     const isLib = targetType === 'Static Library';
     const isDll = targetType === 'Dynamic Link Library';
 
@@ -956,4 +1087,56 @@ export function formatDefineFlag(symbol: string): string {
     return `-D${name}="${value}"`.replace(/\$/g, '$$$$');
   }
   return `-D${symbol}="1"`.replace(/\$/g, '$$$$');
+}
+
+/**
+ * Resolves the numeric version string for the _CVI_ predefined macro based on the CVI installation.
+ * For year-based versions (CVI 2013-2020+), maps Year Y -> (Y - 2000) * 100 (e.g. 2020 -> "2000", 2019 -> "1900").
+ * For major.minor versions, maps major * 100 + minor * 10 (e.g. 20.0 -> "2000", 9.1 -> "910").
+ */
+export function resolveCviVersionMacro(installation?: CviInstallation): string {
+  if (!installation) {
+    return '2000';
+  }
+  const rootStr = `${installation.label ?? ''} ${installation.version ?? ''} ${installation.root ?? ''}`;
+
+  // Match 4-digit year e.g. "CVI2020", "2020", "CVI2019", "CVI2017"
+  const yearMatch = rootStr.match(/(?:cvi\s*|version\s*)?(20\d\d)\b/i);
+  if (yearMatch) {
+    const year = parseInt(yearMatch[1], 10);
+    const major = year - 2000;
+    return String(major * 100);
+  }
+
+  // Match major.minor format e.g. "20.0", "19.0", "9.1", "3.0.1"
+  const verMatch = rootStr.match(/\b(\d+)\.(\d+)(?:\.(\d+))?\b/);
+  if (verMatch) {
+    let major = parseInt(verMatch[1], 10);
+    const minor = parseInt(verMatch[2], 10);
+    const tiny = verMatch[3] ? parseInt(verMatch[3], 10) : 0;
+    if (major >= 2000) {
+      major -= 2000;
+    }
+    return String(major * 100 + minor * 10 + tiny);
+  }
+
+  return '2000';
+}
+
+/**
+ * Normalizes Version Info string to a 4-segment numeric version (e.g. "1.0.0.0"), stripping any trailing "+" or letters.
+ */
+export function cleanNumericVersion(versionStr?: string): string {
+  if (!versionStr) {
+    return '1.0.0.0';
+  }
+  const match = versionStr.match(/\b(\d+(?:\.\d+){1,3})\b/);
+  if (!match) {
+    return '1.0.0.0';
+  }
+  const parts = match[1].split('.');
+  while (parts.length < 4) {
+    parts.push('0');
+  }
+  return parts.slice(0, 4).join('.');
 }

@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.52` (November 2026)  
+> **Current Version:** `0.0.53` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -14,7 +14,7 @@
 `labwindows-cvi-tools` is a production-grade development environment for Visual Studio Code tailored for ANSI C applications built with **National Instruments LabWindows™/CVI™** (versions 2013 through 2020+). It overcomes the historical limitations of the proprietary NI CVI IDE by providing:
 1. **High-Fidelity Workspace & Project Management:** Full roundtrip serialization of CVI workspace (`.cws`) and project (`.prj`) INI documents, virtual folder hierarchies, file inclusion/exclusion, and per-configuration target options.
 2. **Dual-Engine Build Pipeline:**
-   - **Discrete Ninja Engine:** Generates `build.ninja` and drives NI's native compiler toolchain directly (`clang.exe -cc1`, `rc.exe`, `cvilink.exe`) with multi-core parallelism (`-j <N>`), incremental dependency tracking (`deps = gcc`), Function Panel (`.fp`) recursive dependency resolution, and isolated intermediate artifact placement in `.build/<Config>/`.
+   - **Discrete Ninja Engine:** Generates `build.ninja` and drives NI's native compiler toolchain directly (`clang.exe -cc1`, `rc.exe`, `cvilink.exe`) with multi-core parallelism (`-j <N>`), incremental dependency tracking (`deps = gcc`), Function Panel (`.fp`) recursive dependency resolution, 100% legacy-aligned compiler predefined macro synthesis (`cvi_defines`), and isolated intermediate artifact placement in `.build/<Config>/`.
    - **Legacy `compile.exe` Driver:** Concise build logging matching the NI IDE in the primary channel (`LabWindows/CVI`) with detailed diagnostics segregated into `LabWindows/CVI Build Trace`.
 3. **Full Build Steps Lifecycle:** Strict execution order (Custom Build Actions $\rightarrow$ Pre-Build Actions $\rightarrow$ Post-Build Actions) with native expansion of all 17 CVI environment macros and atomic process cancellation via `taskkill /T /F`.
 4. **Bundled Native Toolchain (Zero External Dependencies):** Native binaries bundled directly in `bin/toolchain/` (`ninja.exe` v1.13.2, `objcopy.exe` v2.47, `gdb.exe` v18.1 with Python 3.9 scripting support) resolving all debugging and compilation prerequisites with Priority 0 without requiring WinGet or MSYS2 packages.
@@ -316,7 +316,7 @@ For all development sessions, the following operational protocol is **strictly m
    ```pwsh
    npm run compile && npm test
    ```
-   All tests (currently 78 suites/tests) must pass with zero failures.
+   All tests (currently 84 suites/tests) must pass with zero failures.
 3. **Packaging:** Generate the VSIX package without creating Git tags:
    ```pwsh
    npx @vscode/vsce package --no-git-tag-version
