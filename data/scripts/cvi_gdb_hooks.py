@@ -4,21 +4,38 @@
 import gdb
 import struct
 
-class _CviTrackingInitBp(gdb.Breakpoint):
-    """Silent breakpoint on main to activate CVI Resource Tracking level 3."""
+class _CviSetEnableResourceTrackingHook(gdb.Breakpoint):
+    """Silent internal breakpoint on SetEnableResourceTracking to monitor dynamic tracking state."""
+    def __init__(self, spec):
+        super().__init__(spec, internal=True)
+
     def stop(self):
-        for sym in ["_SetCurrentDebuggingLevel", "__SetCurrentDebuggingLevel"]:
-            try:
-                gdb.parse_and_eval("(void)" + sym + "(3)")
-                break
-            except Exception:
-                pass
+        try:
+            frame = gdb.newest_frame()
+            arch = frame.architecture().name()
+            inferior = gdb.selected_inferior()
+            if '64' in arch:
+                try:
+                    val = int(frame.read_register('rcx'))
+                except Exception:
+                    val = int(gdb.parse_and_eval('(long long)$rcx'))
+            else:
+                try:
+                    esp = int(frame.read_register('esp'))
+                except Exception:
+                    esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
+                val = struct.unpack('<I', inferior.read_memory(esp + 4, 4))[0]
+            gdb.write(f'[CVI_RESOURCE_TRACKING_STATE] {val}\n', gdb.STDOUT)
+        except Exception:
+            pass
         return False
 
-try:
-    _CviTrackingInitBp("main")
-except Exception:
-    pass
+for sym in ['cvirte!SetEnableResourceTracking', 'SetEnableResourceTracking', '_SetEnableResourceTracking']:
+    try:
+        _CviSetEnableResourceTrackingHook(sym)
+        break
+    except Exception:
+        pass
 
 class _CviDebugPrintfHook(gdb.Breakpoint):
     """Silent internal breakpoint on OutputDebugStringA to capture DebugPrintf output."""

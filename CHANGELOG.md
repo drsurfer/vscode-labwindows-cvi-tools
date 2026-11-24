@@ -2,6 +2,20 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.54] - 2026-11-24
+
+### Fixed & Improved
+- **Standard Debugging Leak Suppression & Dynamic `SetEnableResourceTracking(1)` Activation**:
+  - Removed unconditional runtime promotion to Extended debugging (`_SetCurrentDebuggingLevel(3)`) in `cvi_gdb_hooks.py`. The inferior process now strictly adheres to the build option debugging level (`Standard`, `Extended`, `None`).
+  - Added silent internal GDB breakpoint on `SetEnableResourceTracking` (`_CviSetEnableResourceTrackingHook`) intercepting parameter on `$rcx` (x64) and `[esp + 4]` (x86) and notifying the extension in real time via DAP stdout event `[CVI_RESOURCE_TRACKING_STATE] <val>`.
+  - Added dynamic state tracking in `CviResourceTrackerService` (`isTrackingDynamicallyEnabled`, `wasTrackingEverEnabledInSession`) and evaluation check via `GetEnableResourceTracking()` on pause and refresh.
+  - In `Debugging Level: Standard` without `SetEnableResourceTracking(1)`, exit leak analysis is safely bypassed, suppressing all spurious memory leak warning popups and keeping the Resource Tracking tree view in its informative placeholder state.
+  - When `SetEnableResourceTracking(1)` is called dynamically in C code during Standard debugging, the Resource Tracking panel unlocks in real time, displays live allocations at breakpoints, and detects/reports genuine exit leaks.
+- **Status Bar Color Behavior & Settings Cleanup**:
+  - Removed custom `onDidStartDebugSession` / `onDidTerminateDebugSession` listeners in `extension.ts` that were mutating `workbench.colorCustomizations` in `.vscode/settings.json`.
+  - Added startup migration in `activate()` to remove lingering `'statusBar.background': '#cc6633'` from workspace settings.
+  - VS Code native theme engine now controls the status bar debugging color seamlessly via `statusBar.debuggingBackground` without disk churn, reload flickers, or permanent orange locks.
+
 ## [0.0.53] - 2026-11-24
 
 ### Added & Improved

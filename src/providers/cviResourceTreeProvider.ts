@@ -50,7 +50,10 @@ export class CviResourceTreeProvider implements vscode.TreeDataProvider<CviResou
   }
 
   private getRootNodes(): CviResourceTreeNode[] {
-    if (this.isExtendedCheck && !this.isExtendedCheck()) {
+    const isExtended = this.isExtendedCheck ? this.isExtendedCheck() : false;
+    const isTrackingActive = isExtended || this.tracker.isTrackingActive;
+
+    if (!isTrackingActive) {
       const msg = "Enable resource tracking by selecting the 'Extended' debugging level or by calling SetEnableResourceTracking if you select the 'Standard' debugging level.";
       return [
         new CviStatusNode(

@@ -141,43 +141,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void debugSettings.update('showInStatusBar', 'never', vscode.ConfigurationTarget.Workspace);
   }
 
-  // Restore amber status bar during active debug sessions
-  let previousStatusBarColor: unknown = undefined;
-  let previousStatusBarFgColor: unknown = undefined;
-  context.subscriptions.push(
-    vscode.debug.onDidStartDebugSession((session) => {
-      if (session.type === 'cppdbg' || session.type === 'cvi') {
-        const config = vscode.workspace.getConfiguration('workbench');
-        const colors = config.get<Record<string, string>>('colorCustomizations') || {};
-        previousStatusBarColor = colors['statusBar.background'];
-        previousStatusBarFgColor = colors['statusBar.foreground'];
-        const updatedColors = {
-          ...colors,
-          'statusBar.background': '#cc6633',
-          'statusBar.foreground': '#ffffff'
-        };
-        void config.update('colorCustomizations', updatedColors, vscode.ConfigurationTarget.Workspace);
-      }
-    }),
-    vscode.debug.onDidTerminateDebugSession((session) => {
-      if (session.type === 'cppdbg' || session.type === 'cvi') {
-        const config = vscode.workspace.getConfiguration('workbench');
-        const colors = { ...(config.get<Record<string, string>>('colorCustomizations') || {}) };
-        if (previousStatusBarColor !== undefined) {
-          colors['statusBar.background'] = previousStatusBarColor as string;
-        } else {
-          delete colors['statusBar.background'];
-        }
-        if (previousStatusBarFgColor !== undefined) {
-          colors['statusBar.foreground'] = previousStatusBarFgColor as string;
-        } else {
-          delete colors['statusBar.foreground'];
-        }
-        const updated = Object.keys(colors).length > 0 ? colors : undefined;
-        void config.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
-      }
-    })
-  );
+  // Clean up any lingering orange status bar overrides left in workspace settings by previous extension versions
+  const workbenchConfig = vscode.workspace.getConfiguration('workbench');
+  const colorCustomizations = workbenchConfig.get<Record<string, string>>('colorCustomizations');
+  if (colorCustomizations && ('statusBar.background' in colorCustomizations || 'statusBar.foreground' in colorCustomizations)) {
+    const cleaned = { ...colorCustomizations };
+    let changed = false;
+    if (cleaned['statusBar.background'] === '#cc6633') {
+      delete cleaned['statusBar.background'];
+      changed = true;
+    }
+    if (cleaned['statusBar.foreground'] === '#ffffff') {
+      delete cleaned['statusBar.foreground'];
+      changed = true;
+    }
+    if (changed) {
+      const updated = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+      void workbenchConfig.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
+    }
+  }
 
   const statusBarItems = [
     createStatusBarAction('$(home)', 'LabWindows/CVI home', 'labwindowsCvi.openHome', 99),

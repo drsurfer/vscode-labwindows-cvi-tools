@@ -56,6 +56,12 @@ export class CviDebugLauncherService {
     const project = this.workspaces.getProject(ref);
     const run = this.projectSettings.getSettings(ref).run;
     const effective = this.buildHost.resolveProjectEffectiveBuildConfig(ref, ref);
+    const buildOptions = this.parser.getNativeBuildOptions(
+      ref.absolutePath,
+      this.workspaces.currentWorkspace?.path,
+      effective.customName || effective.mode
+    );
+    const isExtended = buildOptions.debuggingLevel === 'Extended';
     const targetPath = this.parser.getTargetPath(ref.absolutePath, effective.customName || effective.mode);
     const useExternalHost = project?.targetType === 'Dynamic Link Library' && run.externalProcessPath.trim().length > 0;
     const rawExecutablePath = useExternalHost ? run.externalProcessPath.trim() : targetPath;
@@ -209,6 +215,8 @@ export class CviDebugLauncherService {
       request: 'launch',
       targetArchitecture: is64 ? 'x64' : 'x86',
       cviArchitecture: is64 ? 'x64' : 'x86',
+      cviExtendedDebugging: isExtended,
+      cviDebuggingLevel: buildOptions.debuggingLevel,
       cviExitDumpPath: exitDumpPathNormalized,
       cviLiveDumpPath: liveDumpPathNormalized,
       program: executablePath,

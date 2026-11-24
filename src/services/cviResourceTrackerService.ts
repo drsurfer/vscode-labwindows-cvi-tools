@@ -20,6 +20,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private sessionAbortedByUser = false;
   private sessionStartTime = 0;
   private cviBufAllocated = false;
+  private isTrackingDynamicallyEnabled = false;
+  private wasTrackingEverEnabledInSession = false;
   private refreshDebounceTimer?: NodeJS.Timeout;
   private runtimeErrorDecorationType?: vscode.TextEditorDecorationType;
   private hasPendingRuntimeError = false;
@@ -42,6 +44,11 @@ export class CviResourceTrackerService implements vscode.Disposable {
 
   get isSessionActive(): boolean {
     return !!this.activeCviSession;
+  }
+
+  get isTrackingActive(): boolean {
+    const isExtended = this.activeCviSession?.configuration?.cviExtendedDebugging === true;
+    return isExtended || this.isTrackingDynamicallyEnabled || (this.lastSessionLeaks !== null);
   }
 
   get hasLeaks(): boolean {
@@ -71,6 +78,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.lastSessionLeaks = null;
         this.sessionStartTime = Date.now();
         this.cviBufAllocated = false;
+        this.isTrackingDynamicallyEnabled = session.configuration?.cviExtendedDebugging === true;
+        this.wasTrackingEverEnabledInSession = this.isTrackingDynamicallyEnabled;
         this.liveDumpFilePath = session.configuration?.cviLiveDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_live.txt');
         this.exitDumpFilePath = session.configuration?.cviExitDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
         this.clearDumpFiles();
@@ -157,6 +166,20 @@ export class CviResourceTrackerService implements vscode.Disposable {
               }
               if (message.type === 'event' && message.event === 'output') {
                 const outText = message.body?.output ?? '';
+
+                if (outText.includes('[CVI_RESOURCE_TRACKING_STATE] 1')) {
+                  this.isTrackingDynamicallyEnabled = true;
+                  this.wasTrackingEverEnabledInSession = true;
+                  this.trace.appendLine('[CVI Resources] Dynamic resource tracking enabled via SetEnableResourceTracking(1).');
+                  this._onDidChangeData.fire();
+                  return;
+                } else if (outText.includes('[CVI_RESOURCE_TRACKING_STATE] 0')) {
+                  this.isTrackingDynamicallyEnabled = false;
+                  this.trace.appendLine('[CVI Resources] Dynamic resource tracking disabled via SetEnableResourceTracking(0).');
+                  this._onDidChangeData.fire();
+                  return;
+                }
+
                 const errorMatch = outText.match(/CVI Error:\s*([^\r\n]+)/);
                 if (errorMatch) {
                   this.pendingErrorMessage = errorMatch[1].trim();
@@ -267,24 +290,51 @@ export class CviResourceTrackerService implements vscode.Disposable {
       this.clearLiveDump();
       const normalizedDumpPath = livePath.replace(/\\/g, '/');
 
-      // 1. Ensure CVI resource tracking level is active (level 3 = full tracking)
+      // 1. Ensure CVI resource tracking level is active (level 3 = full tracking) for Extended debugging only
       const is64 = targetSession.configuration?.cviArchitecture !== 'x86';
       const primarySetDbg = is64 ? '__SetCurrentDebuggingLevel' : '_SetCurrentDebuggingLevel';
       const fallbackSetDbg = is64 ? '_SetCurrentDebuggingLevel' : '__SetCurrentDebuggingLevel';
       const primaryDump = is64 ? '__CVI_Resource_DumpToFile' : '_CVI_Resource_DumpToFile';
       const fallbackDump = is64 ? '_CVI_Resource_DumpToFile' : '__CVI_Resource_DumpToFile';
 
+      const isExtended = targetSession.configuration?.cviExtendedDebugging === true;
+
       if (!this.cviBufAllocated) {
-        try {
-          await targetSession.customRequest('evaluate', { expression: `-exec call (void)${primarySetDbg}(3)`, context: 'repl' });
-        } catch {
+        if (isExtended) {
           try {
-            await targetSession.customRequest('evaluate', { expression: `-exec call (void)${fallbackSetDbg}(3)`, context: 'repl' });
+            await targetSession.customRequest('evaluate', { expression: `-exec call (void)${primarySetDbg}(3)`, context: 'repl' });
           } catch {
-            // ignore
+            try {
+              await targetSession.customRequest('evaluate', { expression: `-exec call (void)${fallbackSetDbg}(3)`, context: 'repl' });
+            } catch {
+              // ignore
+            }
           }
         }
         this.cviBufAllocated = true;
+      }
+
+      // Check if resource tracking is currently active (either Extended or dynamic SetEnableResourceTracking)
+      let isTrackingOn = isExtended || this.isTrackingDynamicallyEnabled;
+      if (!isTrackingOn) {
+        try {
+          const res = await targetSession.customRequest('evaluate', {
+            expression: '-exec call (int)GetEnableResourceTracking()',
+            context: 'repl'
+          });
+          const resStr = typeof res?.result === 'string' ? res.result : JSON.stringify(res);
+          if (resStr.includes('= 1')) {
+            isTrackingOn = true;
+            this.isTrackingDynamicallyEnabled = true;
+            this.wasTrackingEverEnabledInSession = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!isTrackingOn) {
+        return;
       }
 
       // 2. Invoke resource dump directly to normalized dump file path
@@ -397,6 +447,21 @@ export class CviResourceTrackerService implements vscode.Disposable {
       this.clearDumpFiles();
       this.activeCviSession = null;
       this.currentSnapshot = null;
+      this._onDidChangeData.fire();
+      return;
+    }
+
+    // In standalone unit tests without an active session, default to true;
+    // in real sessions, check if Extended debugging was configured or dynamic tracking was enabled.
+    const isExtended = this.activeCviSession ? this.activeCviSession.configuration?.cviExtendedDebugging === true : true;
+    const wasTrackingActive = isExtended || this.wasTrackingEverEnabledInSession;
+
+    if (!wasTrackingActive) {
+      this.trace.appendLine('[CVI Resources] Resource tracking was not active for this session (Standard debugging without SetEnableResourceTracking(1)). Exit leak check skipped.');
+      this.lastSessionLeaks = null;
+      this.currentSnapshot = null;
+      this.activeCviSession = null;
+      this.clearDumpFiles();
       this._onDidChangeData.fire();
       return;
     }

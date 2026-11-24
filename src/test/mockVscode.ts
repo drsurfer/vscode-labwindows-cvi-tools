@@ -99,6 +99,9 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       }
     },
     ThemeIcon: class MockThemeIcon {
+      constructor(public id: string, public color?: any) {}
+    },
+    ThemeColor: class MockThemeColor {
       constructor(public id: string) {}
     },
     window: {

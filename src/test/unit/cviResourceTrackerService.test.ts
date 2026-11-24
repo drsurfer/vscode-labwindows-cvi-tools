@@ -12,7 +12,7 @@ import {
   isInternalCviStubFrame,
   resolveSourceFileAndFunction
 } from '../../model/cviResourceModel';
-import { CviStackFrameNode } from '../../providers/cviResourceTreeProvider';
+import { CviStackFrameNode, CviResourceTreeProvider, CviStatusNode } from '../../providers/cviResourceTreeProvider';
 
 describe('CviResourceTrackerService Model Tests', () => {
   test('formats bytes properly into human-readable strings', () => {
@@ -244,5 +244,91 @@ int main(void)
       if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
       if (fs.existsSync(exitFile)) fs.unlinkSync(exitFile);
     }
+  });
+
+  test('Standard debugging without SetEnableResourceTracking(1) suppresses exit leaks', () => {
+    const exitFile = path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
+    try {
+      fs.writeFileSync(exitFile, `0x0000000004786B30 22180 (Memory) Block 0x0000000004786B30 of 100 bytes\n   0: 0x00401320:29.1-29.30 (0x00401320)\n`, 'utf8');
+
+      const mockOutput: any = { appendLine: () => {} };
+      const tracker = new (require('../../services/cviResourceTrackerService').CviResourceTrackerService)(mockOutput);
+
+      (tracker as any).sessionExitedNaturally = true;
+      (tracker as any).exitDumpFilePath = exitFile;
+      (tracker as any).activeCviSession = {
+        configuration: { cviExtendedDebugging: false, cviDebuggingLevel: 'Standard' }
+      };
+      (tracker as any).wasTrackingEverEnabledInSession = false;
+
+      (tracker as any).finalizeSession();
+
+      assert.strictEqual(tracker.snapshot, null, 'Snapshot must be null when tracking was never active in Standard mode');
+      assert.strictEqual(tracker.isTrackingActive, false, 'isTrackingActive must be false');
+      assert.strictEqual(fs.existsSync(exitFile), false, 'Exit dump must be cleaned up');
+    } finally {
+      if (fs.existsSync(exitFile)) fs.unlinkSync(exitFile);
+    }
+  });
+
+  test('Standard debugging with dynamic SetEnableResourceTracking(1) enables tracking and reports leaks', () => {
+    const exitFile = path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
+    try {
+      fs.writeFileSync(exitFile, `0x0000000004786B30 22180 (Memory) Block 0x0000000004786B30 of 100 bytes\n   0: 0x00401320:29.1-29.30 (0x00401320)\n`, 'utf8');
+
+      const mockOutput: any = { appendLine: () => {} };
+      const tracker = new (require('../../services/cviResourceTrackerService').CviResourceTrackerService)(mockOutput);
+
+      (tracker as any).sessionExitedNaturally = true;
+      (tracker as any).exitDumpFilePath = exitFile;
+      (tracker as any).activeCviSession = {
+        configuration: { cviExtendedDebugging: false, cviDebuggingLevel: 'Standard' }
+      };
+      // Simulate dynamic SetEnableResourceTracking(1)
+      (tracker as any).isTrackingDynamicallyEnabled = true;
+      (tracker as any).wasTrackingEverEnabledInSession = true;
+
+      (tracker as any).finalizeSession();
+
+      const snap = tracker.snapshot;
+      assert.ok(snap, 'Snapshot must be created when dynamic tracking was active');
+      assert.strictEqual(snap.isCleanExit, false, 'Must report leak');
+      assert.strictEqual(snap.items.length, 1);
+      assert.strictEqual(snap.items[0].sizeBytes, 100);
+      assert.strictEqual(tracker.isTrackingActive, true, 'isTrackingActive must be true after reporting leaks');
+    } finally {
+      if (fs.existsSync(exitFile)) fs.unlinkSync(exitFile);
+    }
+  });
+
+  test('CviResourceTreeProvider displays placeholder when inactive and unlocks when tracking activates', async () => {
+    const mockOutput: any = { appendLine: () => {} };
+    const tracker = new (require('../../services/cviResourceTrackerService').CviResourceTrackerService)(mockOutput);
+
+    // Static check returns false (Standard mode)
+    const provider = new CviResourceTreeProvider(tracker, () => false);
+
+    // Initial state: inactive
+    let roots = await provider.getChildren();
+    assert.strictEqual(roots.length, 1);
+    assert.ok(roots[0] instanceof CviStatusNode);
+    assert.ok((roots[0].label as string).includes('Enable resource tracking by selecting'));
+
+    // Dynamic activation
+    (tracker as any).isTrackingDynamicallyEnabled = true;
+    (tracker as any).activeCviSession = { id: 'test_session', name: 'test' };
+    (tracker as any).currentSnapshot = {
+      sessionId: 'test_session',
+      timestamp: new Date(),
+      isActiveSession: true,
+      totalBytes: 0,
+      items: [],
+      summary: { totalCount: 0, memoryCount: 0, uiCount: 0, fileCount: 0, threadCount: 0, communicationCount: 0, otherCount: 0 }
+    };
+
+    roots = await provider.getChildren();
+    assert.strictEqual(roots.length, 1);
+    assert.ok(roots[0] instanceof CviStatusNode);
+    assert.ok((roots[0].label as string).includes('Active Debug Session: Ready'));
   });
 });

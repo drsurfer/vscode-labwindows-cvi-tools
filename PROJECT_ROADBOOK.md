@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.53` (November 2026)  
+> **Current Version:** `0.0.54` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -267,6 +267,18 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
   - Extracted inline GDB Python hooks into `data/scripts/cvi_gdb_hooks.py`.
   - Decomposed `cviParser.ts` into `cviIniUtils.ts`, `cviTargetSettings.ts`, `cviBuildOptionsModel.ts`, `cviLibrarySync.ts`, and `cviFolderManager.ts`, dropping file size from 2,817 to ~520 lines while maintaining 100% API compatibility.
   - Merged and consolidated project documentation into this `PROJECT_ROADBOOK.md`.
+- **v0.0.52:** Resource tracking stale breakpoint false positives and call stack standardization:
+  - Segregated live breakpoint dumps (`cvi_res_dump_live.txt`) from final process exit dumps (`cvi_res_dump_exit.txt`).
+  - Added deterministic clearing on resume and silent exit breakpoints on `main` return addresses and CRT termination functions.
+  - Standardized call stack format to `<function_name> at <file_path>:<line_number>` with multi-file project disambiguation and internal stub filtering.
+- **v0.0.53:** Predefined macros alignment for Ninja compiler parity:
+  - Audited autonomous Clang definitions vs. legacy batch-injected macros.
+  - Dynamic synthesis of `_CVI_`, `_CVI_DEBUG_`/`NDEBUG`, target types (`_CVI_EXE_`, `_CVI_DLL_`, `_CVI_LIB_`), bitness, FDS/Base licensing, runtime support, SxS binding, profiling levels, and UTF-8 encoding.
+- **v0.0.54:** Standard debugging leak suppression, dynamic `SetEnableResourceTracking(1)` activation, and status bar color fix:
+  - Removed unconditional runtime promotion to level 3 in GDB hooks; inferior process adheres strictly to configured debugging level.
+  - Silent GDB breakpoint on `SetEnableResourceTracking` emits real-time DAP event `[CVI_RESOURCE_TRACKING_STATE] <val>`.
+  - Resource Tracking panel dynamically unlocks and displays live allocations upon `SetEnableResourceTracking(1)` in Standard mode, reporting exit leaks only when tracking was activated.
+  - Removed `.vscode/settings.json` mutations in `extension.ts`, relying on native VS Code `statusBar.debuggingBackground` without reload flickers or permanent orange lock.
 
 ---
 
@@ -316,7 +328,7 @@ For all development sessions, the following operational protocol is **strictly m
    ```pwsh
    npm run compile && npm test
    ```
-   All tests (currently 84 suites/tests) must pass with zero failures.
+   All tests (currently 87 suites/tests) must pass with zero failures.
 3. **Packaging:** Generate the VSIX package without creating Git tags:
    ```pwsh
    npx @vscode/vsce package --no-git-tag-version
