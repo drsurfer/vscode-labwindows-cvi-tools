@@ -2,6 +2,16 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.55] - 2026-11-26
+
+### Fixed & Improved
+- **Startup Prerequisites Output (`CviPrerequisitesService`)**:
+  - Automatic startup check (`checkOnStartup`) now emits only a single concise line (`LabWindows/CVI Tools ok`) when all prerequisites are satisfied, avoiding clutter in the `"LabWindows/CVI"` output channel.
+  - When any prerequisite is missing/unverified on startup, the full report is emitted and `"LabWindows/CVI"` output channel is opened automatically.
+  - Manual execution via `LabWindows/CVI: Check Prerequisites (Doctor)` continues to emit and show the full report.
+- **Orange Debugging Status Bar (`#cc6633`)**:
+  - Restored orange (`#cc6633` background, `#ffffff` foreground) status bar during active CVI debug sessions by targeting `statusBar.debuggingBackground` and `statusBar.debuggingForeground` in `workbench.colorCustomizations`—never touching `statusBar.background`, so the non-debugging status bar always remains at the active theme's default color.
+
 ## [0.0.54] - 2026-11-24
 
 ### Fixed & Improved

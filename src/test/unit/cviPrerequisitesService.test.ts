@@ -110,4 +110,98 @@ describe('CviPrerequisitesService Unit Tests', () => {
     const hasFds = dummyInstallationService.hasFullDevelopmentSystemLicense();
     assert.strictEqual(typeof hasFds, 'boolean', 'hasFullDevelopmentSystemLicense must return a boolean');
   });
+
+  test('checkOnStartup logs only "LabWindows/CVI Tools ok" without showing output when all prerequisites are satisfied', async () => {
+    let showCalled = false;
+    const out: any = {
+      lines: [] as string[],
+      append(val: string) { this.lines.push(val); },
+      appendLine(val: string) { this.lines.push(val + '\n'); },
+      show() { showCalled = true; }
+    };
+    const svc = new CviPrerequisitesService(dummyContext, dummyInstallationService, dummyGdbService, out);
+    (svc as any).analyze = async () => ({
+      timestamp: new Date(),
+      cvi: { found: true, installations: [], discreteTools: {} },
+      cpptools: { installed: true, enabled: true },
+      ninja: { found: true, version: '1.13.2', isOptional: true },
+      debugger: { debuggerReady: true },
+      status: { coreReady: true, discreteReady: true, gdbReady: true, debuggingReady: true, summary: 'All ok' }
+    });
+
+    await svc.checkOnStartup();
+    const text = out.lines.join('');
+    assert.strictEqual(text.trim(), 'LabWindows/CVI Tools ok');
+    assert.strictEqual(showCalled, false, 'Output channel should not be shown automatically when all prerequisites are ok');
+  });
+
+  test('checkOnStartup logs full report and shows output when a prerequisite is missing', async () => {
+    let showCalled = false;
+    const out: any = {
+      lines: [] as string[],
+      append(val: string) { this.lines.push(val); },
+      appendLine(val: string) { this.lines.push(val + '\n'); },
+      show() { showCalled = true; }
+    };
+    const svc = new CviPrerequisitesService(dummyContext, dummyInstallationService, dummyGdbService, out);
+    (svc as any).analyze = async () => ({
+      timestamp: new Date(),
+      cvi: {
+        found: true,
+        installations: [{ version: '2020', label: 'CVI 2020', rootPath: 'C:\\CVI', clangExe: 'clang.exe', cvilinkExe: 'cvilink.exe', rcExe: 'rc.exe' }],
+        discreteTools: {
+          clang: { found: true },
+          linker: { found: true },
+          rc: { found: true },
+          sdkHeaders: { found: true },
+          sdkLibs32: { found: true },
+          sdkLibs64: { found: true }
+        }
+      },
+      cpptools: { installed: true, enabled: true },
+      ninja: { found: false, isOptional: true },
+      debugger: { debuggerReady: true },
+      status: { coreReady: true, discreteReady: false, gdbReady: true, debuggingReady: true, summary: 'Ninja missing' }
+    });
+
+    await svc.checkOnStartup();
+    const text = out.lines.join('');
+    assert.ok(text.includes('Environment & Prerequisites Analysis'), 'Full report banner must be logged on missing prerequisite');
+    assert.strictEqual(showCalled, true, 'Output channel must be shown when a prerequisite is missing');
+  });
+
+  test('checkPrerequisitesInteractive always logs full report and shows output even when all prerequisites are ok', async () => {
+    let showCalled = false;
+    const out: any = {
+      lines: [] as string[],
+      append(val: string) { this.lines.push(val); },
+      appendLine(val: string) { this.lines.push(val + '\n'); },
+      show() { showCalled = true; }
+    };
+    const svc = new CviPrerequisitesService(dummyContext, dummyInstallationService, dummyGdbService, out);
+    (svc as any).analyze = async () => ({
+      timestamp: new Date(),
+      cvi: {
+        found: true,
+        installations: [{ version: '2020', label: 'CVI 2020', rootPath: 'C:\\CVI', clangExe: 'clang.exe', cvilinkExe: 'cvilink.exe', rcExe: 'rc.exe' }],
+        discreteTools: {
+          clang: { found: true },
+          linker: { found: true },
+          rc: { found: true },
+          sdkHeaders: { found: true },
+          sdkLibs32: { found: true },
+          sdkLibs64: { found: true }
+        }
+      },
+      cpptools: { installed: true, enabled: true },
+      ninja: { found: true, version: '1.13.2', isOptional: true },
+      debugger: { debuggerReady: true },
+      status: { coreReady: true, discreteReady: true, gdbReady: true, debuggingReady: true, summary: 'All ok' }
+    });
+
+    await svc.checkPrerequisitesInteractive();
+    const text = out.lines.join('');
+    assert.ok(text.includes('Environment & Prerequisites Analysis'), 'Full report must always be logged when invoked manually');
+    assert.strictEqual(showCalled, true, 'Output channel must be shown when invoked manually');
+  });
 });

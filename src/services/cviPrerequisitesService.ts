@@ -522,7 +522,13 @@ export class CviPrerequisitesService {
       }
     }
 
-    this.logReport(report);
+    const allOk = report.status.coreReady && report.status.discreteReady && report.status.debuggingReady;
+    if (allOk) {
+      this.output.appendLine('LabWindows/CVI Tools ok');
+    } else {
+      this.logReport(report);
+      this.output.show(true);
+    }
 
     // If core CVI is missing, warn the user
     if (!report.cvi.found) {

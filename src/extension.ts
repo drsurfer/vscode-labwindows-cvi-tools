@@ -141,10 +141,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void debugSettings.update('showInStatusBar', 'never', vscode.ConfigurationTarget.Workspace);
   }
 
-  // Clean up any lingering orange status bar overrides left in workspace settings by previous extension versions
+  // Clean up any lingering orange status bar overrides left in workspace settings
   const workbenchConfig = vscode.workspace.getConfiguration('workbench');
   const colorCustomizations = workbenchConfig.get<Record<string, string>>('colorCustomizations');
-  if (colorCustomizations && ('statusBar.background' in colorCustomizations || 'statusBar.foreground' in colorCustomizations)) {
+  if (colorCustomizations) {
     const cleaned = { ...colorCustomizations };
     let changed = false;
     if (cleaned['statusBar.background'] === '#cc6633') {
@@ -155,11 +155,76 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       delete cleaned['statusBar.foreground'];
       changed = true;
     }
+    if (!vscode.debug.activeDebugSession) {
+      if (cleaned['statusBar.debuggingBackground'] === '#cc6633') {
+        delete cleaned['statusBar.debuggingBackground'];
+        changed = true;
+      }
+      if (cleaned['statusBar.debuggingForeground'] === '#ffffff') {
+        delete cleaned['statusBar.debuggingForeground'];
+        changed = true;
+      }
+    }
     if (changed) {
       const updated = Object.keys(cleaned).length > 0 ? cleaned : undefined;
       void workbenchConfig.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
     }
   }
+
+  // Apply orange (#cc6633) statusBar.debuggingBackground during active CVI debug sessions
+  // without ever touching statusBar.background (which stays at the theme's default outside debugging).
+  let activeCviDebugSessions = 0;
+  let appliedDebugStatusBarColor = false;
+  const isCviDebugSession = (session: vscode.DebugSession): boolean =>
+    session.type === 'cvi' ||
+    (session.type === 'cppdbg' &&
+      (session.name.toLowerCase().includes('cvi') ||
+        Boolean(session.configuration?.cviProject) ||
+        Boolean(session.configuration?.cviArchitecture)));
+
+  context.subscriptions.push(
+    vscode.debug.onDidStartDebugSession((session) => {
+      if (!isCviDebugSession(session)) {
+        return;
+      }
+      activeCviDebugSessions++;
+      const config = vscode.workspace.getConfiguration('workbench');
+      const colors = config.get<Record<string, string>>('colorCustomizations') || {};
+      if (!colors['statusBar.debuggingBackground']) {
+        appliedDebugStatusBarColor = true;
+        const updatedColors = {
+          ...colors,
+          'statusBar.debuggingBackground': '#cc6633',
+          'statusBar.debuggingForeground': colors['statusBar.debuggingForeground'] ?? '#ffffff'
+        };
+        void config.update('colorCustomizations', updatedColors, vscode.ConfigurationTarget.Workspace);
+      }
+    }),
+    vscode.debug.onDidTerminateDebugSession((session) => {
+      if (!isCviDebugSession(session)) {
+        return;
+      }
+      activeCviDebugSessions = Math.max(0, activeCviDebugSessions - 1);
+      if (activeCviDebugSessions === 0 && appliedDebugStatusBarColor) {
+        appliedDebugStatusBarColor = false;
+        const config = vscode.workspace.getConfiguration('workbench');
+        const colors = { ...(config.get<Record<string, string>>('colorCustomizations') || {}) };
+        let changed = false;
+        if (colors['statusBar.debuggingBackground'] === '#cc6633') {
+          delete colors['statusBar.debuggingBackground'];
+          changed = true;
+        }
+        if (colors['statusBar.debuggingForeground'] === '#ffffff') {
+          delete colors['statusBar.debuggingForeground'];
+          changed = true;
+        }
+        if (changed) {
+          const updated = Object.keys(colors).length > 0 ? colors : undefined;
+          void config.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
+        }
+      }
+    })
+  );
 
   const statusBarItems = [
     createStatusBarAction('$(home)', 'LabWindows/CVI home', 'labwindowsCvi.openHome', 99),
