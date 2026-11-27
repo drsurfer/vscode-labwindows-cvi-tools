@@ -64,20 +64,49 @@ export function formatBytes(bytes: number | undefined): string {
  * or diagnostic tracking hooks into a structured snapshot.
  */
 
-export function extractVariableNameFromSource(sourceFile?: string, lineNumber?: number): string | undefined {
+export interface SourceFileCacheEntry {
+  lines: string[];
+  spans?: CviFunctionSpan[];
+}
+
+function getCachedSourceEntry(
+  filePath: string,
+  fileCache?: Map<string, SourceFileCacheEntry | null>
+): SourceFileCacheEntry | null {
+  if (fileCache && fileCache.has(filePath)) {
+    return fileCache.get(filePath) ?? null;
+  }
+  try {
+    if (!fs.existsSync(filePath)) {
+      fileCache?.set(filePath, null);
+      return null;
+    }
+    const content = fs.readFileSync(filePath, 'utf8');
+    const entry: SourceFileCacheEntry = {
+      lines: content.split(/\r?\n/)
+    };
+    fileCache?.set(filePath, entry);
+    return entry;
+  } catch {
+    fileCache?.set(filePath, null);
+    return null;
+  }
+}
+
+export function extractVariableNameFromSource(
+  sourceFile?: string,
+  lineNumber?: number,
+  fileCache?: Map<string, SourceFileCacheEntry | null>
+): string | undefined {
   if (!sourceFile || !lineNumber || lineNumber < 1) {
     return undefined;
   }
   try {
-    if (!fs.existsSync(sourceFile)) {
+    const entry = getCachedSourceEntry(sourceFile, fileCache);
+    if (!entry || lineNumber > entry.lines.length) {
       return undefined;
     }
-    const fileContent = fs.readFileSync(sourceFile, 'utf8');
-    const lines = fileContent.split(/\r?\n/);
-    if (lineNumber > lines.length) {
-      return undefined;
-    }
-    const line = lines[lineNumber - 1].trim();
+    const line = entry.lines[lineNumber - 1].trim();
     const cleaned = line.replace(/^\s*(?:errChk|nullChk)\s*\(\s*/, '');
     const m = cleaned.match(/(?:(?:const|static|volatile|unsigned|signed|int|char|short|long|float|double|void|size_t|[A-Za-z_][A-Za-z0-9_]*_t|[A-Za-z_][A-Za-z0-9_]*)\s+[*&\s]*)*\b([a-zA-Z_][a-zA-Z0-9_]*)\s*=(?!=)/);
     if (m) {
@@ -243,7 +272,8 @@ export function resolveSourceFileAndFunction(
   colStart?: number,
   colEnd?: number,
   candidateFiles?: string[],
-  defaultFile?: string
+  defaultFile?: string,
+  fileCache?: Map<string, SourceFileCacheEntry | null>
 ): { sourceFile?: string; functionName?: string } {
   const filesToSearch: string[] = [];
   if (candidateFiles && candidateFiles.length > 0) {
@@ -260,16 +290,15 @@ export function resolveSourceFileAndFunction(
   let matchedFile: string | undefined;
   const allocKeywordRegex = /\b(?:calloc|malloc|realloc|strdup|free|LoadPanel|DuplicatePanel|DiscardPanel|fopen|fopen_s|fclose|CmtNewTSQ|CmtNewLock|CreateMutex|OpenMutex|NewBitmap|NewCtrl)\b/;
 
-  // 1. Check for keyword match on lineNum
+  // 1. Check for keyword match on lineNum (using cached reads)
   for (const f of filesToSearch) {
     try {
-      if (!fs.existsSync(f)) {
+      const entry = getCachedSourceEntry(f, fileCache);
+      if (!entry) {
         continue;
       }
-      const content = fs.readFileSync(f, 'utf8');
-      const lines = content.split(/\r?\n/);
-      if (lineNum <= lines.length) {
-        const rawLine = lines[lineNum - 1];
+      if (lineNum <= entry.lines.length) {
+        const rawLine = entry.lines[lineNum - 1];
         if (colStart && colEnd && colStart > 0 && colEnd >= colStart) {
           const slice = rawLine.substring(Math.max(0, colStart - 1), colEnd);
           if (allocKeywordRegex.test(slice) || slice.includes('(')) {
@@ -289,7 +318,7 @@ export function resolveSourceFileAndFunction(
 
   // 2. Fallback to defaultFile or first file having enough lines
   if (!matchedFile) {
-    if (defaultFile && fs.existsSync(defaultFile)) {
+    if (defaultFile && getCachedSourceEntry(defaultFile, fileCache)) {
       matchedFile = defaultFile;
     } else if (filesToSearch.length > 0) {
       matchedFile = filesToSearch[0];
@@ -297,11 +326,15 @@ export function resolveSourceFileAndFunction(
   }
 
   let functionName: string | undefined;
-  if (matchedFile && fs.existsSync(matchedFile)) {
+  if (matchedFile) {
     try {
-      const content = fs.readFileSync(matchedFile, 'utf8');
-      const spans = buildSourceFunctionMap(content);
-      functionName = findEnclosingFunctionName(spans, lineNum);
+      const entry = getCachedSourceEntry(matchedFile, fileCache);
+      if (entry) {
+        if (!entry.spans) {
+          entry.spans = buildSourceFunctionMap(entry.lines.join('\n'));
+        }
+        functionName = findEnclosingFunctionName(entry.spans, lineNum);
+      }
     } catch {
       // ignore
     }
@@ -344,6 +377,8 @@ export function parseResourceDump(
     resolvedCandidateFiles.push(defaultSourceFile);
   }
 
+  const fileCache = new Map<string, SourceFileCacheEntry | null>();
+
   let currentItem: Partial<CviResourceItem> | null = null;
   let currentCallStack: string[] = [];
   let currentStackFrames: CviStackFrame[] = [];
@@ -360,7 +395,7 @@ export function parseResourceDump(
         currentItem.sourceFile = defaultSourceFile;
       }
       if (!currentItem.variableName && currentItem.sourceFile && currentItem.lineNumber) {
-        currentItem.variableName = extractVariableNameFromSource(currentItem.sourceFile, currentItem.lineNumber);
+        currentItem.variableName = extractVariableNameFromSource(currentItem.sourceFile, currentItem.lineNumber, fileCache);
       }
       if (!currentItem.category) {
         currentItem.category = categorizeItem(currentItem.typeLabel || '', currentItem.details || '');
@@ -478,7 +513,8 @@ export function parseResourceDump(
         colS,
         colE,
         resolvedCandidateFiles,
-        defaultSourceFile
+        defaultSourceFile,
+        fileCache
       );
 
       const resolvedFile = resolved.sourceFile || defaultSourceFile || 'source.c';

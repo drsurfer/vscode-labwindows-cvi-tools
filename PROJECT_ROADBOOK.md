@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.55` (November 2026)  
+> **Current Version:** `0.0.56` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -279,6 +279,10 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
   - Silent GDB breakpoint on `SetEnableResourceTracking` emits real-time DAP event `[CVI_RESOURCE_TRACKING_STATE] <val>`.
   - Resource Tracking panel dynamically unlocks and displays live allocations upon `SetEnableResourceTracking(1)` in Standard mode, reporting exit leaks only when tracking was activated.
   - Removed `.vscode/settings.json` mutations in `extension.ts`, relying on native VS Code `statusBar.debuggingBackground` without reload flickers or permanent orange lock.
+- **v0.0.55:** Startup prerequisites concise logging & orange debugging status bar (`#cc6633`) via `statusBar.debuggingBackground`.
+- **v0.0.56:** Live breakpoint `Signal 0` auto-resume, zero-latency breakpoint handling for large multithreaded apps, and auto-Debug sidebar switch:
+  - Created `CviDebugSessionStateService` (`cviDebugSessionState.ts`) to auto-resume Windows GDB `Signal 0` interrupts caused by live `setBreakpoints` while running and immediately focus `workbench.view.debug` on genuine breakpoints.
+  - Gated `highlightErrorLineFromSession()` strictly on `hasPendingRuntimeError`, switched `autoRefreshOnBreakpoint` default to `false` (matching §4.2), added per-parse file caching in `cviResourceModel.ts`, and eliminated multi-thread `stackTrace` storms when Process Threads view is closed.
 
 ---
 

@@ -121,23 +121,26 @@ export class CviDebugLauncherService {
 
     // Source static Python GDB hooks script (initializes resource tracking & debug printf)
     const hooksScriptPath = path.win32.join(this.gdbService.extensionPath, 'data', 'scripts', 'cvi_gdb_hooks.py').replace(/\\/g, '/');
-    if (fs.existsSync(hooksScriptPath)) {
+    const hasPythonHooks = fs.existsSync(hooksScriptPath);
+    if (hasPythonHooks) {
       gdbTrapScript += `source ${hooksScriptPath}\n`;
+      // Install Python internal silent exit trap hooks on all main ret addresses and termination functions
+      const explicitAddrsArg = mainRetAddrs.join(' ');
+      gdbTrapScript += `cvi_install_exit_trap "${exitDumpPathNormalized}" ${explicitAddrsArg}\n`;
+      for (const retAddr of mainRetAddrs) {
+        this.traceOutput.appendLine(`[CVI Debug] Configured silent internal exit leak trap at main return: ${retAddr}`);
+      }
+    } else {
+      // Fallback GDB script breakpoints if Python hooks script is unavailable
+      for (const retAddr of mainRetAddrs) {
+        this.traceOutput.appendLine(`[CVI Debug] Configured silent exit leak trap at main return: ${retAddr}`);
+        gdbTrapScript += `break *${retAddr}\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
+      }
+      gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
+      gdbTrapScript += `break exit\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
+      gdbTrapScript += `break _exit\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
+      gdbTrapScript += `break ExitProcess\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
     }
-
-    // Install Python silent exit trap hook on all main ret addresses and termination functions
-    const explicitAddrsArg = mainRetAddrs.join(' ');
-    gdbTrapScript += `cvi_install_exit_trap "${exitDumpPathNormalized}" ${explicitAddrsArg}\n`;
-
-    // Also install GDB script fallback breakpoints for all return addresses and termination functions
-    for (const retAddr of mainRetAddrs) {
-      this.traceOutput.appendLine(`[CVI Debug] Configured silent exit leak trap at main return: ${retAddr}`);
-      gdbTrapScript += `break *${retAddr}\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
-    }
-    gdbTrapScript += `break CloseCVIRTE\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
-    gdbTrapScript += `break exit\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
-    gdbTrapScript += `break _exit\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
-    gdbTrapScript += `break ExitProcess\ncommands\nsilent\ncvi_dump_resources "${exitDumpPathNormalized}"\ncontinue\nend\n`;
 
     const breakOnRuntimeErrors = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.breakOnRuntimeErrors', true);
     if (breakOnRuntimeErrors) {

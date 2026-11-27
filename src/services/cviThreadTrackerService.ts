@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviCpuStripchartPanel } from '../views/cviCpuStripchartPanel';
+import { isSuppressedStoppedEvent } from './cviDebugSessionState';
 
 export type CviThreadRole = 'main' | 'pool' | 'worker' | 'runtime';
 
@@ -52,9 +53,14 @@ export class CviThreadTrackerService implements vscode.Disposable {
   private helperProcess: cp.ChildProcess | null = null;
   private helperStdoutBuffer = '';
   private historyBuffer: Array<{ time: number; cpuPercent: number }> = [];
+  private isThreadsViewVisible?: () => boolean;
 
   constructor(private readonly output: vscode.OutputChannel) {
     this.registerDebugLifecycle();
+  }
+
+  public setVisibilityCheck(check: () => boolean): void {
+    this.isThreadsViewVisible = check;
   }
 
   dispose(): void {
@@ -160,7 +166,10 @@ export class CviThreadTrackerService implements vscode.Disposable {
                   }
                 }
               } else if (message.event === 'stopped') {
-                // Intercept pause / exception "Signal 0"
+                if (isSuppressedStoppedEvent(message)) {
+                  return;
+                }
+                // Intercept pause / exception "Signal 0" (non-suppressed genuine pause)
                 if (message.body && message.body.reason === 'exception') {
                   const desc = String(message.body.description || message.body.text || '');
                   if (desc.includes('Signal 0') || desc.includes('SIGINT') || desc.includes('Interrupt') || desc.includes('0x0')) {
@@ -169,8 +178,8 @@ export class CviThreadTrackerService implements vscode.Disposable {
                     delete message.body.text;
                   }
                 }
-                // Only run multi-thread frame inspection and source opening when execution is explicitly PAUSED by the user.
-                // For breakpoints and stepping (F10/F11), VS Code's DAP engine handles source code navigation natively with zero latency!
+                // Only inspect threads when execution is explicitly PAUSED and either thread view/stripchart is active
+                // or fallback navigation is needed; breakpoints and stepping use VS Code's native DAP navigation with zero latency.
                 if (message.body?.reason === 'pause') {
                   this.onTargetStopped(message.body?.threadId);
                 }
@@ -335,98 +344,104 @@ export class CviThreadTrackerService implements vscode.Disposable {
   }
 
   private onTargetStopped(threadId?: number): void {
+    // Defer slightly so VS Code's own DAP threads/stackTrace complete without MI queue contention
     setTimeout(() => {
       void this.navigateAndCaptureOnStop(threadId);
-    }, 150);
+    }, 250);
   }
 
   private async navigateAndCaptureOnStop(stoppedThreadId?: number): Promise<void> {
     if (!this.activeSession || !this.currentProcessInfo) return;
     const session = this.activeSession;
 
+    const uiNeedsThreadFrames = Boolean(this.isThreadsViewVisible?.() || CviCpuStripchartPanel.currentPanel);
+
     try {
-      let threadResp: any = null;
-      try {
-        threadResp = await session.customRequest('threads');
-      } catch {
-        return;
+      const candidateIds: number[] = [];
+      if (stoppedThreadId) {
+        candidateIds.push(stoppedThreadId);
+      }
+      if (!candidateIds.includes(1)) {
+        candidateIds.push(1);
       }
 
-      const rawThreads: Array<{ id: number; name: string }> = threadResp?.threads ?? [];
-      if (!rawThreads.length) return;
-
-      // Capture frames for all threads
-      for (const t of rawThreads) {
+      const rawThreads: Array<{ id: number; name: string }> = [];
+      if (uiNeedsThreadFrames) {
         try {
+          const threadResp = await session.customRequest('threads');
+          if (Array.isArray(threadResp?.threads)) {
+            rawThreads.push(...threadResp.threads);
+          }
+        } catch {
+          return;
+        }
+      }
+
+      for (const t of rawThreads.slice(0, 16)) {
+        if (!candidateIds.includes(t.id)) {
+          candidateIds.push(t.id);
+        }
+      }
+
+      let navigatedToUserSource = false;
+
+      // Single pass: inspect prioritized thread stacks (deeper for stopped/main thread, shallow for secondary threads)
+      for (const tid of candidateIds) {
+        if (!uiNeedsThreadFrames && navigatedToUserSource) {
+          break;
+        }
+        try {
+          const isPrimary = tid === stoppedThreadId || tid === 1;
           const stackResp = await session.customRequest('stackTrace', {
-            threadId: t.id,
+            threadId: tid,
             startFrame: 0,
-            levels: 25
+            levels: isPrimary ? 15 : 5
           });
-          if (stackResp?.stackFrames && Array.isArray(stackResp.stackFrames)) {
-            const frames: CviStackFrameInfo[] = stackResp.stackFrames.map((sf: any) => ({
+          const rawFrames = Array.isArray(stackResp?.stackFrames) ? stackResp.stackFrames : [];
+          if (uiNeedsThreadFrames && rawFrames.length > 0) {
+            const frames: CviStackFrameInfo[] = rawFrames.map((sf: any) => ({
               id: sf.id,
               name: sf.name || '<unknown>',
               file: sf.source?.path || sf.source?.name,
               line: sf.line,
               column: sf.column
             }));
-
+            const matchingRaw = rawThreads.find((rt) => rt.id === tid);
             const targetThread = this.currentProcessInfo.threads.find(
-              (th) => th.id === t.id || (th.osThreadId && t.name.includes(String(th.osThreadId)))
+              (th) => th.id === tid || (th.osThreadId && matchingRaw?.name?.includes(String(th.osThreadId)))
             );
-
             if (targetThread) {
               targetThread.frames = frames;
               targetThread.topFrame = frames[0];
             }
           }
-        } catch {
-          // ignore
-        }
-      }
 
-      // Always fire on stop so user can inspect fresh frames in sidebar
-      this._onDidChangeThreads.fire();
+          if (!navigatedToUserSource) {
+            for (const frame of rawFrames) {
+              const rawFile = frame.source?.path || frame.source?.name;
+              if (!rawFile) continue;
 
-      // Priority order to find user source code frame:
-      // 1. stopped thread
-      // 2. thread 1 (Main GUI thread)
-      // 3. all other threads
-      const candidateThreadIds: number[] = [];
-      if (stoppedThreadId) candidateThreadIds.push(stoppedThreadId);
-      if (!candidateThreadIds.includes(1)) candidateThreadIds.push(1);
-      for (const t of rawThreads) {
-        if (!candidateThreadIds.includes(t.id)) candidateThreadIds.push(t.id);
-      }
-
-      for (const tid of candidateThreadIds) {
-        try {
-          const stackResp = await session.customRequest('stackTrace', {
-            threadId: tid,
-            startFrame: 0,
-            levels: 30
-          });
-          const frames = stackResp?.stackFrames || [];
-          for (const frame of frames) {
-            const rawFile = frame.source?.path || frame.source?.name;
-            if (!rawFile) continue;
-
-            const resolvedFile = this.resolveSourceFilePath(rawFile);
-            if (resolvedFile && typeof frame.line === 'number') {
-              const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolvedFile));
-              const line = Math.max(0, frame.line - 1);
-              const col = Math.max(0, (frame.column || 1) - 1);
-              await vscode.window.showTextDocument(doc, {
-                selection: new vscode.Range(line, col, line, col),
-                preserveFocus: false
-              });
-              return;
+              const resolvedFile = this.resolveSourceFilePath(rawFile);
+              if (resolvedFile && typeof frame.line === 'number') {
+                navigatedToUserSource = true;
+                const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolvedFile));
+                const line = Math.max(0, frame.line - 1);
+                const col = Math.max(0, (frame.column || 1) - 1);
+                await vscode.window.showTextDocument(doc, {
+                  selection: new vscode.Range(line, col, line, col),
+                  preserveFocus: false
+                });
+                break;
+              }
             }
           }
         } catch {
           // ignore
         }
+      }
+
+      if (uiNeedsThreadFrames) {
+        this._onDidChangeThreads.fire();
       }
     } catch {
       // ignore

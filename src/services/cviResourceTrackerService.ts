@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviResourceItem, CviResourceSnapshot, formatBytes, parseResourceDump } from '../model/cviResourceModel';
+import { isSuppressedStoppedEvent } from './cviDebugSessionState';
 
 export class CviResourceTrackerService implements vscode.Disposable {
   private readonly _onDidChangeData = new vscode.EventEmitter<void>();
@@ -225,23 +226,30 @@ export class CviResourceTrackerService implements vscode.Disposable {
               }
 
               if (message.type === 'event' && message.event === 'stopped') {
+                if (isSuppressedStoppedEvent(message)) {
+                  return;
+                }
+
                 const reason = message.body?.reason ?? 'breakpoint';
                 if (reason === 'exception' && typeof message.body?.description === 'string' && message.body.description.includes('breakpoint')) {
                   message.body.description = 'LabWindows/CVI Run-Time Check Error: variable uninitialized, array bounds, or assertion check failed.';
                 }
 
-                // Highlight offending source line if stopped at CVI runtime error
-                void this.highlightErrorLineFromSession(session, message.body?.threadId ?? 1);
+                // Highlight offending source line only when an actual CVI runtime error occurred
+                // (avoids issuing competing stackTrace MI commands on every normal breakpoint).
+                if (this.hasPendingRuntimeError) {
+                  void this.highlightErrorLineFromSession(session, message.body?.threadId ?? 1);
+                } else {
+                  this.clearRuntimeErrorDecoration();
+                }
 
-                // Auto-refresh when stopped at a breakpoint, pause, or entry, and debounce on single-step
-                const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', true);
-                if (autoRefresh) {
-                  if (reason === 'breakpoint' || reason === 'pause' || reason === 'entry') {
-                    this.cancelDebouncedRefresh();
-                    this.trace.appendLine(`[CVI Resources] Target stopped at ${reason}. Querying live resources...`);
-                    void this.refreshFromSession(session);
-                  } else if (reason === 'step') {
-                    this.scheduleDebouncedRefresh(session);
+                // Auto-refresh on breakpoint is disabled by default for instant response and multithreaded safety.
+                // When explicitly enabled, defer slightly so VS Code's own Call Stack and editor highlight finish first.
+                const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', false);
+                if (autoRefresh && this.isTrackingActive) {
+                  if (reason === 'breakpoint' || reason === 'pause' || reason === 'entry' || reason === 'step') {
+                    this.trace.appendLine(`[CVI Resources] Target stopped at ${reason}. Scheduling deferred live resource query...`);
+                    this.scheduleDebouncedRefresh(session, 400);
                   }
                 }
               }
@@ -259,14 +267,14 @@ export class CviResourceTrackerService implements vscode.Disposable {
     }
   }
 
-  private scheduleDebouncedRefresh(session: vscode.DebugSession): void {
+  private scheduleDebouncedRefresh(session: vscode.DebugSession, delayMs: number = 400): void {
     this.cancelDebouncedRefresh();
     this.refreshDebounceTimer = setTimeout(() => {
       this.refreshDebounceTimer = undefined;
       if (this.activeCviSession?.id === session.id) {
         void this.refreshFromSession(session);
       }
-    }, 250);
+    }, delayMs);
   }
 
   /**

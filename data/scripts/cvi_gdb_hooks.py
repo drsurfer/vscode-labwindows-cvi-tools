@@ -59,18 +59,27 @@ class _CviDebugPrintfHook(gdb.Breakpoint):
                     esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
                 str_ptr = struct.unpack('<I', inferior.read_memory(esp + 4, 4))[0]
             if str_ptr != 0:
-                mem = inferior.read_memory(str_ptr, 4096)
-                null_idx = bytes(mem).find(b'\0')
-                if null_idx != -1:
-                    mem = mem[:null_idx]
-                raw_bytes = bytes(mem)
+                msg = None
                 try:
-                    msg = raw_bytes.decode('utf-8')
-                except UnicodeDecodeError:
-                    msg = raw_bytes.decode('latin1', 'replace')
-                for line in msg.splitlines():
-                    if line:
-                        gdb.write('[CVI_DEBUG_PRINTF] ' + line + '\n', gdb.STDOUT)
+                    char_ptr_type = gdb.lookup_type('char').pointer()
+                    msg = gdb.Value(str_ptr).cast(char_ptr_type).string('utf-8', 'replace', 1024)
+                except Exception:
+                    try:
+                        mem = inferior.read_memory(str_ptr, 512)
+                        null_idx = bytes(mem).find(b'\0')
+                        if null_idx != -1:
+                            mem = mem[:null_idx]
+                        raw_bytes = bytes(mem)
+                        try:
+                            msg = raw_bytes.decode('utf-8')
+                        except UnicodeDecodeError:
+                            msg = raw_bytes.decode('latin1', 'replace')
+                    except Exception:
+                        msg = None
+                if msg:
+                    for line in msg.splitlines():
+                        if line:
+                            gdb.write('[CVI_DEBUG_PRINTF] ' + line + '\n', gdb.STDOUT)
         except Exception:
             pass
         return False

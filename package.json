@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -2118,8 +2118,8 @@
         },
         "labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint": {
           "type": "boolean",
-          "default": true,
-          "description": "Automatically query and update CVI resource tracking when paused at a breakpoint or during debugging."
+          "default": false,
+          "description": "Automatically query CVI resource tracking when paused at a breakpoint (disabled by default for instant breakpoint response and multithreaded safety; use manual Refresh or exit leak detection)."
         },
         "labwindowsCvi.debug.showDebugOutputWindow": {
           "type": "boolean",

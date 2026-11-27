@@ -2,6 +2,21 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.56] - 2026-11-27
+
+### Fixed & Improved
+- **Instant Breakpoint Response & Live Breakpoint `Signal 0` Fix (Large Multithreaded Apps)**:
+  - Created `CviDebugSessionStateService` (`cviDebugSessionState.ts`) to coordinate DAP lifecycle state and distinguish Windows GDB `Signal 0` interrupts triggered by `setBreakpoints` while running from explicit user-initiated `pause` requests.
+  - Live-breakpoint `Signal 0` interrupts no longer halt execution in the main loop (`RunUserInterface`) or steal editor focus: they set `preserveFocusHint: true`, downgrade exception status, suppress downstream trackers, and immediately resume via `continue`.
+  - Eliminated multi-second breakpoint UI freezes in large multithreaded applications:
+    - Gated `highlightErrorLineFromSession()` strictly on `hasPendingRuntimeError` (zero competing `stackTrace` MI requests on normal breakpoints).
+    - Aligned `labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` default to `false` (matching multithreaded safety guidance) and deferred opt-in refreshes by 400 ms after VS Code finishes Call Stack/source navigation.
+    - Added per-parse source file & function-span caching inside `parseResourceDump()` (`cviResourceModel.ts`) eliminating O(N × M) synchronous file re-reads.
+    - Optimized `CviThreadTrackerService` single-pass stack inspection (capped & gated on view visibility) and removed duplicate non-internal exit breakpoints when Python hooks (`cvi_gdb_hooks.py`) are active.
+    - Optimized `_CviDebugPrintfHook` in `cvi_gdb_hooks.py` to use bounded string reads instead of unconditional 4 KB reads.
+- **Auto-Switch to Debug Sidebar on Breakpoint**:
+  - Automatically focuses `workbench.view.debug` whenever execution stops on a genuine breakpoint, user pause, or runtime error.
+
 ## [0.0.55] - 2026-11-26
 
 ### Fixed & Improved

@@ -24,6 +24,7 @@ import { CviEncodingService } from './services/cviEncodingService';
 import { CviGdbDebugService } from './services/cviGdbDebugService';
 import { CviDebugConfigurationProvider } from './providers/cviDebugConfigurationProvider';
 import { CviDebugOutputService } from './services/cviDebugOutputService';
+import { CviDebugSessionStateService } from './services/cviDebugSessionState';
 import { CviResourceTrackerService } from './services/cviResourceTrackerService';
 import { CviResourceTreeProvider } from './providers/cviResourceTreeProvider';
 import { CviThreadTrackerService } from './services/cviThreadTrackerService';
@@ -110,6 +111,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const quickActionsRegistration = vscode.window.registerTreeDataProvider('labwindowsCvi.quickActions', quickActions);
   const debugOutputService = new CviDebugOutputService();
   context.subscriptions.push(debugOutputService);
+  const debugSessionState = new CviDebugSessionStateService(buildTraceOutput);
+  context.subscriptions.push(debugSessionState);
   const resourceTracker = new CviResourceTrackerService(output, buildTraceOutput);
   const isExtendedDebuggingActive = (): boolean => {
     const activeRef = workspaces.activeProjectRef;
@@ -128,6 +131,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const threadTracker = new CviThreadTrackerService(output);
   const threadTreeProvider = new CviThreadTreeProvider(threadTracker);
   const threadTreeView = vscode.window.createTreeView('labwindowsCvi.processThreads', { treeDataProvider: threadTreeProvider, showCollapseAll: true });
+  threadTracker.setVisibilityCheck(() => threadTreeView.visible);
 
   const runViewProvider: vscode.TreeDataProvider<unknown> = {
     getTreeItem: () => ({} as vscode.TreeItem),
