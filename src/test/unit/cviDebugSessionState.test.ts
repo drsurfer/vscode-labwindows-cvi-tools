@@ -4,6 +4,10 @@ import '../setup';
 import * as vscode from 'vscode';
 import { CviDebugSessionStateService, isSuppressedStoppedEvent } from '../../services/cviDebugSessionState';
 import { CviResourceTrackerService } from '../../services/cviResourceTrackerService';
+import { CviBuildService, guardBuildWhileDebugging } from '../../services/cviBuildService';
+import { CviDiscreteBuildService } from '../../services/cviDiscreteBuildService';
+import { CviParser } from '../../model/cviParser';
+import { MockOutputChannel } from '../mockVscode';
 
 describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
   test('auto-resumes transient Signal 0 caused by live setBreakpoints while running and skips Debug view switch', () => {
@@ -193,6 +197,111 @@ describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
       svc.dispose();
     } finally {
       (vscode.debug as any).registerDebugAdapterTrackerFactory = origRegister;
+    }
+  });
+
+  test('Resource Tracking auto-refresh triggers automatically on breakpoint after debounce and cancels on continue', async () => {
+    const trackerFactoryCalls: Array<vscode.DebugAdapterTrackerFactory> = [];
+    const startListeners: Array<(session: vscode.DebugSession) => void> = [];
+    const origRegister = vscode.debug.registerDebugAdapterTrackerFactory;
+    const origOnStart = vscode.debug.onDidStartDebugSession;
+
+    (vscode.debug as any).registerDebugAdapterTrackerFactory = (_type: string, factory: vscode.DebugAdapterTrackerFactory) => {
+      trackerFactoryCalls.push(factory);
+      return new vscode.Disposable(() => {});
+    };
+    (vscode.debug as any).onDidStartDebugSession = (listener: (session: vscode.DebugSession) => void) => {
+      startListeners.push(listener);
+      return new vscode.Disposable(() => {});
+    };
+
+    try {
+      const mockOut: any = new MockOutputChannel('Test');
+      const svc = new CviResourceTrackerService(mockOut, mockOut);
+      const evalExpressions: string[] = [];
+      const mockSession: any = {
+        id: 'sess-auto-refresh',
+        name: 'CVI Debug (GDB): App',
+        type: 'cppdbg',
+        configuration: { cviProject: 'App.prj', cviExtendedDebugging: true },
+        customRequest: async (command: string, args: any) => {
+          if (command === 'evaluate') {
+            evalExpressions.push(args?.expression ?? '');
+          }
+          return { result: '' };
+        }
+      };
+
+      for (const l of startListeners) l(mockSession);
+      const adapterTracker = trackerFactoryCalls[0].createDebugAdapterTracker(mockSession) as vscode.DebugAdapterTracker;
+
+      // Stop at breakpoint: 0 ms should NOT fire synchronously, ~450 ms SHOULD fire automatically
+      await adapterTracker.onDidSendMessage?.({
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'breakpoint', threadId: 1 }
+      });
+      assert.strictEqual(evalExpressions.length, 0, 'Must defer refresh so 0 ms breakpoint highlight stays instant');
+
+      await new Promise((resolve) => setTimeout(resolve, 480));
+      assert.ok(evalExpressions.some((e) => e.includes('cvi_dump_resources')), 'Auto-refresh must run automatically after debounce');
+
+      // Stop then immediately continue within 400 ms: pending refresh must cancel
+      const countBeforeContinue = evalExpressions.length;
+      await adapterTracker.onDidSendMessage?.({
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'step', threadId: 1 }
+      });
+      adapterTracker.onWillReceiveMessage?.({ type: 'request', command: 'continue' });
+      await new Promise((resolve) => setTimeout(resolve, 460));
+      assert.strictEqual(evalExpressions.length, countBeforeContinue, 'Pending auto-refresh must cancel on continue');
+
+      svc.dispose();
+    } finally {
+      (vscode.debug as any).registerDebugAdapterTrackerFactory = origRegister;
+      (vscode.debug as any).onDidStartDebugSession = origOnStart;
+    }
+  });
+
+  test('blocks single/batch build, rebuild, clean, and file compile when a debug session is active', async () => {
+    const warnings: string[] = [];
+    const origWarn = vscode.window.showWarningMessage;
+    const origActive = vscode.debug.activeDebugSession;
+    (vscode.window as any).showWarningMessage = async (msg: string) => {
+      warnings.push(msg);
+      return undefined;
+    };
+
+    try {
+      const parser = new CviParser();
+      const projectRef = { index: 1, name: 'App', relativePath: 'App.prj', absolutePath: 'C:\\App\\App.prj', exists: true };
+      const fakeWorkspaces = { activeProjectRef: projectRef, currentWorkspace: undefined } as any;
+      const out = new MockOutputChannel('CVI') as any;
+      const builds = new CviBuildService(parser, fakeWorkspaces, {} as any, {} as any, {} as any, out, out, {} as any);
+      const discrete = new CviDiscreteBuildService(parser, fakeWorkspaces, {} as any, {} as any, {} as any, {} as any, out, out, {} as any);
+      builds.setDiscreteBuildService(discrete);
+
+      // Not debugging -> helper does not block
+      (vscode.debug as any).activeDebugSession = undefined;
+      assert.strictEqual(guardBuildWhileDebugging('build', out), false);
+
+      // Active debug session -> blocks all compilation/clean/batch actions
+      (vscode.debug as any).activeDebugSession = { id: 'active-1', name: 'CVI Debug (GDB): App', type: 'cppdbg' };
+      assert.strictEqual(guardBuildWhileDebugging('build', out), true);
+      assert.strictEqual(await builds.build(false, projectRef), false);
+      assert.strictEqual(await builds.build(true, projectRef), false);
+      await builds.clean(projectRef);
+      await builds.batchBuildModal(projectRef);
+      assert.strictEqual(await builds.compileFile('C:\\App\\main.c', projectRef), false);
+      assert.strictEqual(await discrete.build(false, projectRef), false);
+      await discrete.clean(projectRef);
+
+      assert.ok(warnings.length >= 7, 'Each blocked build/clean/batch/compile action must notify user cleanly');
+      assert.ok(warnings.every((w) => w.includes('Stop debugging first')));
+    } finally {
+      (vscode.window as any).showWarningMessage = origWarn;
+      (vscode.debug as any).activeDebugSession = origActive;
     }
   });
 });

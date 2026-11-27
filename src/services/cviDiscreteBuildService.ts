@@ -17,6 +17,7 @@ import { getDefaultMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 import { executeExtendedClean } from '../utils/cleanUtils';
+import { guardBuildWhileDebugging } from './cviBuildService';
 
 interface ParsedNinjaDiagnostic {
   severity: 'error' | 'warning' | 'note';
@@ -81,6 +82,9 @@ export class CviDiscreteBuildService {
   }
 
   async build(rebuild = false, projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<boolean> {
+    if (guardBuildWhileDebugging(rebuild ? 'rebuild (Ninja)' : 'build (Ninja)', this.output)) {
+      return false;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No active LabWindows/CVI project is available for discrete build.');
@@ -493,6 +497,9 @@ export class CviDiscreteBuildService {
   }
 
   async clean(projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<void> {
+    if (guardBuildWhileDebugging('clean (Ninja)', this.output)) {
+      return;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No active LabWindows/CVI project is available to clean.');

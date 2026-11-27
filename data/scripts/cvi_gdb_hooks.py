@@ -2,6 +2,7 @@
 # Provides silent runtime initialization, OutputDebugString capture, and resource dump commands.
 
 import gdb
+import re
 import struct
 
 class _CviSetEnableResourceTrackingHook(gdb.Breakpoint):
@@ -93,43 +94,66 @@ for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
 
 _cvi_global_buf_addr = None
 
+def _get_scheduler_locking():
+    try:
+        out = gdb.execute("show scheduler-locking", to_string=True) or ""
+        m = re.search(r"mode is\s+(\w+)", out)
+        if m:
+            return m.group(1).lower()
+    except Exception:
+        pass
+    return "off"
+
 def _cvi_do_dump_resources(path_str):
     global _cvi_global_buf_addr
     path_str = path_str.strip().strip('"').strip("'")
     if not path_str:
         return
-    if _cvi_global_buf_addr is None:
-        # Allocate non-CRT memory via Windows VirtualAlloc so cvirte.dll does not track it as a leak
+    prev_sched = _get_scheduler_locking()
+    if prev_sched != "on":
         try:
-            res = gdb.parse_and_eval("(void*)VirtualAlloc(0, 512, 0x3000, 4)")
-            _cvi_global_buf_addr = int(res)
-        except Exception:
-            for alloc_fn in ["malloc", "_malloc", "CVI_Alloc"]:
-                try:
-                    res = gdb.parse_and_eval("(void*)" + alloc_fn + "(512)")
-                    _cvi_global_buf_addr = int(res)
-                    break
-                except Exception:
-                    pass
-    if _cvi_global_buf_addr:
-        try:
-            raw = (path_str + '\0').encode('utf-8')
-            gdb.selected_inferior().write_memory(_cvi_global_buf_addr, raw)
-            for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
-                try:
-                    gdb.parse_and_eval("(int)" + dump_fn + "((const char*)" + str(_cvi_global_buf_addr) + ")")
-                    return
-                except Exception:
-                    pass
+            gdb.execute("set scheduler-locking on", to_string=True)
         except Exception:
             pass
-    # Fallback to direct string evaluation if memory write is unsupported
-    for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
-        try:
-            gdb.parse_and_eval('(int)' + dump_fn + '("' + path_str + '")')
-            return
-        except Exception:
-            pass
+    try:
+        if _cvi_global_buf_addr is None:
+            # Allocate non-CRT memory via Windows VirtualAlloc so cvirte.dll does not track it as a leak
+            try:
+                res = gdb.parse_and_eval("(void*)VirtualAlloc(0, 512, 0x3000, 4)")
+                _cvi_global_buf_addr = int(res)
+            except Exception:
+                for alloc_fn in ["malloc", "_malloc", "CVI_Alloc"]:
+                    try:
+                        res = gdb.parse_and_eval("(void*)" + alloc_fn + "(512)")
+                        _cvi_global_buf_addr = int(res)
+                        break
+                    except Exception:
+                        pass
+        if _cvi_global_buf_addr:
+            try:
+                raw = (path_str + '\0').encode('utf-8')
+                gdb.selected_inferior().write_memory(_cvi_global_buf_addr, raw)
+                for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
+                    try:
+                        gdb.parse_and_eval("(int)" + dump_fn + "((const char*)" + str(_cvi_global_buf_addr) + ")")
+                        return
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        # Fallback to direct string evaluation if memory write is unsupported
+        for dump_fn in ["__CVI_Resource_DumpToFile", "_CVI_Resource_DumpToFile"]:
+            try:
+                gdb.parse_and_eval('(int)' + dump_fn + '("' + path_str + '")')
+                return
+            except Exception:
+                pass
+    finally:
+        if prev_sched != "on":
+            try:
+                gdb.execute("set scheduler-locking " + prev_sched, to_string=True)
+            except Exception:
+                pass
 
 class _CviDumpResourcesCmd(gdb.Command):
     """Dump CVI active resources into file using a persistent VirtualAlloc buffer to prevent CRT heap leaks."""

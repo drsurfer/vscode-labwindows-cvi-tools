@@ -2,6 +2,19 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.58] - 2026-11-27
+
+### Fixed & Improved
+- **Resource Tracking Auto-Refresh Enabled by Default (`default: true`)**:
+  - Restored `labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` default to `true` in `package.json`, `CviResourceTrackerService`, and test mocks so live allocations refresh automatically after breakpoints and steps.
+  - Preserved the 400 ms deferred refresh debounce so editor navigation and yellow breakpoint line highlighting occur synchronously at 0 ms before querying GDB.
+  - Added GDB `set scheduler-locking on` protection (restoring the previous scheduler-locking mode in `finally`) inside `_cvi_do_dump_resources` (`data/scripts/cvi_gdb_hooks.py`) to prevent `0xc0000374` multi-threaded heap corruption during live resource dumps.
+- **Prevent Build / Clean / Batch Build During Active Debugging**:
+  - Added shared `guardBuildWhileDebugging()` enforcement in `CviBuildService` and `CviDiscreteBuildService` across single-project build/rebuild/clean, dependency builds, `batchBuildModal`, `compileFile`, `buildAndRun`, and `chooseBuildAction`.
+  - Gated compilation/clean/batch commands in `package.json` menus and Command Palette with `!inDebugMode`, and updated `QuickActionsView` live on debug start/end to display `(Disabled: debugging)` lock indicators.
+- **Settings Cleanup**:
+  - Removed the obsolete, unused global `labwindowsCvi.numberOfConcurrentCompiles` setting from `package.json`; compiler parallelism (`1..hostCores`) continues to be configured per project/configuration in **Build Options**.
+
 ## [0.0.57] - 2026-11-27
 
 ### Added & Improved

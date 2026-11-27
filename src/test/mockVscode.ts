@@ -73,7 +73,7 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
   const config: Record<string, any> = {
     'labwindowsCvi.debug.showDebugOutputWindow': true,
     'labwindowsCvi.debug.clearDebugOutputOnStart': true,
-    'labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint': false,
+    'labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint': true,
     ...configOverrides
   };
 
@@ -126,6 +126,7 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       onDidChangeConfiguration: () => new MockDisposable()
     },
     debug: {
+      activeDebugSession: undefined as any,
       onDidStartDebugSession: () => new MockDisposable(),
       onDidTerminateDebugSession: () => new MockDisposable(),
       registerDebugAdapterTrackerFactory: () => new MockDisposable()

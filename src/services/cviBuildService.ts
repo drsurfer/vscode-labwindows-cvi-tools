@@ -42,6 +42,20 @@ export {
   formatCviDiagnosticConcise
 };
 
+/**
+ * Prevents build, clean, batch build, or single-file compilation when a debug session is active.
+ * Returns true if blocked.
+ */
+export function guardBuildWhileDebugging(actionLabel: string, output?: vscode.OutputChannel): boolean {
+  if (!vscode.debug.activeDebugSession) {
+    return false;
+  }
+  const message = `Cannot ${actionLabel} while a debug session is active. Stop debugging first.`;
+  output?.appendLine(`[CVI] Blocked ${actionLabel}: ${message}`);
+  void vscode.window.showWarningMessage(message);
+  return true;
+}
+
 type CviBuildLogDetail = 'compact' | 'normal' | 'verbose';
 
 interface CviToolRunResult {
@@ -146,6 +160,9 @@ export class CviBuildService {
   }
 
   async chooseBuildAction(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+    if (guardBuildWhileDebugging('start a build action', this.output)) {
+      return;
+    }
     const engineName = this.buildEngine === 'ninja' ? 'Ninja' : 'Compile.exe';
     const selected = await vscode.window.showQuickPick([
       { label: '$(tools) Build', value: 'build', description: `Build target ${engineName}` },
@@ -286,6 +303,9 @@ export class CviBuildService {
   }
 
   async build(rebuild = false, projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<boolean> {
+    if (guardBuildWhileDebugging(rebuild ? 'rebuild' : 'build', this.output)) {
+      return false;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing active CVI project is available for build.');
@@ -572,6 +592,9 @@ export class CviBuildService {
   }
 
   async clean(projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<void> {
+    if (guardBuildWhileDebugging('clean build artifacts', this.output)) {
+      return;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing active CVI project is available to clean.');
@@ -664,6 +687,9 @@ export class CviBuildService {
   }
 
   async batchBuildModal(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+    if (guardBuildWhileDebugging('run batch build', this.output)) {
+      return;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing active CVI project is available for batch build.');
@@ -828,6 +854,9 @@ export class CviBuildService {
   }
 
   async compileFile(filePath: string, projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
+    if (guardBuildWhileDebugging('compile file', this.output)) {
+      return false;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing CVI project is available to provide compiler options.');
@@ -902,6 +931,9 @@ export class CviBuildService {
   }
 
   async buildAndRun(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+    if (guardBuildWhileDebugging('build and run', this.output)) {
+      return;
+    }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing CVI project is available to build and run.');

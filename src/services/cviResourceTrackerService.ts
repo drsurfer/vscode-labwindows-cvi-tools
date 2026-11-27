@@ -243,9 +243,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
                   this.clearRuntimeErrorDecoration();
                 }
 
-                // Auto-refresh on breakpoint is disabled by default for instant response and multithreaded safety.
-                // When explicitly enabled, defer slightly so VS Code's own Call Stack and editor highlight finish first.
-                const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', false);
+                // Deferred live resource refresh after breakpoint stop (allows 0 ms breakpoint highlight/UI reveal first).
+                const autoRefresh = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('resourceTracking.autoRefreshOnBreakpoint', true);
                 if (autoRefresh && this.isTrackingActive) {
                   if (reason === 'breakpoint' || reason === 'pause' || reason === 'entry' || reason === 'step') {
                     this.trace.appendLine(`[CVI Resources] Target stopped at ${reason}. Scheduling deferred live resource query...`);
@@ -737,6 +736,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.cancelDebouncedRefresh();
     this.clearRuntimeErrorDecoration();
     this.runtimeErrorDecorationType?.dispose();
     this.finalizeSession();

@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.57` (November 2026)  
+> **Current Version:** `0.0.58` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -215,12 +215,12 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
 - **Problem:** Debugging multi-threaded CVI applications (`CmtScheduleThreadPoolFunction`) caused silent target process crashes after 3–4 breakpoint hits.
 - **Root Cause:** Executing a synchronous inferior function call on one thread while another thread hit a breakpoint or resumed execution corrupted the CVI runtime internal data structures.
 - **Solution:**
-  1. Default `labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` to `false`.
-  2. Always enforce GDB **Scheduler Locking** during inferior evaluation:
+  1. Keep `labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint` enabled (`true`) with a 400 ms deferred debounce (for instant 0 ms breakpoint highlight) and cancel pending queries on `continue`/`step`/`dispose`.
+  2. Always enforce GDB **Scheduler Locking** during `_cvi_do_dump_resources` (`data/scripts/cvi_gdb_hooks.py`):
      ```gdb
      set scheduler-locking on
      # ... perform safe inspection ...
-     set scheduler-locking step
+     set scheduler-locking <previous_mode>
      ```
 - **RULE:** Never invoke inferior functions on multi-threaded targets without freezing the scheduler.
 
@@ -288,6 +288,7 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
   - Fixed CVI 2017 IntelliSense `compilerPath` by prioritizing `bin/clang/3.3/clang.exe` over legacy `clang-cc.exe` and `2.9/clang.exe`.
   - Passed explicit `-debuglevel=1|2|3` to `compile.exe` so Extended Resource Tracking succeeds when compiling via legacy driver.
   - Gated 2020-only Ninja/Clang/linker switches & `CVI_UTF8`, deduplicated `CC_options.txt` flags, emitted `-loadextmod`, added `ProgramData` lib/include resolution, aligned `"Real-time only"` (`_LINK_CVI_LVRT_`) and 64-bit macros, and preserved `.prj`/`.cws` format fidelity.
+- **v0.0.58:** Always-on Resource Tracking auto-refresh (`default: true` + GDB `scheduler-locking on` in `_cvi_do_dump_resources`), removal of orphaned global `labwindowsCvi.numberOfConcurrentCompiles` setting in favor of per-project Build Options, and blocking all build/rebuild/clean/batch/file-compile actions while debugging (`guardBuildWhileDebugging`, `!inDebugMode` menu gating, live `QuickActionsView` lock state).
 
 ---
 

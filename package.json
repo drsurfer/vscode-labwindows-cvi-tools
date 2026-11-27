@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.57",
+  "version": "0.0.58",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -953,12 +953,12 @@
         },
         {
           "command": "labwindowsCvi.chooseBuildAction",
-          "when": "view == labwindowsCvi.workspaceExplorer",
+          "when": "view == labwindowsCvi.workspaceExplorer && !inDebugMode",
           "group": "navigation@3"
         },
         {
           "command": "labwindowsCvi.run",
-          "when": "view == labwindowsCvi.workspaceExplorer",
+          "when": "view == labwindowsCvi.workspaceExplorer && !inDebugMode",
           "group": "navigation@4"
         },
         {
@@ -1190,12 +1190,12 @@
         },
         {
           "command": "labwindowsCvi.buildProject",
-          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject",
+          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject && !inDebugMode",
           "group": "build@1"
         },
         {
           "command": "labwindowsCvi.rebuildProject",
-          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject",
+          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject && !inDebugMode",
           "group": "build@2"
         },
         {
@@ -1360,7 +1360,7 @@
         },
         {
           "command": "labwindowsCvi.compileFile",
-          "when": "view == labwindowsCvi.workspaceExplorer && viewItem =~ /^cviFile\\.source\\./",
+          "when": "view == labwindowsCvi.workspaceExplorer && viewItem =~ /^cviFile\\.source\\./ && !inDebugMode",
           "group": "build@3"
         },
         {
@@ -1420,7 +1420,7 @@
         },
         {
           "command": "labwindowsCvi.cleanProject",
-          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject",
+          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject && !inDebugMode",
           "group": "build@3"
         },
         {
@@ -1740,6 +1740,50 @@
         {
           "command": "labwindowsCvi.moveFileToFolder",
           "when": "false"
+        },
+        {
+          "command": "labwindowsCvi.build",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.rebuild",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.clean",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.buildProjectOnly",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.rebuildProjectOnly",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.cleanProjectOnly",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.batchBuild",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.buildNinja",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.rebuildNinja",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.cleanNinja",
+          "when": "!inDebugMode"
+        },
+        {
+          "command": "labwindowsCvi.run",
+          "when": "!inDebugMode"
         }
       ],
       "editor/context": [
@@ -1924,13 +1968,6 @@
           "type": "string",
           "default": "",
           "description": "Optional CVI custom build configuration name passed through -config=..."
-        },
-        "labwindowsCvi.numberOfConcurrentCompiles": {
-          "type": "integer",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 32,
-          "description": "Specifies the number of concurrent compiler worker processes to spawn during project builds. Set to 0 to automatically utilize all logical CPU cores."
         },
         "labwindowsCvi.extraCompilerArguments": {
           "type": "array",
@@ -2118,8 +2155,8 @@
         },
         "labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint": {
           "type": "boolean",
-          "default": false,
-          "description": "Automatically query CVI resource tracking when paused at a breakpoint (disabled by default for instant breakpoint response and multithreaded safety; use manual Refresh or exit leak detection)."
+          "default": true,
+          "description": "Automatically query CVI resource tracking after pausing at a breakpoint or step (deferred 400 ms for instant breakpoint UI response and protected by GDB scheduler locking)."
         },
         "labwindowsCvi.debug.showDebugOutputWindow": {
           "type": "boolean",
