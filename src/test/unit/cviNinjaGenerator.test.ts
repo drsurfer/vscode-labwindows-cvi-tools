@@ -1492,5 +1492,102 @@ describe('CviNinjaGenerator Unit Tests', () => {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     });
+
+    test('generates CVI 2019 Ninja, CC_options.txt (-cvi-no-builtin-functions), link_options.txt (-project:) and 32/64-bit macros', () => {
+      const test2019PrjPath = path.resolve(__dirname, '../../../ni/test_2019/test_2019.prj');
+      const test2019CwsPath = path.resolve(__dirname, '../../../ni/test_2019/test_2019.cws');
+      if (!fs.existsSync(test2019PrjPath) || !fs.existsSync(test2019CwsPath)) {
+        return;
+      }
+
+      const project = parser.parseProject(test2019PrjPath);
+      const workspace = parser.parseWorkspace(test2019CwsPath);
+      assert.strictEqual(project.formatVersion, 1900);
+      assert.strictEqual(workspace.formatVersion, 1900);
+
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2019_ninja_test_'));
+      const buildOptions = parser.getNativeBuildOptions(test2019PrjPath, test2019CwsPath, 'debug');
+      const targetSettings = parser.getNativeTargetSettings(test2019PrjPath, 'debug');
+
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2019',
+        label: 'CVI2019',
+        version: '19.0',
+        clangExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2019\\bin\\clang\\3.3\\clang.exe',
+        clangCcExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2019\\bin\\clang\\3.3\\clang.exe',
+        rcExe: 'rc.exe',
+        cvilinkExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2019\\bin\\cvilink.exe',
+        source: 'scan'
+      };
+
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 1,
+        name: 'test_2019',
+        relativePath: 'test_2019.prj',
+        absolutePath: test2019PrjPath,
+        exists: true
+      };
+
+      try {
+        const out32 = path.join(tempDir, 'Debug');
+        const { ninjaFile } = generator.generate({
+          projectRef,
+          project,
+          installation: dummyInstallation,
+          buildMode: 'debug',
+          effectiveConfig: {
+            mode: 'debug',
+            displayLabel: 'Debug',
+            is64Bit: false,
+            isRelease: false
+          },
+          outputDir: out32,
+          finalTargetPath: path.join(tempDir, 'test_2019.exe'),
+          buildOptions,
+          targetSettings,
+          isUtf8: true // unsupported pre-2020 -> omitted
+        });
+
+        const ninjaContent = fs.readFileSync(ninjaFile, 'utf8');
+        const ccOptions = fs.readFileSync(path.join(out32, 'CC_options.txt'), 'utf8');
+        const linkOptions = fs.readFileSync(path.join(out32, 'link_options.txt'), 'utf8');
+
+        assert.ok(ninjaContent.includes('# Profile: LabWindows/CVI 2019'));
+        assert.ok(!ninjaContent.includes('-cvi-file-encoding=ansi'), 'CVI 2019 must omit -cvi-file-encoding=ansi');
+        assert.ok(!ninjaContent.includes('-fcvi-decorate-path-names'), 'CVI 2019 must omit -fcvi-decorate-path-names');
+        assert.ok(ninjaContent.includes('-D_CVI_="1900"'), 'CVI 2019 must define _CVI_="1900"');
+        assert.ok(!ninjaContent.includes('-DCVI_UTF8="1"'), 'CVI 2019 must not define CVI_UTF8');
+
+        assert.ok(!ccOptions.includes('-fascii-in-identifiers'), 'CVI 2019 CC_options.txt must omit -fascii-in-identifiers');
+        assert.ok(ccOptions.includes('-cvi-no-builtin-functions'), 'CVI 2019 CC_options.txt must include -cvi-no-builtin-functions');
+
+        assert.ok(linkOptions.includes('-loadextmod'), 'Using LoadExternalModule = True in test_2019.prj must emit -loadextmod');
+        assert.ok(linkOptions.includes(`-project:${test2019PrjPath}`), 'CVI 2019 Debug link_options.txt must include -project:');
+
+        const macros64 = generator.generatePredefinedMacros({
+          project,
+          projectRef,
+          installation: dummyInstallation,
+          buildMode: 'debug64',
+          effectiveConfig: {
+            mode: 'debug64',
+            displayLabel: 'Debug64',
+            is64Bit: true,
+            isRelease: false
+          },
+          outputDir: path.join(tempDir, 'Debug64'),
+          finalTargetPath: path.join(tempDir, 'test_2019_64.exe'),
+          buildOptions,
+          targetSettings,
+          isUtf8: true
+        });
+        assert.ok(macros64.includes('-D_CVI_="1900"'));
+        assert.ok(macros64.includes('-D_NI_x64_="1"'));
+        assert.ok(macros64.includes('-D_M_AMD64="1"'));
+        assert.ok(!macros64.includes('-DCVI_UTF8="1"'));
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 });

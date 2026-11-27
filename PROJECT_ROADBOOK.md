@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.58` (November 2026)  
+> **Current Version:** `0.0.59` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -289,6 +289,7 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
   - Passed explicit `-debuglevel=1|2|3` to `compile.exe` so Extended Resource Tracking succeeds when compiling via legacy driver.
   - Gated 2020-only Ninja/Clang/linker switches & `CVI_UTF8`, deduplicated `CC_options.txt` flags, emitted `-loadextmod`, added `ProgramData` lib/include resolution, aligned `"Real-time only"` (`_LINK_CVI_LVRT_`) and 64-bit macros, and preserved `.prj`/`.cws` format fidelity.
 - **v0.0.58:** Always-on Resource Tracking auto-refresh (`default: true` + GDB `scheduler-locking on` in `_cvi_do_dump_resources`), removal of orphaned global `labwindowsCvi.numberOfConcurrentCompiles` setting in favor of per-project Build Options, and blocking all build/rebuild/clean/batch/file-compile actions while debugging (`guardBuildWhileDebugging`, `!inDebugMode` menu gating, live `QuickActionsView` lock state).
+- **v0.0.59:** LabWindows/CVI 2019 support (`CVI_2019_PROFILE`: omits 2020 encoding/identifier flags while enabling `-cvi-no-builtin-functions` and `-project:`, searches both `<root>` and `ProgramData` `msvc[64]` libs, `_CVI_="1900"`) and UIR template consolidation (`blank-cvi2017-2019.uir` (`uI23`) + `blank-cvi2020.uir` (`uI24`), retiring `blank-cvi2012.uir`).
 
 ---
 

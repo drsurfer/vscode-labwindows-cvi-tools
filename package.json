@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.58",
+  "version": "0.0.59",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -2038,11 +2038,11 @@
           "type": "string",
           "enum": [
             "auto",
-            "cvi2012",
+            "cvi2017-2019",
             "cvi2020"
           ],
           "default": "auto",
-          "description": "Blank .uir binary template used when creating CVI panels. auto selects CVI 2020 for a CVI2020 installation and otherwise uses the CVI 2012-compatible template."
+          "description": "Blank .uir binary template used when creating CVI panels. auto selects CVI 2020 for a CVI2020 installation and uses the CVI 2017-2019 (uI23) template for CVI 2017/2019 installations."
         },
         "labwindowsCvi.useCppToolsConfigurationProvider": {
           "type": "boolean",

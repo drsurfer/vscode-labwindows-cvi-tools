@@ -791,6 +791,8 @@ export class CviNinjaGenerator {
       path.join(msvcDir, 'cvistart.lib'),
       path.join(msvcDir, 'cvi.lib'),
       path.join(msvcDir, 'advanlys.lib'),
+      path.join(progDataMsvc, 'advanlys.lib'),
+      path.join(msvcDir, 'analysis.lib'),
       path.join(progDataMsvc, 'analysis.lib'),
       ...(sdkLib ? [path.join(sdkLib, 'advapi32.lib'), path.join(sdkLib, 'bufferoverflowu.lib')] : []),
       path.join(msvcDir, 'cviauto.lib'),
@@ -800,9 +802,11 @@ export class CviNinjaGenerator {
       path.join(msvcDir, 'cvintwrk.lib'),
       path.join(msvcDir, 'cvitdms.lib'),
       ...(sdkLib ? [path.join(sdkLib, 'gdi32.lib'), path.join(sdkLib, 'kernel32.lib')] : []),
+      path.join(msvcDir, 'gpib.lib'),
       path.join(progDataMsvc, 'gpib.lib'),
       path.join(niSharedMsvc, 'NIDAQmx.lib'),
       path.join(niSharedMsvc, 'nisyscfg.lib'),
+      path.join(msvcDir, 'nivxi.lib'),
       path.join(progDataMsvc, 'nivxi.lib'),
       path.join(msvcDir, 'omp.lib'),
       path.join(root, 'toolslib', 'toolbox', archDir, 'toolbox.obj'),
@@ -1164,8 +1168,9 @@ export function dedupeCompilerOptions(options: string[]): string[] {
  * For major.minor versions, maps major * 100 + minor * 10 (e.g. 20.0 -> "2000", 9.1 -> "910").
  */
 export function resolveCviVersionMacro(installation?: CviInstallation, formatVersion?: number): string {
+  const recognizedFormat = formatVersion === 1700 || formatVersion === 1900 || formatVersion === 2000;
   if (!installation) {
-    if (formatVersion === 1700 || formatVersion === 2000) {
+    if (recognizedFormat) {
       return String(formatVersion);
     }
     return '2000';
@@ -1192,7 +1197,7 @@ export function resolveCviVersionMacro(installation?: CviInstallation, formatVer
     return String(major * 100 + minor * 10 + tiny);
   }
 
-  if (formatVersion === 1700 || formatVersion === 2000) {
+  if (recognizedFormat) {
     return String(formatVersion);
   }
 

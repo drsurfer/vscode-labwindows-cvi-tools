@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { CviInstallation } from './types';
 
-export type CviVersionId = '2017' | '2020';
+export type CviVersionId = '2017' | '2019' | '2020';
 
 export interface CviVersionProfile {
   readonly id: CviVersionId;
@@ -24,6 +24,18 @@ export const CVI_2017_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: false,
   supportsLinkProjectFlag: false,
+  supportsPrjEncodingKey: false
+});
+
+export const CVI_2019_PROFILE: CviVersionProfile = Object.freeze({
+  id: '2019',
+  numericVersion: 1900,
+  displayName: 'LabWindows/CVI 2019',
+  supportsEncodingFlag: false,
+  supportsDecoratePathNames: false,
+  supportsAsciiInIdentifiers: false,
+  supportsNoBuiltinFunctions: true,
+  supportsLinkProjectFlag: true,
   supportsPrjEncodingKey: false
 });
 
@@ -127,6 +139,15 @@ export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVer
       recognized: true,
       detectedVersion,
       numericVersion: 1700
+    };
+  }
+
+  if (detectedNumeric === 1900) {
+    return {
+      profile: CVI_2019_PROFILE,
+      recognized: true,
+      detectedVersion,
+      numericVersion: 1900
     };
   }
 

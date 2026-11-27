@@ -2,6 +2,18 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.59] - 2026-11-27
+
+### Added & Improved
+- **LabWindows/CVI 2019 Multi-Version Support (`CVI_2019_PROFILE`, `1900`)**:
+  - Added explicit `CVI_2019_PROFILE` in `cviVersionProfile.ts`, verified against 32-bit/64-bit `Debug` and `Release` builds in `ni/test_2019/`.
+  - Omits 2020-only switches/macros (`-cvi-file-encoding=ansi`, `-fcvi-decorate-path-names`, `-fascii-in-identifiers`, `CVI_UTF8`), while preserving CVI 2019-supported flags (`-cvi-no-builtin-functions` in `CC_options.txt`, `-project:<prj>` in `link_options.txt`).
+  - Updated `CviNinjaGenerator.getStandardLibraries()` to search both `<root>\bin\msvc[64]` and `ProgramData\National Instruments\<label>\bin\msvc[64]` for `advanlys.lib`, `analysis.lib`, `gpib.lib`, and `nivxi.lib`.
+  - Generalized `resolveCviVersionMacro()` to resolve `"1900"` when building standalone CVI 2019 projects without a year-tagged installation path.
+- **Unified UIR Blank Template (`blank-cvi2017-2019.uir`)**:
+  - Consolidated CVI 2017 and CVI 2019 blank panel templates into `data/templates/blank-cvi2017-2019.uir` (shared `uI23` binary format) alongside `blank-cvi2020.uir` (`uI24`), removing legacy `blank-cvi2012.uir` (`uI21`).
+  - Updated `labwindowsCvi.uirTemplateVersion` (`["auto", "cvi2017-2019", "cvi2020"]`) and `resolveUirTemplateVersion()` (maintaining backward compatibility for older configured values).
+
 ## [0.0.58] - 2026-11-27
 
 ### Fixed & Improved

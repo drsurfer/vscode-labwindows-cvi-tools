@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as os from 'os';
 import {
   CVI_2017_PROFILE,
+  CVI_2019_PROFILE,
   CVI_2020_PROFILE,
   notifyUnrecognizedCviVersionOnce,
   resetUnrecognizedCviVersionNotifications,
@@ -15,10 +16,11 @@ import {
 import { CviParser } from '../../model/cviParser';
 import { CviInstallationService } from '../../services/cviInstallationService';
 import { CviBuildService } from '../../services/cviBuildService';
+import { resolveUirTemplateVersion } from '../../services/cviTemplateService';
 import { MockOutputChannel } from '../mockVscode';
 
-describe('CVI Version Profile & CVI 2017 Compatibility Unit Tests', () => {
-  test('resolveCviVersionProfile resolves 2017 and 2020 explicitly', () => {
+describe('CVI Version Profile & Multi-Version Compatibility Unit Tests', () => {
+  test('resolveCviVersionProfile resolves 2017, 2019, and 2020 explicitly', () => {
     const res2017ByPrj = resolveCviVersionProfile({ formatVersion: 1700 });
     assert.strictEqual(res2017ByPrj.recognized, true);
     assert.strictEqual(res2017ByPrj.profile, CVI_2017_PROFILE);
@@ -32,6 +34,22 @@ describe('CVI Version Profile & CVI 2017 Compatibility Unit Tests', () => {
     assert.strictEqual(res2017ByInst.recognized, true);
     assert.strictEqual(res2017ByInst.profile, CVI_2017_PROFILE);
 
+    const res2019ByPrj = resolveCviVersionProfile({ formatVersion: 1900 });
+    assert.strictEqual(res2019ByPrj.recognized, true);
+    assert.strictEqual(res2019ByPrj.profile, CVI_2019_PROFILE);
+    assert.strictEqual(res2019ByPrj.profile.supportsEncodingFlag, false);
+    assert.strictEqual(res2019ByPrj.profile.supportsDecoratePathNames, false);
+    assert.strictEqual(res2019ByPrj.profile.supportsAsciiInIdentifiers, false);
+    assert.strictEqual(res2019ByPrj.profile.supportsNoBuiltinFunctions, true);
+    assert.strictEqual(res2019ByPrj.profile.supportsLinkProjectFlag, true);
+
+    const res2019ByInst = resolveCviVersionProfile({
+      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2019', label: 'CVI2019', version: '19.0' }
+    });
+    assert.strictEqual(res2019ByInst.recognized, true);
+    assert.strictEqual(res2019ByInst.profile, CVI_2019_PROFILE);
+    assert.strictEqual(res2019ByInst.numericVersion, 1900);
+
     const res2020ByPrj = resolveCviVersionProfile({ formatVersion: 2000 });
     assert.strictEqual(res2020ByPrj.recognized, true);
     assert.strictEqual(res2020ByPrj.profile, CVI_2020_PROFILE);
@@ -44,22 +62,22 @@ describe('CVI Version Profile & CVI 2017 Compatibility Unit Tests', () => {
     assert.strictEqual(resDefault.profile, CVI_2020_PROFILE);
   });
 
-  test('resolveCviVersionProfile falls back to 2020 and marks unrecognized for other versions (e.g. 2019/1900)', () => {
-    const res1900 = resolveCviVersionProfile({ formatVersion: 1900 });
-    assert.strictEqual(res1900.recognized, false);
-    assert.strictEqual(res1900.profile, CVI_2020_PROFILE);
-    assert.strictEqual(res1900.numericVersion, 1900);
-
-    const res2019Inst = resolveCviVersionProfile({
-      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2019', label: 'CVI2019', version: '19.0' }
-    });
-    assert.strictEqual(res2019Inst.recognized, false);
-    assert.strictEqual(res2019Inst.profile, CVI_2020_PROFILE);
-    assert.strictEqual(res2019Inst.numericVersion, 1900);
-
+  test('resolveCviVersionProfile falls back to 2020 and marks unrecognized for older versions (e.g. 2015/1500/1200)', () => {
     const res1500 = resolveCviVersionProfile({ formatVersion: 1500 });
     assert.strictEqual(res1500.recognized, false);
     assert.strictEqual(res1500.profile, CVI_2020_PROFILE);
+    assert.strictEqual(res1500.numericVersion, 1500);
+
+    const res2015Inst = resolveCviVersionProfile({
+      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2015', label: 'CVI2015', version: '15.0' }
+    });
+    assert.strictEqual(res2015Inst.recognized, false);
+    assert.strictEqual(res2015Inst.profile, CVI_2020_PROFILE);
+    assert.strictEqual(res2015Inst.numericVersion, 1500);
+
+    const res1200 = resolveCviVersionProfile({ formatVersion: 1200 });
+    assert.strictEqual(res1200.recognized, false);
+    assert.strictEqual(res1200.profile, CVI_2020_PROFILE);
   });
 
   test('notifyUnrecognizedCviVersionOnce warns and logs once per project and version', () => {
@@ -67,20 +85,34 @@ describe('CVI Version Profile & CVI 2017 Compatibility Unit Tests', () => {
     const out = new MockOutputChannel('LabWindows/CVI');
     const warnings: string[] = [];
 
-    const res = resolveCviVersionProfile({ formatVersion: 1900 });
-    const first = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy19.prj', res, out, (m) => warnings.push(m));
-    const second = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy19.prj', res, out, (m) => warnings.push(m));
+    const res = resolveCviVersionProfile({ formatVersion: 1500 });
+    const first = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy15.prj', res, out, (m) => warnings.push(m));
+    const second = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy15.prj', res, out, (m) => warnings.push(m));
     assert.strictEqual(first, true);
     assert.strictEqual(second, false);
     assert.strictEqual(warnings.length, 1);
-    assert.ok(warnings[0].includes('1900'));
+    assert.ok(warnings[0].includes('1500'));
     assert.ok(warnings[0].includes('2020'));
     assert.strictEqual(out.lines.length, 1);
 
     resetUnrecognizedCviVersionNotifications();
-    const afterReset = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy19.prj', res, out, (m) => warnings.push(m));
+    const afterReset = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy15.prj', res, out, (m) => warnings.push(m));
     assert.strictEqual(afterReset, true);
     assert.strictEqual(warnings.length, 2);
+  });
+
+  test('resolveUirTemplateVersion maps auto and explicit preferences to cvi2017-2019 or cvi2020 and consolidated files exist', () => {
+    assert.strictEqual(resolveUirTemplateVersion('auto', 'C:\\Program Files (x86)\\National Instruments\\CVI2017'), 'cvi2017-2019');
+    assert.strictEqual(resolveUirTemplateVersion('auto', 'C:\\Program Files (x86)\\National Instruments\\CVI2019'), 'cvi2017-2019');
+    assert.strictEqual(resolveUirTemplateVersion('auto', 'C:\\Program Files (x86)\\National Instruments\\CVI2020'), 'cvi2020');
+    assert.strictEqual(resolveUirTemplateVersion('cvi2017-2019', 'C:\\CVI2020'), 'cvi2017-2019');
+    assert.strictEqual(resolveUirTemplateVersion('cvi2012', 'C:\\CVI2020'), 'cvi2017-2019');
+    assert.strictEqual(resolveUirTemplateVersion('cvi2020', 'C:\\CVI2017'), 'cvi2020');
+
+    const templatesDir = path.resolve(__dirname, '../../../data/templates');
+    assert.ok(fs.existsSync(path.join(templatesDir, 'blank-cvi2017-2019.uir')), 'blank-cvi2017-2019.uir must exist');
+    assert.ok(fs.existsSync(path.join(templatesDir, 'blank-cvi2020.uir')), 'blank-cvi2020.uir must exist');
+    assert.strictEqual(fs.existsSync(path.join(templatesDir, 'blank-cvi2012.uir')), false, 'blank-cvi2012.uir must be removed');
   });
 
   test('CviInstallationService.describe resolves bin/clang/3.3/clang.exe over legacy clang-cc.exe and 2.9/clang.exe', () => {

@@ -107,17 +107,22 @@ export function renderTemplateText(template: string, variables: TemplateVariable
   });
 }
 
-export function resolveUirTemplateVersion(preference: string, installationRoot?: string): 'cvi2012' | 'cvi2020' {
+export function resolveUirTemplateVersion(preference: string, installationRoot?: string): 'cvi2017-2019' | 'cvi2020' {
   const normalizedPreference = String(preference || 'auto').toLowerCase();
   if (normalizedPreference === 'cvi2020') {
     return 'cvi2020';
   }
-  if (normalizedPreference === 'cvi2012') {
-    return 'cvi2012';
+  if (
+    normalizedPreference === 'cvi2017-2019' ||
+    normalizedPreference === 'cvi2017' ||
+    normalizedPreference === 'cvi2019' ||
+    normalizedPreference === 'cvi2012'
+  ) {
+    return 'cvi2017-2019';
   }
   const root = String(installationRoot || '');
   const year = root.match(/(?:CVI|LabWindows[^0-9]*)(20\d{2})/i)?.[1];
-  return year && Number(year) >= 2020 ? 'cvi2020' : 'cvi2012';
+  return year && Number(year) >= 2020 ? 'cvi2020' : 'cvi2017-2019';
 }
 
 const GUARDED_HEADER_TEMPLATE = `#ifndef {{guard}}
