@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviParser, defaultFolderForType } from '../model/cviParser';
 import { CviProject, CviProjectFile, CviRecentItem, CviWorkspace, CviWorkspaceProjectRef } from '../model/types';
+import { notifyUnrecognizedCviVersionOnce, resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { CviInstallationService } from './cviInstallationService';
 import { CviTemplateService } from './cviTemplateService';
 import { getConfiguredCviEncoding, readCviTextFile, writeCviTextFile } from '../utils/pathUtils';
@@ -129,6 +130,7 @@ export class CviWorkspaceService implements vscode.Disposable {
     }
     await this.syncEditorEncoding();
     this.synchronizeLibrariesForWorkspace();
+    this.notifyUnrecognizedVersions(this.workspace);
     this.output.appendLine(`[CVI] Loaded ${extension === '.cws' ? 'workspace' : 'project'}: ${filePath}`);
     this.changeEmitter.fire();
     if (extension === '.cws') {
@@ -141,6 +143,24 @@ export class CviWorkspaceService implements vscode.Disposable {
           'Repair workspace',
           'Ignore'
         ).then((answer) => answer === 'Repair workspace' ? this.repairNativeWorkspaceCompatibility() : undefined);
+      }
+    }
+  }
+
+  private notifyUnrecognizedVersions(workspace: CviWorkspace): void {
+    const warn = (msg: string) => vscode.window.showWarningMessage(msg);
+    if (path.extname(workspace.path).toLowerCase() === '.cws' && workspace.formatVersion !== undefined) {
+      const wsRes = resolveCviVersionProfile({ formatVersion: workspace.formatVersion, cviDir: workspace.cviDir });
+      notifyUnrecognizedCviVersionOnce(workspace.path, wsRes, this.output, warn);
+    }
+    for (const projectRef of workspace.projects) {
+      if (!projectRef.exists) {
+        continue;
+      }
+      const project = this.getProject(projectRef);
+      if (project && project.formatVersion !== undefined) {
+        const prjRes = resolveCviVersionProfile({ formatVersion: project.formatVersion, cviDir: project.cviDir });
+        notifyUnrecognizedCviVersionOnce(project.path, prjRes, this.output, warn);
       }
     }
   }

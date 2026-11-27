@@ -3,6 +3,7 @@ import * as path from 'path';
 import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } from '../model/types';
 import { CviBuildOptions, CviParser } from '../model/cviParser';
 import { CviNativeTargetSettings } from '../model/cviTargetSettings';
+import { resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { hasFullDevelopmentSystemLicense } from './cviInstallationService';
 
 export interface NinjaGenerationOptions {
@@ -281,10 +282,15 @@ export class CviNinjaGenerator {
     const isRelease = effectiveConfig.isRelease;
     const buildOptions = this.getEffectiveBuildOptions(options);
     const targetSettings = this.getEffectiveTargetSettings(options);
+    const versionProfile = resolveCviVersionProfile({
+      installation,
+      formatVersion: project.formatVersion,
+      cviDir: project.cviDir
+    }).profile;
 
     const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
 
-    const cviVersion = resolveCviVersionMacro(installation);
+    const cviVersion = resolveCviVersionMacro(installation, project.formatVersion);
 
     const flags: string[] = [
       `-D_CVI_="${cviVersion}"`,
@@ -308,7 +314,7 @@ export class CviNinjaGenerator {
     const runtimeSupport = (targetSettings?.runtimeSupport ?? '').toLowerCase();
     if (runtimeSupport.includes('instrument driver')) {
       flags.push('-D_LINK_INSTRSUP_="1"');
-    } else if (runtimeSupport.includes('labview') || runtimeSupport.includes('lvrt')) {
+    } else if (runtimeSupport.includes('real-time') || runtimeSupport.includes('labview') || runtimeSupport.includes('lvrt')) {
       flags.push('-D_LINK_CVI_LVRT_="1"');
     } else {
       flags.push('-D_LINK_CVIRTE_="1"');
@@ -402,8 +408,8 @@ export class CviNinjaGenerator {
       flags.push('-D_CVI_RTE_SHARED_="1"');
     }
 
-    // UTF-8 Character Set
-    if (options.isUtf8) {
+    // UTF-8 Character Set (supported in CVI 2020+ only)
+    if (versionProfile.supportsEncodingFlag && options.isUtf8) {
       flags.push('-DCVI_UTF8="1"');
     }
 
@@ -424,6 +430,11 @@ export class CviNinjaGenerator {
     const { installation, effectiveConfig, projectRef, project } = options;
     const is64 = effectiveConfig.is64Bit;
     const projectDir = path.dirname(projectRef.absolutePath);
+    const versionProfile = resolveCviVersionProfile({
+      installation,
+      formatVersion: project.formatVersion,
+      cviDir: project.cviDir
+    }).profile;
 
     // CC_no_dep_options.txt: -force-include-file mappings
     const noDepTokens: string[] = [];
@@ -491,7 +502,7 @@ export class CviNinjaGenerator {
       '-Werror=gnu',
       '-Werror=pointer-arith',
       '-Werror=invalid-return',
-      '-fascii-in-identifiers',
+      ...(versionProfile.supportsAsciiInIdentifiers ? ['-fascii-in-identifiers'] : []),
       '-mdisable-fp-elim',
       '-Wuninitialized',
       '-Wreturn-type',
@@ -524,7 +535,9 @@ export class CviNinjaGenerator {
       }
     }
 
-    opts.push('-cvi-no-builtin-functions');
+    if (versionProfile.supportsNoBuiltinFunctions) {
+      opts.push('-cvi-no-builtin-functions');
+    }
 
     // Optimization level
     if (isRelease) {
@@ -572,7 +585,7 @@ export class CviNinjaGenerator {
       }
     }
 
-    fs.writeFileSync(ccOptionsPath, opts.join(' ') + '\n', 'utf-8');
+    fs.writeFileSync(ccOptionsPath, dedupeCompilerOptions(opts).join(' ') + '\n', 'utf-8');
   }
 
   private getStandardIncludeDirectories(installation: CviInstallation, is64: boolean, projectDir: string): string[] {
@@ -612,6 +625,7 @@ export class CviNinjaGenerator {
         : 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\winnt\\include',
       installation.sdkHeaderPath ?? path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'SDKHeaderFiles', '8.1'),
       path.join(root, 'bin'),
+      path.join(progData, 'National Instruments', label, 'bin'),
       path.join(niShared, 'Bin')
     ];
 
@@ -666,6 +680,11 @@ export class CviNinjaGenerator {
 
     const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`, '-timestamp'];
     const buildOptions = this.getEffectiveBuildOptions(options);
+    const versionProfile = resolveCviVersionProfile({
+      installation,
+      formatVersion: project.formatVersion,
+      cviDir: project.cviDir
+    }).profile;
     const isDebugging = !isRelease;
 
     if (isDll) {
@@ -681,7 +700,14 @@ export class CviNinjaGenerator {
         debugFlag = '-debug:1';
       }
       lines.push(debugFlag);
-      lines.push(`-project:${projectRef.absolutePath}`);
+      if (targetSettings?.usingLoadExternalModule) {
+        lines.push('-loadextmod');
+      }
+      if (versionProfile.supportsLinkProjectFlag) {
+        lines.push(`-project:${projectRef.absolutePath}`);
+      }
+    } else if (targetSettings?.usingLoadExternalModule) {
+      lines.push('-loadextmod');
     }
 
     const resFile = path.join(outputDir, 'resources.res');
@@ -752,15 +778,20 @@ export class CviNinjaGenerator {
   private getStandardLibraries(installation: CviInstallation, is64: boolean): string[] {
     const root = installation.root;
     const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+    const progData = process.env.ProgramData ?? 'C:\\ProgramData';
+    const label = installation.label || 'CVI2020';
     const niShared = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI', 'Bin');
-    const msvcDir = path.join(root, 'bin', is64 ? 'msvc64' : 'msvc');
-    const niSharedMsvc = path.join(niShared, is64 ? 'msvc64' : 'msvc');
+    const archDir = is64 ? 'msvc64' : 'msvc';
+    const msvcDir = path.join(root, 'bin', archDir);
+    const progDataMsvc = path.join(progData, 'National Instruments', label, 'bin', archDir);
+    const niSharedMsvc = path.join(niShared, archDir);
     const sdkLib = is64 ? installation.windowsSdkLibPath64 : installation.windowsSdkLibPath32;
 
     const libs: string[] = [
       path.join(msvcDir, 'cvistart.lib'),
       path.join(msvcDir, 'cvi.lib'),
       path.join(msvcDir, 'advanlys.lib'),
+      path.join(progDataMsvc, 'analysis.lib'),
       ...(sdkLib ? [path.join(sdkLib, 'advapi32.lib'), path.join(sdkLib, 'bufferoverflowu.lib')] : []),
       path.join(msvcDir, 'cviauto.lib'),
       path.join(msvcDir, 'cvidotnet.lib'),
@@ -769,10 +800,12 @@ export class CviNinjaGenerator {
       path.join(msvcDir, 'cvintwrk.lib'),
       path.join(msvcDir, 'cvitdms.lib'),
       ...(sdkLib ? [path.join(sdkLib, 'gdi32.lib'), path.join(sdkLib, 'kernel32.lib')] : []),
+      path.join(progDataMsvc, 'gpib.lib'),
       path.join(niSharedMsvc, 'NIDAQmx.lib'),
       path.join(niSharedMsvc, 'nisyscfg.lib'),
+      path.join(progDataMsvc, 'nivxi.lib'),
       path.join(msvcDir, 'omp.lib'),
-      path.join(root, 'toolslib', 'toolbox', is64 ? 'msvc64' : 'msvc', 'toolbox.obj'),
+      path.join(root, 'toolslib', 'toolbox', archDir, 'toolbox.obj'),
       ...(sdkLib ? [path.join(sdkLib, 'user32.lib'), path.join(sdkLib, 'uuid.lib')] : []),
       path.join(niSharedMsvc, 'visa.lib'),
       ...(sdkLib ? [path.join(sdkLib, 'winmm.lib')] : [])
@@ -797,9 +830,23 @@ export class CviNinjaGenerator {
     const sdkHeaders = installation.sdkHeaderPath ?? '';
     const debugFlag = isDebug ? '-g' : '';
 
+    const versionProfile = resolveCviVersionProfile({
+      installation,
+      formatVersion: project.formatVersion,
+      cviDir: project.cviDir
+    }).profile;
+    const compileVersionFlags = [
+      versionProfile.supportsEncodingFlag ? '-cvi-file-encoding=ansi' : undefined,
+      versionProfile.supportsDecoratePathNames ? '-fcvi-decorate-path-names' : undefined
+    ].filter((flag): flag is string => Boolean(flag));
+    const compileFlagsSegment = compileVersionFlags.length > 0 ? `${compileVersionFlags.join(' ')} ` : '';
+
     // Predefined & User-defined compiler defines
     const predefinedFlags = this.generatePredefinedMacros(options);
     const defines = predefinedFlags.join(' ');
+    const projectIncludes = dedupeCompilerOptions(
+      (project.includePaths || []).map((inc) => `-I "${inc.replace(/\\/g, '/')}"`)
+    ).join(' ');
 
     const targetSettings = this.getEffectiveTargetSettings(options);
     const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
@@ -810,6 +857,7 @@ export class CviNinjaGenerator {
 
     const lines: string[] = [
       '# Generated by LabWindows/CVI Tools for VS Code',
+      `# Profile: ${versionProfile.displayName}`,
       'ninja_required_version = 1.8',
       '',
       `cvi_clang = ${clangExe}`,
@@ -819,10 +867,10 @@ export class CviNinjaGenerator {
       `arch_cpu = ${is64 ? 'x86-64' : 'i386'}`,
       `cvi_defines = ${defines}`,
       `debug_flag = ${debugFlag}`,
-      `project_includes = ${(project.includePaths || []).map((inc) => `-I "${inc.replace(/\\/g, '/')}"`).join(' ')}`,
+      `project_includes = ${projectIncludes}`,
       '',
       'rule compile_c',
-      '  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots -cvi-file-encoding=ansi -fcvi-decorate-path-names -target-cpu $arch_cpu $debug_flag -std=c99 $project_includes @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in',
+      `  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -emit-obj -add-plugin cvi-emit-defprots -plugin-arg-cvi-emit-defprots $out.cvidefprots ${compileFlagsSegment}-target-cpu $arch_cpu $debug_flag -std=c99 $project_includes @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in`,
       '  description = CC $in',
       '  depfile = $out.d',
       '  deps = gcc',
@@ -1090,12 +1138,36 @@ export function formatDefineFlag(symbol: string): string {
 }
 
 /**
+ * Deduplicates compiler options and include switches while preserving first-seen order.
+ */
+export function dedupeCompilerOptions(options: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const token of options) {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = /^-I\b/i.test(trimmed) ? trimmed.toLowerCase().replace(/\\/g, '/') : trimmed;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+/**
  * Resolves the numeric version string for the _CVI_ predefined macro based on the CVI installation.
  * For year-based versions (CVI 2013-2020+), maps Year Y -> (Y - 2000) * 100 (e.g. 2020 -> "2000", 2019 -> "1900").
  * For major.minor versions, maps major * 100 + minor * 10 (e.g. 20.0 -> "2000", 9.1 -> "910").
  */
-export function resolveCviVersionMacro(installation?: CviInstallation): string {
+export function resolveCviVersionMacro(installation?: CviInstallation, formatVersion?: number): string {
   if (!installation) {
+    if (formatVersion === 1700 || formatVersion === 2000) {
+      return String(formatVersion);
+    }
     return '2000';
   }
   const rootStr = `${installation.label ?? ''} ${installation.version ?? ''} ${installation.root ?? ''}`;
@@ -1118,6 +1190,10 @@ export function resolveCviVersionMacro(installation?: CviInstallation): string {
       major -= 2000;
     }
     return String(major * 100 + minor * 10 + tiny);
+  }
+
+  if (formatVersion === 1700 || formatVersion === 2000) {
+    return String(formatVersion);
   }
 
   return '2000';

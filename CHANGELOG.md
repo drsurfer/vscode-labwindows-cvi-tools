@@ -2,6 +2,24 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.57] - 2026-11-27
+
+### Added & Improved
+- **LabWindows/CVI 2017 Multi-Version Support & Profile Fallback Architecture (`cviVersionProfile.ts`)**:
+  - Created table-driven `CviVersionProfile` registry supporting **LabWindows/CVI 2017** (`1700`) and **LabWindows/CVI 2020** (`2000`), extensible to additional versions such as CVI 2019.
+  - Unrecognized project/workspace versions (anything other than 2017 or 2020) now warn the user once per file/version and automatically fall back to the CVI 2020 baseline profile.
+- **IntelliSense `compilerPath` Fix (`CviInstallationService`, `CviCppToolsService`)**:
+  - Prioritized `bin/clang/3.3/clang.exe` over legacy `bin/clang/clang-cc.exe` and `bin/clang/2.9/clang.exe`, eliminating the `cpptools` failure when resolving CVI 2017 configurations.
+- **`compile.exe` Explicit Debugging Level (`-debuglevel=1|2|3`)**:
+  - `CviBuildService.compilerArgumentsForProject()` now inspects the effective build options in the `.cws` workspace and explicitly passes `-debuglevel=3` (Extended), `-debuglevel=2` (Standard), or `-debuglevel=1` (None) to `compile.exe` on non-Release builds, fixing empty Resource Tracking caused by `compile.exe` ignoring `.cws` settings.
+- **Ninja Compiler, Linker & Predefined Macro Alignment (CVI 2017 vs CVI 2020)**:
+  - Gated 2020-only compiler/linker flags (`-cvi-file-encoding=ansi`, `-fcvi-decorate-path-names`, `-fascii-in-identifiers`, `-cvi-no-builtin-functions`, `-project:<prj>`, and `CVI_UTF8`) on version profile capabilities so CVI 2017 Clang 3.3 builds succeed cleanly.
+  - Added `dedupeCompilerOptions()` to eliminate duplicate compiler flags and duplicate `-I` include switches in `CC_options.txt` and `project_includes`.
+  - Added `-loadextmod` emission in `link_options.txt` when `Using LoadExternalModule = True`, plus `ProgramData\National Instruments\<label>\bin` include/library resolution (`analysis.lib`, `gpib.lib`, `nivxi.lib`).
+  - Verified and aligned CVI 2017 32-bit/64-bit predefined macros (`_CVI_="1700"`, `_LINK_CVI_LVRT_` for `"Real-time only"` runtime support, and identical batch 64-bit macros matching `Debug64/CallCC.bat`).
+- **Project/Workspace Preservation (`CviParser`, `CviWorkspaceService`)**:
+  - Parsed and exposed `formatVersion` on `CviProject` and `CviWorkspace`, preserved `Version = 1700` without injecting 2020-only keys (`Encoding`) on save, and fixed `%CVIYEAR%` expansion for 2017 projects.
+
 ## [0.0.56] - 2026-11-27
 
 ### Fixed & Improved

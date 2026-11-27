@@ -1261,6 +1261,33 @@ export class CviBuildService {
     if (effective.customName) {
       args.push(`-config=${effective.customName}`);
     }
+    const hasDebugLevelArg = extraArguments.some((arg) => /^-debuglevel=/i.test(arg.trim()));
+    if (!hasDebugLevelArg) {
+      try {
+        let isRelease = effective.mode.toLowerCase().startsWith('release');
+        if (effective.customName) {
+          const customConfig = this.parser.getCustomConfigurations(item.absolutePath)
+            .find((c) => c.name.toLowerCase() === effective.customName!.toLowerCase());
+          if (customConfig) {
+            isRelease = customConfig.isRelease;
+          }
+        }
+        if (!isRelease) {
+          const workspacePath = this.workspaces.currentWorkspace?.path;
+          const buildOpts = this.parser.getNativeBuildOptions(item.absolutePath, workspacePath, effective.customName || effective.mode);
+          const level = buildOpts.debuggingLevel.trim().toLowerCase();
+          if (level === 'extended') {
+            args.push('-debuglevel=3');
+          } else if (level === 'none' || level === 'no run-time checking') {
+            args.push('-debuglevel=1');
+          } else if (level === 'standard') {
+            args.push('-debuglevel=2');
+          }
+        }
+      } catch {
+        // Keep default compile.exe behavior if project/workspace build options cannot be parsed.
+      }
+    }
     args.push(...extraArguments);
     return { args, effective };
   }

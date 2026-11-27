@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { CviParser, CviBuildOptions } from '../../model/cviParser';
-import { CviNinjaGenerator, resolveCviVersionMacro, cleanNumericVersion } from '../../services/cviNinjaGenerator';
+import { CviNinjaGenerator, dedupeCompilerOptions, resolveCviVersionMacro, cleanNumericVersion } from '../../services/cviNinjaGenerator';
 import { CviInstallation, CviWorkspaceProjectRef, CviProject } from '../../model/types';
 import { CviNativeTargetSettings } from '../../model/cviTargetSettings';
 
@@ -1327,6 +1327,170 @@ describe('CviNinjaGenerator Unit Tests', () => {
       assert.ok(macros.includes('-D_CVI_C99_EXTENSIONS_="0"'), 'Must emit _CVI_C99_EXTENSIONS_="0" when disabled');
       assert.ok(macros.includes('-D_CVI_PROFILE_LEVEL_="2"'), 'Must emit _CVI_PROFILE_LEVEL_="2" for level 2 profiling');
       assert.ok(macros.includes('-DCVI_UTF8="1"'), 'Must emit -DCVI_UTF8="1" when isUtf8 is true');
+    });
+  });
+
+  describe('CVI 2017 Multi-Version Support & Flag Deduplication Tests', () => {
+    const test2017PrjPath = path.resolve(__dirname, '../../../ni/test_2017/Test.prj');
+    const test2017CwsPath = path.resolve(__dirname, '../../../ni/test_2017/test.cws');
+
+    test('dedupeCompilerOptions removes duplicate switches and duplicate -I paths while preserving order', () => {
+      const input = [
+        '-fsigned-char',
+        '-cvi-no-builtin-functions',
+        '-I "C:\\Work\\Include"',
+        '-fsigned-char',
+        '-i "c:/work/include"',
+        '-cvi-no-builtin-functions',
+        '-Wuninitialized'
+      ];
+      assert.deepStrictEqual(dedupeCompilerOptions(input), [
+        '-fsigned-char',
+        '-cvi-no-builtin-functions',
+        '-I "C:\\Work\\Include"',
+        '-Wuninitialized'
+      ]);
+    });
+
+    test('generates CVI 2017 Ninja, CC_options.txt, link_options.txt and 32/64-bit macros without 2020-only flags', () => {
+      if (!fs.existsSync(test2017PrjPath) || !fs.existsSync(test2017CwsPath)) {
+        return;
+      }
+
+      const project = parser.parseProject(test2017PrjPath);
+      const workspace = parser.parseWorkspace(test2017CwsPath);
+      assert.strictEqual(project.formatVersion, 1700);
+      assert.strictEqual(workspace.formatVersion, 1700);
+
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2017_ninja_test_'));
+      const buildOptions = parser.getNativeBuildOptions(test2017PrjPath, test2017CwsPath, 'debug');
+      const targetSettings = parser.getNativeTargetSettings(test2017PrjPath, 'debug');
+
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2017',
+        label: 'CVI2017',
+        version: '17.0',
+        clangExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2017\\bin\\clang\\3.3\\clang.exe',
+        clangCcExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2017\\bin\\clang\\3.3\\clang.exe',
+        rcExe: 'rc.exe',
+        cvilinkExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2017\\bin\\cvilink.exe',
+        source: 'scan'
+      };
+
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 1,
+        name: 'Test',
+        relativePath: 'Test.prj',
+        absolutePath: test2017PrjPath,
+        exists: true
+      };
+
+      try {
+        // 32-bit Debug generation
+        const out32 = path.join(tempDir, 'Debug');
+        const { ninjaFile } = generator.generate({
+          projectRef,
+          project,
+          installation: dummyInstallation,
+          buildMode: 'debug',
+          effectiveConfig: {
+            mode: 'debug',
+            displayLabel: 'Debug',
+            is64Bit: false,
+            isRelease: false
+          },
+          outputDir: out32,
+          finalTargetPath: path.join(tempDir, 'Test.exe'),
+          buildOptions,
+          targetSettings,
+          isUtf8: true // Must still be ignored in CVI 2017 (CVI_UTF8 unsupported in 2017)
+        });
+
+        const ninjaContent = fs.readFileSync(ninjaFile, 'utf8');
+        const ccOptions = fs.readFileSync(path.join(out32, 'CC_options.txt'), 'utf8');
+        const linkOptions = fs.readFileSync(path.join(out32, 'link_options.txt'), 'utf8');
+
+        assert.ok(ninjaContent.includes('# Profile: LabWindows/CVI 2017'));
+        assert.ok(!ninjaContent.includes('-cvi-file-encoding=ansi'), 'CVI 2017 must not emit -cvi-file-encoding=ansi');
+        assert.ok(!ninjaContent.includes('-fcvi-decorate-path-names'), 'CVI 2017 must not emit -fcvi-decorate-path-names');
+        assert.ok(ninjaContent.includes('-D_CVI_="1700"'), 'CVI 2017 must define _CVI_="1700"');
+        assert.ok(!ninjaContent.includes('-DCVI_UTF8="1"'), 'CVI 2017 must not define CVI_UTF8');
+
+        assert.ok(!ccOptions.includes('-fascii-in-identifiers'), 'CVI 2017 CC_options.txt must omit -fascii-in-identifiers');
+        assert.ok(!ccOptions.includes('-cvi-no-builtin-functions'), 'CVI 2017 CC_options.txt must omit -cvi-no-builtin-functions');
+        const ccTokens = ccOptions.trim().split(/\s+/);
+        const flagCounts = new Map<string, number>();
+        for (const tok of ccTokens) {
+          if (tok.startsWith('-') && tok !== '-I') {
+            flagCounts.set(tok, (flagCounts.get(tok) ?? 0) + 1);
+          }
+        }
+        for (const [flag, count] of flagCounts.entries()) {
+          assert.strictEqual(count, 1, `Duplicate compiler flag in CC_options.txt: ${flag}`);
+        }
+
+        assert.ok(linkOptions.includes('-debug:3'), 'Extended debug level from test.cws must emit -debug:3');
+        assert.ok(linkOptions.includes('-loadextmod'), 'Using LoadExternalModule = True in Test.prj must emit -loadextmod');
+        assert.ok(!linkOptions.includes('-project:'), 'CVI 2017 link_options.txt must omit -project:');
+
+        // 64-bit Debug generation: verify exact Debug64/CallCC.bat predefined macros parity
+        const macros64 = generator.generatePredefinedMacros({
+          project,
+          projectRef,
+          installation: dummyInstallation,
+          buildMode: 'debug64',
+          effectiveConfig: {
+            mode: 'debug64',
+            displayLabel: 'Debug64',
+            is64Bit: true,
+            isRelease: false
+          },
+          outputDir: path.join(tempDir, 'Debug64'),
+          finalTargetPath: path.join(tempDir, 'Test_64.exe'),
+          buildOptions,
+          targetSettings,
+          isUtf8: true
+        });
+        for (const expected of [
+          '-D_CVI_="1700"',
+          '-D_NI_x64_="1"',
+          '-D_NI_mswin_="1"',
+          '-D_NI_mswin64_="1"',
+          '-D_WIN32="1"',
+          '-DWIN32="1"',
+          '-D__WIN32__="1"',
+          '-D_WIN64="1"',
+          '-DWIN64="1"',
+          '-D__WIN64__="1"',
+          '-D_M_X64="1"',
+          '-D_M_AMD64="1"',
+          '-D_CVI_DEBUG_="1"'
+        ]) {
+          assert.ok(macros64.includes(expected), `Missing CVI 2017 64-bit macro ${expected}`);
+        }
+        assert.ok(!macros64.includes('-DCVI_UTF8="1"'), 'CVI 2017 64-bit must not emit CVI_UTF8');
+
+        // CVI 2017 Real-time only runtime support macro
+        const rtMacros = generator.generatePredefinedMacros({
+          project,
+          projectRef,
+          installation: dummyInstallation,
+          buildMode: 'debug',
+          effectiveConfig: {
+            mode: 'debug',
+            displayLabel: 'Debug',
+            is64Bit: false,
+            isRelease: false
+          },
+          outputDir: out32,
+          finalTargetPath: path.join(tempDir, 'Test.exe'),
+          targetSettings: { ...targetSettings, runtimeSupport: 'Real-time only' },
+          buildOptions
+        });
+        assert.ok(rtMacros.includes('-D_LINK_CVI_LVRT_="1"'), 'Real-time only must emit _LINK_CVI_LVRT_="1"');
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
     });
   });
 });

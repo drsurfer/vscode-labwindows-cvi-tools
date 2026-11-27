@@ -176,6 +176,7 @@ export class CviInstallationService {
     const label = path.win32.basename(normalizedRoot);
     const versionMatch = label.match(/cvi(\d+)/i) ?? normalizedRoot.match(/cvi(\d+)/i);
     const version = versionMatch ? versionMatch[1] : undefined;
+    const clangExe = findClang(normalizedRoot);
 
     return {
       root: normalizedRoot,
@@ -183,8 +184,8 @@ export class CviInstallationService {
       version,
       compileExe: findExecutable(normalizedRoot, ['compile.exe']),
       ideExe: findExecutable(normalizedRoot, ['cvi.exe', 'CVI.exe']),
-      clangCcExe: findExecutable(normalizedRoot, ['clang-cc.exe', 'clang.exe', 'clang-cl.exe'], true),
-      clangExe: findClang(normalizedRoot),
+      clangCcExe: clangExe ?? findExecutable(normalizedRoot, ['clang.exe', 'clang-cl.exe', 'clang-cc.exe'], true),
+      clangExe,
       cvilinkExe: findExecutable(normalizedRoot, ['cvilink.exe']),
       rcExe: findRcExe(),
       sdkHeaderPath: findSdkHeaderPath(),

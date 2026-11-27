@@ -1,0 +1,161 @@
+import { test, describe } from 'node:test';
+import * as assert from 'node:assert';
+import '../setup';
+import { mockVscode } from '../setup';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import {
+  CVI_2017_PROFILE,
+  CVI_2020_PROFILE,
+  notifyUnrecognizedCviVersionOnce,
+  resetUnrecognizedCviVersionNotifications,
+  resolveCviVersionProfile
+} from '../../model/cviVersionProfile';
+import { CviParser } from '../../model/cviParser';
+import { CviInstallationService } from '../../services/cviInstallationService';
+import { CviBuildService } from '../../services/cviBuildService';
+import { MockOutputChannel } from '../mockVscode';
+
+describe('CVI Version Profile & CVI 2017 Compatibility Unit Tests', () => {
+  test('resolveCviVersionProfile resolves 2017 and 2020 explicitly', () => {
+    const res2017ByPrj = resolveCviVersionProfile({ formatVersion: 1700 });
+    assert.strictEqual(res2017ByPrj.recognized, true);
+    assert.strictEqual(res2017ByPrj.profile, CVI_2017_PROFILE);
+    assert.strictEqual(res2017ByPrj.profile.supportsEncodingFlag, false);
+    assert.strictEqual(res2017ByPrj.profile.supportsNoBuiltinFunctions, false);
+    assert.strictEqual(res2017ByPrj.profile.supportsLinkProjectFlag, false);
+
+    const res2017ByInst = resolveCviVersionProfile({
+      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2017', label: 'CVI2017' }
+    });
+    assert.strictEqual(res2017ByInst.recognized, true);
+    assert.strictEqual(res2017ByInst.profile, CVI_2017_PROFILE);
+
+    const res2020ByPrj = resolveCviVersionProfile({ formatVersion: 2000 });
+    assert.strictEqual(res2020ByPrj.recognized, true);
+    assert.strictEqual(res2020ByPrj.profile, CVI_2020_PROFILE);
+    assert.strictEqual(res2020ByPrj.profile.supportsEncodingFlag, true);
+    assert.strictEqual(res2020ByPrj.profile.supportsNoBuiltinFunctions, true);
+    assert.strictEqual(res2020ByPrj.profile.supportsLinkProjectFlag, true);
+
+    const resDefault = resolveCviVersionProfile();
+    assert.strictEqual(resDefault.recognized, true);
+    assert.strictEqual(resDefault.profile, CVI_2020_PROFILE);
+  });
+
+  test('resolveCviVersionProfile falls back to 2020 and marks unrecognized for other versions (e.g. 2019/1900)', () => {
+    const res1900 = resolveCviVersionProfile({ formatVersion: 1900 });
+    assert.strictEqual(res1900.recognized, false);
+    assert.strictEqual(res1900.profile, CVI_2020_PROFILE);
+    assert.strictEqual(res1900.numericVersion, 1900);
+
+    const res2019Inst = resolveCviVersionProfile({
+      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2019', label: 'CVI2019', version: '19.0' }
+    });
+    assert.strictEqual(res2019Inst.recognized, false);
+    assert.strictEqual(res2019Inst.profile, CVI_2020_PROFILE);
+    assert.strictEqual(res2019Inst.numericVersion, 1900);
+
+    const res1500 = resolveCviVersionProfile({ formatVersion: 1500 });
+    assert.strictEqual(res1500.recognized, false);
+    assert.strictEqual(res1500.profile, CVI_2020_PROFILE);
+  });
+
+  test('notifyUnrecognizedCviVersionOnce warns and logs once per project and version', () => {
+    resetUnrecognizedCviVersionNotifications();
+    const out = new MockOutputChannel('LabWindows/CVI');
+    const warnings: string[] = [];
+
+    const res = resolveCviVersionProfile({ formatVersion: 1900 });
+    const first = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy19.prj', res, out, (m) => warnings.push(m));
+    const second = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy19.prj', res, out, (m) => warnings.push(m));
+    assert.strictEqual(first, true);
+    assert.strictEqual(second, false);
+    assert.strictEqual(warnings.length, 1);
+    assert.ok(warnings[0].includes('1900'));
+    assert.ok(warnings[0].includes('2020'));
+    assert.strictEqual(out.lines.length, 1);
+
+    resetUnrecognizedCviVersionNotifications();
+    const afterReset = notifyUnrecognizedCviVersionOnce('C:\\Proj\\Legacy19.prj', res, out, (m) => warnings.push(m));
+    assert.strictEqual(afterReset, true);
+    assert.strictEqual(warnings.length, 2);
+  });
+
+  test('CviInstallationService.describe resolves bin/clang/3.3/clang.exe over legacy clang-cc.exe and 2.9/clang.exe', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2017_install_mock_'));
+    const clangDir = path.join(tempRoot, 'CVI2017', 'bin', 'clang');
+    fs.mkdirSync(path.join(clangDir, '2.9'), { recursive: true });
+    fs.mkdirSync(path.join(clangDir, '3.3'), { recursive: true });
+    fs.writeFileSync(path.join(clangDir, 'clang-cc.exe'), '');
+    fs.writeFileSync(path.join(clangDir, '2.9', 'clang.exe'), '');
+    fs.writeFileSync(path.join(clangDir, '3.3', 'clang.exe'), '');
+
+    try {
+      const service = new CviInstallationService(new MockOutputChannel('Test') as any);
+      const described = service.describe(path.join(tempRoot, 'CVI2017'), 'scan');
+
+      const expectedClang = path.win32.join(tempRoot, 'CVI2017', 'bin', 'clang', '3.3', 'clang.exe');
+      assert.strictEqual(described.clangExe, expectedClang);
+      assert.strictEqual(described.clangCcExe, expectedClang);
+      assert.ok(!described.clangCcExe?.toLowerCase().endsWith('clang-cc.exe'));
+      assert.ok(!described.clangCcExe?.includes(`${path.sep}2.9${path.sep}`));
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('compilerArgumentsForProject appends -debuglevel=3/2/1 for compile.exe based on .cws debugging level', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_compile_args_'));
+    const prjPath = path.join(tempDir, 'Test.prj');
+    const cwsPath = path.join(tempDir, 'Test.cws');
+
+    fs.writeFileSync(prjPath, `[Project Header]\nVersion = 1700\nTarget Type = "Executable"\n\n[Default Build Config Debug]\nConfig Name = "Debug"\nIs 64-Bit = False\nIs Release = False\n`, 'utf8');
+    fs.writeFileSync(cwsPath, `[Workspace Header]\nVersion = 1700\nNumber of Projects = 1\nActive Project = 1\nProject 0001 = "Test.prj"\n\n[Default Build Config 0001 Debug]\nDebugging Level = "Extended"\n`, 'utf8');
+
+    try {
+      const parser = new CviParser();
+      const projectRef = {
+        index: 1,
+        name: 'Test',
+        relativePath: 'Test.prj',
+        absolutePath: prjPath,
+        exists: true
+      };
+      const fakeWorkspaces = {
+        currentWorkspace: { path: cwsPath, name: 'Test', activeProjectIndex: 1, projects: [projectRef] },
+        activeProjectRef: projectRef
+      } as any;
+      const stubOutput = new MockOutputChannel('Test') as any;
+      const buildService = new CviBuildService(
+        parser,
+        fakeWorkspaces,
+        {} as any,
+        {} as any,
+        {} as any,
+        stubOutput,
+        stubOutput,
+        {} as any
+      );
+
+      // Extended -> -debuglevel=3
+      const extendedRes = buildService.compilerArgumentsForProject(projectRef, false, projectRef);
+      assert.ok(extendedRes.args.includes('-debug'));
+      assert.ok(extendedRes.args.includes('-debuglevel=3'), `Expected -debuglevel=3, got: ${extendedRes.args.join(' ')}`);
+
+      // Standard -> -debuglevel=2
+      const opts = parser.getNativeBuildOptions(prjPath, cwsPath, 'debug');
+      parser.setNativeBuildOptions(prjPath, cwsPath, 'debug', { ...opts, debuggingLevel: 'Standard' });
+      const standardRes = buildService.compilerArgumentsForProject(projectRef, false, projectRef);
+      assert.ok(standardRes.args.includes('-debuglevel=2'), `Expected -debuglevel=2, got: ${standardRes.args.join(' ')}`);
+
+      // None -> -debuglevel=1
+      parser.setNativeBuildOptions(prjPath, cwsPath, 'debug', { ...opts, debuggingLevel: 'None' });
+      const noneRes = buildService.compilerArgumentsForProject(projectRef, false, projectRef);
+      assert.ok(noneRes.args.includes('-debuglevel=1'), `Expected -debuglevel=1, got: ${noneRes.args.join(' ')}`);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});

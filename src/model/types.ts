@@ -30,6 +30,7 @@ export interface CviWorkspace {
   activeProjectIndex: number;
   projects: CviWorkspaceProjectRef[];
   cviDir?: string;
+  formatVersion?: number;
 }
 
 export interface CviProjectFile {
@@ -50,6 +51,7 @@ export interface CviProject {
   name: string;
   targetType: string;
   cviDir?: string;
+  formatVersion?: number;
   folders: string[];
   files: CviProjectFile[];
   includePaths?: string[];

@@ -3,6 +3,7 @@ import * as assert from 'node:assert';
 import '../setup';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { CviParser } from '../../model/cviParser';
 
 describe('CviParser Unit Tests', () => {
@@ -215,6 +216,46 @@ describe('CviParser Unit Tests', () => {
       assert.strictEqual(prj.includePaths.length, 2);
       assert.strictEqual(prj.includePaths[0], path.resolve(tempDir, '../_MegaLib'));
       assert.strictEqual(prj.includePaths[1].toLowerCase(), path.normalize('c:/program files (x86)/national instruments/cvi2013/sdk/lib').toLowerCase());
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('preserves CVI 2017 Version = 1700 formatVersion without injecting 2020 Encoding key on save', () => {
+    const srcPrj = path.resolve(__dirname, '../../../ni/test_2017/Test.prj');
+    const srcCws = path.resolve(__dirname, '../../../ni/test_2017/test.cws');
+    if (!fs.existsSync(srcPrj) || !fs.existsSync(srcCws)) {
+      return;
+    }
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2017_roundtrip_'));
+    const tempPrj = path.join(tempDir, 'Test.prj');
+    const tempCws = path.join(tempDir, 'test.cws');
+    fs.copyFileSync(srcPrj, tempPrj);
+    fs.copyFileSync(srcCws, tempCws);
+
+    try {
+      const parsedPrj = parser.parseProject(tempPrj);
+      const parsedCws = parser.parseWorkspace(tempCws);
+      const standalone = parser.parseStandaloneProject(tempPrj);
+
+      assert.strictEqual(parsedPrj.formatVersion, 1700);
+      assert.strictEqual(parsedCws.formatVersion, 1700);
+      assert.strictEqual(standalone.formatVersion, 1700);
+
+      const opts = parser.getNativeBuildOptions(tempPrj, tempCws, 'debug');
+      assert.strictEqual(opts.debuggingLevel, 'Extended');
+      parser.setNativeBuildOptions(tempPrj, tempCws, 'debug', { ...opts, debuggingLevel: 'Standard' });
+
+      const targetSettings = parser.getNativeTargetSettings(tempPrj, 'debug');
+      assert.strictEqual(targetSettings.usingLoadExternalModule, true);
+      parser.setNativeTargetSettings(tempPrj, 'debug', targetSettings);
+
+      const savedPrj = fs.readFileSync(tempPrj, 'latin1');
+      const savedCws = fs.readFileSync(tempCws, 'latin1');
+      assert.ok(savedPrj.includes('Version = 1700'), 'Modified .prj must preserve Version = 1700');
+      assert.ok(savedCws.includes('Version = 1700'), 'Modified .cws must preserve Version = 1700');
+      assert.ok(!/^Encoding\s*=/m.test(savedPrj), 'Modified 2017 .prj must not inject Encoding = key');
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }

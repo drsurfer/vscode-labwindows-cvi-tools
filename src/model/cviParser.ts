@@ -108,16 +108,28 @@ export class CviParser {
       });
     }
 
+    const rawVersion = unquote(header.get('Version'));
+    const formatVersion = rawVersion && /^\d+$/.test(rawVersion) ? Number(rawVersion) : undefined;
+
     return {
       path: workspacePath,
       name: path.basename(workspacePath, path.extname(workspacePath)),
       activeProjectIndex,
       projects,
-      cviDir: reconstructValue(header, 'CVI Dir') ? fromCviPath(reconstructValue(header, 'CVI Dir')!) : undefined
+      cviDir: reconstructValue(header, 'CVI Dir') ? fromCviPath(reconstructValue(header, 'CVI Dir')!) : undefined,
+      formatVersion
     };
   }
 
   parseStandaloneProject(projectPath: string): CviWorkspace {
+    let project: CviProject | undefined;
+    try {
+      if (fs.existsSync(projectPath)) {
+        project = this.parseProject(projectPath);
+      }
+    } catch {
+      project = undefined;
+    }
     return {
       path: projectPath,
       name: path.basename(projectPath, path.extname(projectPath)),
@@ -126,9 +138,11 @@ export class CviParser {
         index: 1,
         relativePath: path.basename(projectPath),
         absolutePath: projectPath,
-        name: path.basename(projectPath, path.extname(projectPath)),
+        name: project?.name ?? path.basename(projectPath, path.extname(projectPath)),
         exists: fs.existsSync(projectPath)
-      }]
+      }],
+      cviDir: project?.cviDir,
+      formatVersion: project?.formatVersion
     };
   }
 
@@ -178,11 +192,15 @@ export class CviParser {
 
     const includePaths = parseIncludePaths(document, projectPath);
 
+    const rawVersion = unquote(header.get('Version'));
+    const formatVersion = rawVersion && /^\d+$/.test(rawVersion) ? Number(rawVersion) : undefined;
+
     return {
       path: projectPath,
       name: path.basename(projectPath, path.extname(projectPath)),
       targetType: unquote(header.get('Target Type')) ?? 'Unknown',
       cviDir: reconstructValue(header, 'CVI Dir') ? fromCviPath(reconstructValue(header, 'CVI Dir')!) : undefined,
+      formatVersion,
       folders,
       files,
       includePaths
@@ -225,7 +243,10 @@ export class CviParser {
     const createExec = document.getSection('Create Executable');
     const header = document.getSection('Project Header');
     const versionNum = unquote(header?.get('Version')) ?? '2000';
-    const cviYear = versionNum === '2000' ? '2020' : '2020';
+    const parsedVersionNum = parseInt(versionNum, 10);
+    const cviYear = !Number.isNaN(parsedVersionNum) && parsedVersionNum >= 1300
+      ? String(2000 + Math.floor(parsedVersionNum / 100))
+      : '2020';
     const cviVer = versionNum === '2000' ? '20.0.0' : `${Math.floor(parseInt(versionNum, 10) / 100)}.${Math.floor((parseInt(versionNum, 10) % 100) / 10)}.${parseInt(versionNum, 10) % 10}`;
     const outputKey = `Executable File_${configSuffix(mode)}`;
     const outputPath = resolveStoredPath(createExec ?? new IniSection('Create Executable', []), outputKey);

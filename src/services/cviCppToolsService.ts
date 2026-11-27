@@ -600,7 +600,12 @@ export class CviCppToolsService implements vscode.Disposable {
       }
       this.output.appendLine(`[CVI] Configured IntelliSense compiler path does not exist: ${override}`);
     }
-    return installation.clangCcExe && fs.existsSync(installation.clangCcExe)
+    if (installation.clangExe && fs.existsSync(installation.clangExe)) {
+      return toForwardSlashes(installation.clangExe);
+    }
+    return installation.clangCcExe
+      && fs.existsSync(installation.clangCcExe)
+      && path.basename(installation.clangCcExe).toLowerCase() !== 'clang-cc.exe'
       ? toForwardSlashes(installation.clangCcExe)
       : undefined;
   }

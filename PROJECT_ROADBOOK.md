@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.56` (November 2026)  
+> **Current Version:** `0.0.57` (November 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -283,6 +283,11 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
 - **v0.0.56:** Live breakpoint `Signal 0` auto-resume, zero-latency breakpoint handling for large multithreaded apps, and auto-Debug sidebar switch:
   - Created `CviDebugSessionStateService` (`cviDebugSessionState.ts`) to auto-resume Windows GDB `Signal 0` interrupts caused by live `setBreakpoints` while running and immediately focus `workbench.view.debug` on genuine breakpoints.
   - Gated `highlightErrorLineFromSession()` strictly on `hasPendingRuntimeError`, switched `autoRefreshOnBreakpoint` default to `false` (matching §4.2), added per-parse file caching in `cviResourceModel.ts`, and eliminated multi-thread `stackTrace` storms when Process Threads view is closed.
+- **v0.0.57:** Multi-version LabWindows/CVI 2017/2020 support & fallback profile architecture:
+  - Added `cviVersionProfile.ts` registry recognizing `2017` (`1700`) and `2020` (`2000`) with warn-once + 2020 baseline fallback for unrecognized versions.
+  - Fixed CVI 2017 IntelliSense `compilerPath` by prioritizing `bin/clang/3.3/clang.exe` over legacy `clang-cc.exe` and `2.9/clang.exe`.
+  - Passed explicit `-debuglevel=1|2|3` to `compile.exe` so Extended Resource Tracking succeeds when compiling via legacy driver.
+  - Gated 2020-only Ninja/Clang/linker switches & `CVI_UTF8`, deduplicated `CC_options.txt` flags, emitted `-loadextmod`, added `ProgramData` lib/include resolution, aligned `"Real-time only"` (`_LINK_CVI_LVRT_`) and 64-bit macros, and preserved `.prj`/`.cws` format fidelity.
 
 ---
 
