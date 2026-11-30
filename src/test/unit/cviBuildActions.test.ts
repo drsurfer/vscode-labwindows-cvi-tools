@@ -183,4 +183,12 @@ Sign = False
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
+
+  test('isNinjaNoWorkOutput detects up-to-date Ninja runs accurately', async () => {
+    const { isNinjaNoWorkOutput } = await import('../../services/cviDiscreteBuildService');
+    assert.strictEqual(isNinjaNoWorkOutput('ninja: no work to do.\r\n', ''), true);
+    assert.strictEqual(isNinjaNoWorkOutput('', 'Ninja: No work to do.\n'), true);
+    assert.strictEqual(isNinjaNoWorkOutput('[1/3] RC resources.in.rc\n[2/3] LINK app.exe\n', ''), false);
+    assert.strictEqual(isNinjaNoWorkOutput('', ''), false);
+  });
 });

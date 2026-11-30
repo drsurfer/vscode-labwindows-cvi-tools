@@ -1589,5 +1589,123 @@ describe('CviNinjaGenerator Unit Tests', () => {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     });
+
+    test('preserves mtimes across unchanged generate() calls and adds implicit lib/rc/option deps', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_mtime_test_'));
+      try {
+        const prjDir = tempDir;
+        const cPath = path.join(prjDir, 'main.c');
+        const libPath = path.join(prjDir, 'upstream.lib');
+        const customRc = path.join(prjDir, 'app.rc');
+        const prjPath = path.join(prjDir, 'app.prj');
+        fs.writeFileSync(cPath, 'int main(void) { return 0; }\n');
+        fs.writeFileSync(libPath, '!<arch>\n');
+        fs.writeFileSync(customRc, '// custom rc\n');
+
+        const project: CviProject = {
+          name: 'app',
+          path: prjPath,
+          targetType: 'Executable',
+          folders: [],
+          files: [
+            {
+              sectionName: 'File 0001',
+              id: 1,
+              type: 'CSource',
+              folder: '',
+              absolutePath: cPath,
+              excluded: false,
+              compileIntoObjectFile: true,
+              exists: true
+            },
+            {
+              sectionName: 'File 0002',
+              id: 2,
+              type: 'Library',
+              folder: '',
+              absolutePath: libPath,
+              excluded: false,
+              compileIntoObjectFile: false,
+              exists: true
+            }
+          ]
+        };
+
+        const genOpts = {
+          projectRef: {
+            index: 0,
+            name: 'app',
+            relativePath: 'app.prj',
+            absolutePath: prjPath,
+            exists: true
+          },
+          project,
+          installation: {
+            root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
+            label: 'CVI2020',
+            source: 'scan' as const
+          },
+          buildMode: 'debug64' as const,
+          effectiveConfig: {
+            mode: 'debug64' as const,
+            displayLabel: 'Debug x64',
+            is64Bit: true,
+            isRelease: false
+          },
+          outputDir: path.join(tempDir, '.build', 'debug64'),
+          finalTargetPath: path.join(tempDir, 'app.exe'),
+          compilerDefines: 'FOO=1'
+        };
+
+        generator.generate(genOpts);
+
+        const outDir = genOpts.outputDir;
+        const trackedFiles = [
+          'manifest.xml',
+          'resources.in.rc',
+          'CC_options.txt',
+          'CC_no_dep_options.txt',
+          'link_options.txt',
+          'build.ninja'
+        ].map((f) => path.join(outDir, f));
+
+        const initialMtimes = new Map<string, number>(
+          trackedFiles.map((f) => [f, fs.statSync(f).mtimeMs])
+        );
+
+        // Settle filesystem timestamp granularity then regenerate unchanged
+        await new Promise((r) => setTimeout(r, 30));
+        generator.generate(genOpts);
+
+        for (const f of trackedFiles) {
+          assert.strictEqual(
+            fs.statSync(f).mtimeMs,
+            initialMtimes.get(f),
+            `${path.basename(f)} mtime must not change when inputs are unchanged`
+          );
+        }
+
+        const ninjaText = fs.readFileSync(path.join(outDir, 'build.ninja'), 'utf-8');
+        assert.ok(ninjaText.includes('upstream.lib'), 'link rule must implicitly track existing .lib inputs');
+        assert.ok(ninjaText.includes('app.rc'), 'compile_rc must implicitly track project .rc includes');
+        assert.ok(ninjaText.includes('CC_options.txt'), 'compile_c must implicitly track CC_options.txt');
+        assert.ok(ninjaText.includes('link_options.txt'), 'link must implicitly track link_options.txt');
+
+        // Changing defines updates only build.ninja (and preserves resources.in.rc / manifest.xml mtimes)
+        await new Promise((r) => setTimeout(r, 30));
+        generator.generate({ ...genOpts, compilerDefines: 'FOO=2' });
+        assert.strictEqual(
+          fs.statSync(path.join(outDir, 'resources.in.rc')).mtimeMs,
+          initialMtimes.get(path.join(outDir, 'resources.in.rc')),
+          'resources.in.rc mtime must stay unchanged when only defines change'
+        );
+        assert.ok(
+          fs.statSync(path.join(outDir, 'build.ninja')).mtimeMs > (initialMtimes.get(path.join(outDir, 'build.ninja')) ?? 0),
+          'build.ninja mtime must update when compilerDefines change'
+        );
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 });

@@ -29,6 +29,13 @@ interface ParsedNinjaDiagnostic {
   rawLine: string;
 }
 
+/**
+ * Returns true when Ninja output indicates all targets were already up-to-date.
+ */
+export function isNinjaNoWorkOutput(stdout: string, stderr = ''): boolean {
+  return `${stdout}\n${stderr}`.toLowerCase().includes('no work to do');
+}
+
 export class CviDiscreteBuildService {
   private readonly generator: CviNinjaGenerator;
   private readonly buildStepService = new CviBuildStepService();
@@ -207,6 +214,8 @@ export class CviDiscreteBuildService {
     }
 
     const allDiagnostics: ParsedNinjaDiagnostic[] = [];
+    let builtProjects = 0;
+    let upToDateProjects = 0;
 
     for (let i = 0; i < order.length; i++) {
       if (this._abortRequested) {
@@ -361,6 +370,11 @@ export class CviDiscreteBuildService {
       if (!needsRebuild) {
         const dryRun = await this.runNinjaDryRun(ninjaExe, outputDir);
         needsRebuild = dryRun.hasWork;
+        if (needsRebuild && dryRun.explainLines.length > 0) {
+          for (const line of dryRun.explainLines.slice(0, 10)) {
+            this.traceOutput.appendLine(`  [Dependency Check] ${line}`);
+          }
+        }
       }
 
       if (needsRebuild && settings.preBuildActions.length > 0) {
@@ -383,7 +397,7 @@ export class CviDiscreteBuildService {
         }
       }
 
-      // 3. Run ninja
+      // 5. Run ninja
       const runResult = await this.runNinja(ninjaExe, ['-j', String(concurrency)], outputDir, `Build ${item.name}`);
       allDiagnostics.push(...runResult.diagnostics);
 
@@ -399,8 +413,15 @@ export class CviDiscreteBuildService {
         return false;
       }
 
-      // 4. If debug target, inject DWARF symbols for GDB
-      if (!isRelease && project.targetType !== 'Static Library') {
+      const didBuildTarget = rebuild || !isNinjaNoWorkOutput(runResult.stdout, runResult.stderr);
+      if (didBuildTarget) {
+        builtProjects++;
+      } else {
+        upToDateProjects++;
+      }
+
+      // 6. If debug target, inject DWARF symbols for GDB (only when target was rebuilt)
+      if (didBuildTarget && !isRelease && project.targetType !== 'Static Library') {
         const intermediateTarget = path.join(outputDir, path.basename(normTarget));
         if (fs.existsSync(intermediateTarget)) {
           await this.gdbService.enableDwarfSymbols(intermediateTarget);
@@ -411,52 +432,66 @@ export class CviDiscreteBuildService {
         }
       }
 
-      // 4b. If static library, flush, validate integrity and deterministically synchronize to root & msvc/msvc64
+      // 6b. If static library, flush, validate integrity and deterministically synchronize to root & msvc/msvc64
       if (project.targetType === 'Static Library') {
         const intermediateTarget = path.join(outputDir, path.basename(normTarget));
-        const intermedOk = await this.ensureLibraryFlushedAndValid(intermediateTarget);
-        if (!intermedOk) {
-          this.output.appendLine(`\n[X] Static library validation failed for intermediate target: ${intermediateTarget}`);
-          vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Generated static library is corrupted or missing: ${path.basename(intermediateTarget)}`);
-          return false;
-        }
-
-        const rootOk = await this.ensureLibraryFlushedAndValid(normTarget);
-        if (!rootOk) {
-          try {
-            fs.copyFileSync(intermediateTarget, normTarget);
-            await this.ensureLibraryFlushedAndValid(normTarget);
-          } catch (err: any) {
-            this.output.appendLine(`\n[X] Failed to synchronize library to project root: ${err?.message || err}`);
-            return false;
-          }
-        }
-
         const msvcSubdir = is64 ? 'msvc64' : 'msvc';
         const msvcDir = path.join(projectDir, msvcSubdir);
-        fs.mkdirSync(msvcDir, { recursive: true });
-
         const rootFileName = path.basename(normTarget);
         const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
         const msvcTargetPath = path.join(msvcDir, canonicalName);
 
-        try {
-          fs.copyFileSync(normTarget, msvcTargetPath);
-          await this.ensureLibraryFlushedAndValid(msvcTargetPath);
-          if (is64 && rootFileName !== canonicalName) {
-            const auxFile = path.join(msvcDir, rootFileName);
-            if (fs.existsSync(auxFile)) {
-              try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
+        let syncNeeded = didBuildTarget || !fs.existsSync(normTarget) || !fs.existsSync(msvcTargetPath);
+        if (!syncNeeded) {
+          try {
+            const normStat = fs.statSync(normTarget);
+            const msvcStat = fs.statSync(msvcTargetPath);
+            if (normStat.size !== msvcStat.size || normStat.mtimeMs > msvcStat.mtimeMs) {
+              syncNeeded = true;
+            }
+          } catch {
+            syncNeeded = true;
+          }
+        }
+
+        if (syncNeeded) {
+          const intermedOk = await this.ensureLibraryFlushedAndValid(intermediateTarget);
+          if (!intermedOk) {
+            this.output.appendLine(`\n[X] Static library validation failed for intermediate target: ${intermediateTarget}`);
+            vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Generated static library is corrupted or missing: ${path.basename(intermediateTarget)}`);
+            return false;
+          }
+
+          const rootOk = await this.ensureLibraryFlushedAndValid(normTarget);
+          if (!rootOk) {
+            try {
+              fs.copyFileSync(intermediateTarget, normTarget);
+              await this.ensureLibraryFlushedAndValid(normTarget);
+            } catch (err: any) {
+              this.output.appendLine(`\n[X] Failed to synchronize library to project root: ${err?.message || err}`);
+              return false;
             }
           }
-          this.output.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
-        } catch (err: any) {
-          this.output.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
+
+          fs.mkdirSync(msvcDir, { recursive: true });
+          try {
+            fs.copyFileSync(normTarget, msvcTargetPath);
+            await this.ensureLibraryFlushedAndValid(msvcTargetPath);
+            if (is64 && rootFileName !== canonicalName) {
+              const auxFile = path.join(msvcDir, rootFileName);
+              if (fs.existsSync(auxFile)) {
+                try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
+              }
+            }
+            this.output.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
+          } catch (err: any) {
+            this.output.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
+          }
         }
       }
 
-      // 5. Post-build actions: executed at the end of build, strictly only if compile and link succeeded
-      if (settings.postBuildActions.length > 0) {
+      // 7. Post-build actions: executed at the end of build, strictly only if the target was actually built and succeeded
+      if (didBuildTarget && settings.postBuildActions.length > 0) {
         const postOk = await this.buildStepService.executeStep({
           stepType: 'post',
           actions: settings.postBuildActions,
@@ -476,15 +511,21 @@ export class CviDiscreteBuildService {
         }
       }
 
-      this.output.appendLine(`  [OK] ${item.name} built successfully.`);
+      this.output.appendLine(
+        didBuildTarget
+          ? `  [OK] ${item.name} built successfully.`
+          : `  [OK] ${item.name} is up-to-date.`
+      );
       this.output.appendLine('');
     }
 
     this.publishDiagnostics(allDiagnostics);
+    const buildSummary = `Build complete: ${builtProjects} succeeded, ${upToDateProjects} up-to-date, 0 failed.`;
+    this.output.appendLine(buildSummary);
     this.traceOutput.appendLine(bar);
-    this.traceOutput.appendLine(` DISCRETE BUILD (NINJA) COMPLETED SUCCESSFULLY (${order.length} project(s))`);
+    this.traceOutput.appendLine(` DISCRETE BUILD (NINJA) COMPLETED SUCCESSFULLY (${builtProjects} built, ${upToDateProjects} up-to-date)`);
     this.traceOutput.appendLine(bar);
-    vscode.window.showInformationMessage(`LabWindows/CVI (Ninja): ${rebuild ? 'Rebuild' : 'Build'} completed successfully.`);
+    vscode.window.showInformationMessage(`LabWindows/CVI (Ninja): ${rebuild ? 'Rebuild' : 'Build'} completed (${builtProjects} built, ${upToDateProjects} up-to-date).`);
     return true;
   }
 
@@ -615,18 +656,23 @@ export class CviDiscreteBuildService {
     });
   }
 
-  private async runNinjaDryRun(ninjaExe: string, cwd: string): Promise<{ hasWork: boolean }> {
+  private async runNinjaDryRun(ninjaExe: string, cwd: string): Promise<{ hasWork: boolean; explainLines: string[] }> {
     return new Promise((resolve) => {
       let stdout = '';
-      const proc = cp.spawn(ninjaExe, ['-n'], { cwd, windowsHide: true });
+      let stderr = '';
+      const proc = cp.spawn(ninjaExe, ['-n', '-d', 'explain'], { cwd, windowsHide: true });
       proc.stdout.on('data', (d) => { stdout += d.toString(); });
-      proc.stderr.on('data', (d) => { stdout += d.toString(); });
+      proc.stderr.on('data', (d) => { stderr += d.toString(); });
       proc.on('close', () => {
-        const noWork = stdout.toLowerCase().includes('no work to do');
-        resolve({ hasWork: !noWork });
+        const hasWork = !isNinjaNoWorkOutput(stdout, stderr);
+        const explainLines = stderr
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('ninja explain:'));
+        resolve({ hasWork, explainLines });
       });
       proc.on('error', () => {
-        resolve({ hasWork: true });
+        resolve({ hasWork: true, explainLines: [] });
       });
     });
   }

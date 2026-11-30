@@ -2,6 +2,18 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.62] - 2026-11-30
+
+### Fixed & Improved
+- **Accurate Incremental Ninja Dependencies & CVI Custom/Pre/Post Build Action Semantics (`CviNinjaGenerator`, `CviDiscreteBuildService`)**:
+  - Replaced unconditional `fs.writeFileSync(...)` writes in `CviNinjaGenerator` (`manifest.xml`, `resources.in.rc`, `CC_options.txt`, `CC_no_dep_options.txt`, `link_options.txt`, `build.ninja`) with `writeFileIfChanged()`, preserving timestamps on unchanged files so up-to-date targets no longer suffer spurious `[RC]`, `[LINK]`, `[COPY]`, or false-positive `Pre-build` triggers.
+  - Added implicit Ninja dependency tracking for `CC_options.txt` / `CC_no_dep_options.txt` (`compile_c`), existing custom manifests / icons / `<project>.rc` includes (`compile_rc`), and existing `.lib` / `.obj` project & Function Panel inputs plus `link_options.txt` (`link`).
+  - Strictly enforced NI LabWindows/CVI build step rules in `CviDiscreteBuildService`:
+    - **Custom build actions**: always run immediately before dependency checking.
+    - **Pre-build actions**: run only when `ninja -n -d explain` confirms pending build work (`explain` diagnostics logged to `LabWindows/CVI Build Trace`).
+    - **Post-build actions**: run only when Ninja actually built the target (`!isNinjaNoWorkOutput(...)`) and succeeded (never after `ninja: no work to do.`).
+  - Skipped redundant `enableDwarfSymbols` passes and `msvc` / `msvc64` static library overwrites on up-to-date projects (preserving library timestamps unless missing or stale), and added built vs. up-to-date summary counts (`Build complete: X succeeded, Y up-to-date, 0 failed.`).
+
 ## [0.0.61] - 2026-11-30
 
 ### Improved & Cleaned Up

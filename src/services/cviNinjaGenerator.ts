@@ -46,6 +46,25 @@ export class CviNinjaGenerator {
   constructor(private readonly parser: CviParser) {}
 
   /**
+   * Writes UTF-8 content to `filePath` only if the file does not exist or its contents changed,
+   * preserving original timestamps so Ninja does not perform spurious incremental rebuilds.
+   */
+  private writeFileIfChanged(filePath: string, content: string): boolean {
+    try {
+      if (fs.existsSync(filePath)) {
+        const existing = fs.readFileSync(filePath, 'utf-8');
+        if (existing === content) {
+          return false;
+        }
+      }
+    } catch {
+      // Fallback to write on read failure
+    }
+    fs.writeFileSync(filePath, content, 'utf-8');
+    return true;
+  }
+
+  /**
    * Generates all required discrete build files in outputDir.
    */
   generate(options: NinjaGenerationOptions): { ninjaFile: string; intermediateTarget: string } {
@@ -61,6 +80,7 @@ export class CviNinjaGenerator {
 
     // 1 & 2. Manifest and Resources (not applicable for Static Libraries)
     let rcPath = '';
+    let rcInputs: { icon?: string; manifestFile?: string; userRc?: string } | undefined;
     if (!isLib) {
       const manifestPath = path.join(outputDir, 'manifest.xml');
       if (options.manifestEmbed !== false && !options.manifestPath) {
@@ -68,7 +88,7 @@ export class CviNinjaGenerator {
       }
 
       rcPath = path.join(outputDir, 'resources.in.rc');
-      this.generateRcFile(rcPath, options);
+      rcInputs = this.generateRcFile(rcPath, options);
     }
 
     // 3. Generate CC_options.txt & CC_no_dep_options.txt
@@ -83,7 +103,12 @@ export class CviNinjaGenerator {
 
     // 5. Generate build.ninja
     const ninjaFile = path.join(outputDir, 'build.ninja');
-    this.generateNinjaFile(ninjaFile, intermediateTarget, rcPath, options, fpInfo);
+    this.generateNinjaFile(ninjaFile, intermediateTarget, rcPath, options, fpInfo, {
+      ccOptionsPath,
+      ccNoDepPath,
+      linkOptionsPath,
+      rcInputs
+    });
 
     return { ninjaFile, intermediateTarget };
   }
@@ -97,10 +122,13 @@ export class CviNinjaGenerator {
       '    </asmv3:windowsSettings>\n' +
       '  </asmv3:application>\n' +
       '</assembly>\n';
-    fs.writeFileSync(manifestPath, xml, 'utf-8');
+    this.writeFileIfChanged(manifestPath, xml);
   }
 
-  private generateRcFile(rcPath: string, options: NinjaGenerationOptions): void {
+  private generateRcFile(
+    rcPath: string,
+    options: NinjaGenerationOptions
+  ): { icon?: string; manifestFile?: string; userRc?: string } {
     const { project, projectRef, installation, effectiveConfig, customRcPath, embedProjectUirs, outputDir } = options;
     const projectDir = path.dirname(projectRef.absolutePath);
     const lines: string[] = [];
@@ -119,6 +147,7 @@ export class CviNinjaGenerator {
     const isExe = !isLib && !isDll;
 
     // Application Icon (only for Executable by default, or if explicitly provided)
+    let resolvedIcon: string | undefined;
     if (isExe) {
       let icon = options.iconFile && fs.existsSync(options.iconFile) ? options.iconFile : undefined;
       if (!icon) {
@@ -128,18 +157,22 @@ export class CviNinjaGenerator {
         }
       }
       if (icon) {
+        resolvedIcon = icon;
         lines.push(`2 ICON "${icon.replace(/\\/g, '\\\\')}"`);
       }
     } else if (options.iconFile && fs.existsSync(options.iconFile)) {
+      resolvedIcon = options.iconFile;
       lines.push(`2 ICON "${options.iconFile.replace(/\\/g, '\\\\')}"`);
     }
 
     // Windows Application / DLL Manifest
+    let resolvedManifest: string | undefined;
     if (options.manifestEmbed !== false) {
       const manifestFile = options.manifestPath && fs.existsSync(options.manifestPath)
         ? options.manifestPath
         : path.join(outputDir, 'manifest.xml');
       if (fs.existsSync(manifestFile)) {
+        resolvedManifest = manifestFile;
         const manifestResId = isDll ? 2 : 1;
         lines.push(`${manifestResId} 24 "${manifestFile.replace(/\\/g, '\\\\')}"`);
       }
@@ -210,13 +243,16 @@ export class CviNinjaGenerator {
       }
     }
 
+    let resolvedUserRc: string | undefined;
     if (userRc && fs.existsSync(userRc)) {
+      resolvedUserRc = userRc;
       lines.push('// User-defined Custom Resource File');
       lines.push(`#include "${userRc.replace(/\\/g, '\\\\')}"`);
       lines.push('');
     }
 
-    fs.writeFileSync(rcPath, lines.join('\n'), 'utf-8');
+    this.writeFileIfChanged(rcPath, lines.join('\n'));
+    return { icon: resolvedIcon, manifestFile: resolvedManifest, userRc: resolvedUserRc };
   }
 
   private getEffectiveBuildOptions(options: NinjaGenerationOptions): CviBuildOptions {
@@ -453,7 +489,7 @@ export class CviNinjaGenerator {
         noDepTokens.push(`-force-include-file "${rel}";"${src}"`);
       }
     }
-    fs.writeFileSync(ccNoDepPath, noDepTokens.join(' ') + '\n', 'utf-8');
+    this.writeFileIfChanged(ccNoDepPath, noDepTokens.join(' ') + '\n');
 
     // CC_options.txt
     const includeDirs = this.getStandardIncludeDirectories(installation, is64, projectDir);
@@ -585,7 +621,7 @@ export class CviNinjaGenerator {
       }
     }
 
-    fs.writeFileSync(ccOptionsPath, dedupeCompilerOptions(opts).join(' ') + '\n', 'utf-8');
+    this.writeFileIfChanged(ccOptionsPath, dedupeCompilerOptions(opts).join(' ') + '\n');
   }
 
   private getStandardIncludeDirectories(installation: CviInstallation, is64: boolean, projectDir: string): string[] {
@@ -674,7 +710,7 @@ export class CviNinjaGenerator {
           }
         }
       }
-      fs.writeFileSync(linkOptionsPath, lines.join('\n') + '\n', 'utf-8');
+      this.writeFileIfChanged(linkOptionsPath, lines.join('\n') + '\n');
       return;
     }
 
@@ -772,7 +808,7 @@ export class CviNinjaGenerator {
       }
     }
 
-    fs.writeFileSync(linkOptionsPath, lines.join('\n') + '\n', 'utf-8');
+    this.writeFileIfChanged(linkOptionsPath, lines.join('\n') + '\n');
   }
 
   private getStandardLibraries(installation: CviInstallation, is64: boolean): string[] {
@@ -823,7 +859,13 @@ export class CviNinjaGenerator {
     intermediateTarget: string,
     rcPath: string,
     options: NinjaGenerationOptions,
-    fpInfo?: ResolvedFunctionPanels
+    fpInfo?: ResolvedFunctionPanels,
+    generatedFiles?: {
+      ccOptionsPath: string;
+      ccNoDepPath: string;
+      linkOptionsPath: string;
+      rcInputs?: { icon?: string; manifestFile?: string; userRc?: string };
+    }
   ): void {
     const { installation, effectiveConfig, project, outputDir, finalTargetPath } = options;
     const is64 = effectiveConfig.is64Bit;
@@ -858,6 +900,21 @@ export class CviNinjaGenerator {
     const isDll = targetType === 'Dynamic Link Library';
 
     const escapeNinja = (p: string): string => p.replace(/\$/g, '$$').replace(/:/g, '$:').replace(/ /g, '$ ');
+    const collectExistingEscaped = (candidates: Array<string | undefined>): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const p of candidates) {
+        if (!p || !fs.existsSync(p)) {
+          continue;
+        }
+        const key = path.normalize(p).toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(escapeNinja(p));
+        }
+      }
+      return out;
+    };
 
     const lines: string[] = [
       '# Generated by LabWindows/CVI Tools for VS Code',
@@ -901,6 +958,11 @@ export class CviNinjaGenerator {
       ''
     );
 
+    const ccImplicitDeps = generatedFiles
+      ? collectExistingEscaped([generatedFiles.ccOptionsPath, generatedFiles.ccNoDepPath])
+      : [];
+    const ccImplicitString = ccImplicitDeps.length > 0 ? ` | ${ccImplicitDeps.join(' ')}` : '';
+
     // Build object files
     const objFiles: string[] = [];
     for (const f of project.files) {
@@ -909,7 +971,7 @@ export class CviNinjaGenerator {
         const objTarget = escapeNinja(path.join(outputDir, objName));
         const srcTarget = escapeNinja(f.absolutePath);
         objFiles.push(objTarget);
-        lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
+        lines.push(`build ${objTarget}: compile_c ${srcTarget}${ccImplicitString}`);
       }
     }
 
@@ -919,7 +981,7 @@ export class CviNinjaGenerator {
         const objTarget = escapeNinja(path.join(outputDir, objName));
         const srcTarget = escapeNinja(src);
         objFiles.push(objTarget);
-        lines.push(`build ${objTarget}: compile_c ${srcTarget}`);
+        lines.push(`build ${objTarget}: compile_c ${srcTarget}${ccImplicitString}`);
       }
     }
     lines.push('');
@@ -931,26 +993,37 @@ export class CviNinjaGenerator {
       // Compile RC
       const resTarget = escapeNinja(path.join(outputDir, 'resources.res'));
       const rcSource = escapeNinja(rcPath);
-      const uirDeps: string[] = [];
+      const rcCandidates: Array<string | undefined> = [];
       if (options.embedProjectUirs) {
         for (const f of project.files) {
           if (!f.excluded && (f.type === 'User Interface Resource' || f.absolutePath.toLowerCase().endsWith('.uir'))) {
-            uirDeps.push(escapeNinja(f.absolutePath));
+            rcCandidates.push(f.absolutePath);
           }
         }
       }
       if (options.manifestEmbed !== false && !options.manifestPath) {
-        uirDeps.push(escapeNinja(path.join(outputDir, 'manifest.xml')));
+        rcCandidates.push(path.join(outputDir, 'manifest.xml'));
       }
+      rcCandidates.push(generatedFiles?.rcInputs?.manifestFile, generatedFiles?.rcInputs?.icon, generatedFiles?.rcInputs?.userRc);
+      const uirDeps = collectExistingEscaped(rcCandidates);
       const uirDepString = uirDeps.length > 0 ? ` | ${uirDeps.join(' ')}` : '';
       lines.push(`build ${resTarget}: compile_rc ${rcSource}${uirDepString}`);
       lines.push('');
       linkDeps = [...objFiles, resTarget].join(' ');
     }
 
-    // Link
+    // Link (also track existing .lib/.obj inputs and link_options.txt as implicit dependencies)
+    const linkImplicitCandidates: Array<string | undefined> = [
+      generatedFiles?.linkOptionsPath,
+      ...project.files
+        .filter((f) => !f.excluded && (f.type === 'Library' || f.type === 'Object'))
+        .map((f) => f.absolutePath),
+      ...(fpInfo?.objectsAndLibs ?? [])
+    ];
+    const linkImplicitDeps = collectExistingEscaped(linkImplicitCandidates);
+    const linkImplicitString = linkImplicitDeps.length > 0 ? ` | ${linkImplicitDeps.join(' ')}` : '';
     const intermedTargetEsc = escapeNinja(intermediateTarget);
-    lines.push(`build ${intermedTargetEsc}: link ${linkDeps}`);
+    lines.push(`build ${intermedTargetEsc}: link ${linkDeps}${linkImplicitString}`);
     lines.push('');
 
     // Copy target to final destination
@@ -971,7 +1044,7 @@ export class CviNinjaGenerator {
     lines.push(`default ${topTarget}`);
     lines.push('');
 
-    fs.writeFileSync(ninjaFile, lines.join('\n'), 'utf-8');
+    this.writeFileIfChanged(ninjaFile, lines.join('\n'));
   }
 
   /**
