@@ -24,7 +24,7 @@ import { CviEncodingService } from './services/cviEncodingService';
 import { CviGdbDebugService } from './services/cviGdbDebugService';
 import { CviDebugConfigurationProvider } from './providers/cviDebugConfigurationProvider';
 import { CviDebugOutputService } from './services/cviDebugOutputService';
-import { CviDebugSessionStateService } from './services/cviDebugSessionState';
+import { CviDebugSessionStateService, isCviDebugSession } from './services/cviDebugSessionState';
 import { CviResourceTrackerService } from './services/cviResourceTrackerService';
 import { CviResourceTreeProvider } from './providers/cviResourceTreeProvider';
 import { CviThreadTrackerService } from './services/cviThreadTrackerService';
@@ -179,12 +179,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // without ever touching statusBar.background (which stays at the theme's default outside debugging).
   let activeCviDebugSessions = 0;
   let appliedDebugStatusBarColor = false;
-  const isCviDebugSession = (session: vscode.DebugSession): boolean =>
-    session.type === 'cvi' ||
-    (session.type === 'cppdbg' &&
-      (session.name.toLowerCase().includes('cvi') ||
-        Boolean(session.configuration?.cviProject) ||
-        Boolean(session.configuration?.cviArchitecture)));
 
   context.subscriptions.push(
     vscode.debug.onDidStartDebugSession((session) => {
@@ -342,6 +336,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       symbols.invalidateProjectCache();
       fileSymbolsProvider.refresh();
       updateStatusBar();
+      focusWorkspaceUiIfChanged();
       void cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace).finally(() => {
         cppTools.requestSync(workspaces.currentWorkspace);
       });
@@ -431,9 +426,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     register('labwindowsCvi.checkPrerequisites', () => prerequisites.checkPrerequisitesInteractive()),
     register('labwindowsCvi.installNinja', () => prerequisites.installNinja()),
-    register('labwindowsCvi.buildNinja', (node?: ProjectNode) => discreteBuilds.build(false, node?.ref)),
-    register('labwindowsCvi.rebuildNinja', (node?: ProjectNode) => discreteBuilds.build(true, node?.ref)),
-    register('labwindowsCvi.cleanNinja', (node?: ProjectNode) => discreteBuilds.clean(node?.ref)),
     register('labwindowsCvi.selectTargetType', (node?: ProjectNode) => workspaces.selectTargetType(node?.ref)),
     register('labwindowsCvi.selectTargetTypeEXE', () => workspaces.selectTargetType()),
     register('labwindowsCvi.selectTargetTypeDLL', () => workspaces.selectTargetType()),
@@ -452,26 +444,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       return buildSettings.show(ref, targetPage);
     }),
-    register('labwindowsCvi.editBuildSettings', (nodeOrRefOrPage?: ProjectNode | any | string, page?: string) => {
-      let ref: any = undefined;
-      let targetPage: string | undefined = page;
-      if (typeof nodeOrRefOrPage === 'string') {
-        targetPage = nodeOrRefOrPage;
-      } else if (nodeOrRefOrPage && typeof nodeOrRefOrPage === 'object') {
-        if ('ref' in nodeOrRefOrPage && nodeOrRefOrPage.ref) {
-          ref = nodeOrRefOrPage.ref;
-        } else if ('absolutePath' in nodeOrRefOrPage) {
-          ref = nodeOrRefOrPage;
-        }
-      }
-      return buildSettings.show(ref, targetPage);
-    }),
     register('labwindowsCvi.editBuildOptions', (node?: ProjectNode) => buildOptions.show(node?.ref)),
     register('labwindowsCvi.quickActions.editCommandLine', () => quickActions.editCommandLine()),
     register('labwindowsCvi.quickActions.editWorkingDirectory', () => quickActions.editWorkingDirectory()),
     register('labwindowsCvi.quickActions.editEnvironment', () => quickActions.editEnvironment()),
     register('labwindowsCvi.executeProject', (node?: ProjectNode) => node ? builds.buildAndRun(node.ref) : undefined),
-    register('labwindowsCvi.debugProjectInCvi', async (node?: ProjectNode) => { if (node?.ref) await workspaces.setActiveProject(node.ref); return await builds.debugWithVsCode(node?.ref); }),
     register('labwindowsCvi.editProjectInCvi', (node?: ProjectNode) => node ? builds.openProjectInCvi(node.ref.absolutePath) : undefined),
     register('labwindowsCvi.openProjectFile', (node?: ProjectNode) => node ? workspaces.openPath(node.ref.absolutePath) : undefined),
     register('labwindowsCvi.createProjectInWorkspace', () => workspaces.createProjectInWorkspace()),
@@ -738,7 +715,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   ensureBundledCviLibraryPack(context, output);
   activateCviLibraryExplorer(context);
 
+  let lastFocusedWorkspacePath: string | undefined;
+  const focusWorkspaceUiIfChanged = (): void => {
+    const wsPath = workspaces.currentWorkspace?.path?.toLowerCase();
+    if (!wsPath || wsPath === lastFocusedWorkspacePath) {
+      return;
+    }
+    lastFocusedWorkspacePath = wsPath;
+    void vscode.commands.executeCommand('workbench.view.extension.labwindowsCvi');
+    output.show(true);
+  };
+
   await workspaces.restoreOrAutoLoad();
+  focusWorkspaceUiIfChanged();
   const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace);
   await cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace);
   await cppTools.sync(workspaces.currentWorkspace);

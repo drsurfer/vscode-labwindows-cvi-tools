@@ -103,4 +103,36 @@ describe('CviDebugOutputService Unit Tests', () => {
     assert.strictEqual(filtered[0].name, 'normalVar');
     assert.strictEqual(filtered[1].name, 'userString');
   });
+
+  test('does not show Debug Output on session start until first DebugPrintf message arrives', () => {
+    const startListeners: Array<(session: any) => void> = [];
+    const vscodeApi = require('vscode');
+    const origOnStart = vscodeApi.debug.onDidStartDebugSession;
+    vscodeApi.debug.onDidStartDebugSession = (cb: (session: any) => void) => {
+      startListeners.push(cb);
+      return { dispose: () => {} };
+    };
+
+    try {
+      const lazyService = new CviDebugOutputService();
+      const ch = mockVscode._getOutputChannel('LabWindows/CVI Debug Output')!;
+      ch.hide();
+      assert.strictEqual(ch.isVisible, false);
+
+      assert.ok(startListeners.length > 0);
+      startListeners[startListeners.length - 1]({
+        id: 'sess-lazy-dbg',
+        name: 'CVI Debug (GDB): App',
+        type: 'cppdbg',
+        configuration: { cviProject: 'App.prj' }
+      });
+      assert.strictEqual(ch.isVisible, false, 'Debug Output must remain hidden on debug session start');
+
+      lazyService.processDapOutput('[CVI_DEBUG_PRINTF] First DebugPrintf line\n', 'console');
+      assert.strictEqual(ch.isVisible, true, 'Debug Output must open on first DebugPrintf emission');
+      lazyService.dispose();
+    } finally {
+      vscodeApi.debug.onDidStartDebugSession = origOnStart;
+    }
+  });
 });

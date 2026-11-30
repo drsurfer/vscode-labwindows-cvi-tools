@@ -19,6 +19,26 @@ export function isSuppressedStoppedEvent(message: unknown): boolean {
   return typeof message === 'object' && message !== null && suppressedStoppedMessages.has(message);
 }
 
+/**
+ * Identifies whether a VS Code debug session targets a LabWindows/CVI binary.
+ */
+export function isCviDebugSession(session: vscode.DebugSession): boolean {
+  if (session.type === 'cvi') {
+    return true;
+  }
+  if (session.type === 'cppdbg') {
+    const name = session.name.toLowerCase();
+    const config = session.configuration;
+    return (
+      name.includes('cvi') ||
+      Boolean(config?.cviProject) ||
+      Boolean(config?.cviArchitecture) ||
+      (typeof config?.program === 'string' && config.program.toLowerCase().includes('cvi'))
+    );
+  }
+  return false;
+}
+
 function isInterruptSignalDescription(body: any): boolean {
   const desc = String(body?.description || body?.text || '');
   return (
@@ -41,23 +61,6 @@ export class CviDebugSessionStateService implements vscode.Disposable {
 
   constructor(private readonly traceOutput?: vscode.OutputChannel) {
     this.register();
-  }
-
-  private isCviSession(session: vscode.DebugSession): boolean {
-    if (session.type === 'cvi') {
-      return true;
-    }
-    if (session.type === 'cppdbg') {
-      const name = session.name.toLowerCase();
-      const config = session.configuration;
-      return (
-        name.includes('cvi') ||
-        !!config?.cviProject ||
-        !!config?.cviArchitecture ||
-        (typeof config?.program === 'string' && config.program.toLowerCase().includes('cvi'))
-      );
-    }
-    return false;
   }
 
   private clearTimer(state: SessionExecutionState): void {
@@ -94,7 +97,7 @@ export class CviDebugSessionStateService implements vscode.Disposable {
 
     const trackerFactory: vscode.DebugAdapterTrackerFactory = {
       createDebugAdapterTracker: (session: vscode.DebugSession) => {
-        if (!this.isCviSession(session)) {
+        if (!isCviDebugSession(session)) {
           return undefined;
         }
         return this.createTrackerForSession(session);

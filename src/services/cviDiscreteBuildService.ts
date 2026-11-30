@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
+import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviNativeTargetSettings } from '../model/cviTargetSettings';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviInstallationService } from './cviInstallationService';
@@ -183,16 +184,7 @@ export class CviDiscreteBuildService {
     if (autoDebugLibraries) {
       let anyChanged = false;
       for (const item of order) {
-        let isItemDebug = !isRelease;
-        let isItem64 = is64;
-        if (isCustom) {
-          const customConfigs = this.parser.getCustomConfigurations(item.absolutePath);
-          const match = customConfigs.find((c) => c.name.toLowerCase() === customConfig.toLowerCase());
-          if (match) {
-            isItemDebug = !match.isRelease;
-            isItem64 = Boolean(match.is64Bit);
-          }
-        }
+        const { isDebug: isItemDebug, is64: isItem64 } = resolveBuildConfigFlags(item.absolutePath, mode, customConfig);
         const result = this.parser.synchronizeProjectLibraries(item.absolutePath, isItemDebug, isItem64);
         if (result.changed) {
           anyChanged = true;

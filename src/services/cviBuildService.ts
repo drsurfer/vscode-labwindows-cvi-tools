@@ -5,6 +5,7 @@ import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
+import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviInstallation, CviWorkspace } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
@@ -380,10 +381,9 @@ export class CviBuildService {
 
       const autoDebugLibraries = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoDebugLibraries', true);
       if (autoDebugLibraries) {
-        const isDebug = this.buildMode === 'debug' || this.buildMode === 'debug64';
-        const is64 = this.buildMode === 'debug64' || this.buildMode === 'release64';
         let anyChanged = false;
         for (const item of order) {
+          const { isDebug, is64 } = resolveBuildConfigFlags(item.absolutePath, this.buildMode, customConfig);
           const result = this.parser.synchronizeProjectLibraries(item.absolutePath, isDebug, is64);
           if (result.changed) {
             anyChanged = true;

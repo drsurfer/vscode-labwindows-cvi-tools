@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.60",
+  "version": "0.0.61",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -1771,18 +1771,6 @@
         },
         {
           "command": "labwindowsCvi.batchBuild",
-          "when": "!inDebugMode"
-        },
-        {
-          "command": "labwindowsCvi.buildNinja",
-          "when": "!inDebugMode"
-        },
-        {
-          "command": "labwindowsCvi.rebuildNinja",
-          "when": "!inDebugMode"
-        },
-        {
-          "command": "labwindowsCvi.cleanNinja",
           "when": "!inDebugMode"
         },
         {

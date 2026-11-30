@@ -2,6 +2,18 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.61] - 2026-11-30
+
+### Improved & Cleaned Up
+- **Automatic Workspace Sidebar & Output Focus**:
+  - Loading a LabWindows/CVI workspace (at startup or when opened/switched) now automatically reveals the **LabWindows/CVI** sidebar (`workbench.view.extension.labwindowsCvi`, showing the workspace source tree) and focuses the primary `"LabWindows/CVI"` Output channel (`output.show(true)`), without re-stealing focus on routine project refreshes.
+- **Lazy `"LabWindows/CVI Debug Output"` Reveal**:
+  - Removed eager `.show(true)` on debug session start so `"LabWindows/CVI Debug Output"` stays hidden until `DebugPrintf()` / `OutputDebugString()` output is actually emitted in that session.
+- **Dead Command Removal & Helper Consolidation**:
+  - Removed obsolete/duplicate command registrations and `commandPalette` entries (`labwindowsCvi.buildNinja`, `labwindowsCvi.rebuildNinja`, `labwindowsCvi.cleanNinja`, `labwindowsCvi.editBuildSettings`, `labwindowsCvi.debugProjectInCvi`).
+  - Consolidated CVI debug session detection into a single exported `isCviDebugSession()` helper in `src/services/cviDebugSessionState.ts` (fixing a leftover `|| true` check in `CviThreadTrackerService`).
+  - Extracted shared `resolveBuildConfigFlags()` helper in `src/model/cviBuildOptionsModel.ts` for consistent `{ isDebug, is64 }` resolution across `CviWorkspaceService`, `CviBuildService`, and `CviDiscreteBuildService`.
+
 ## [0.0.60] - 2026-11-30
 
 ### Fixed & Improved

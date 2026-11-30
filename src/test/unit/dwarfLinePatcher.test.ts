@@ -166,8 +166,8 @@ describe('DWARF .debug_line Prologue Coverage Patcher Unit Tests', () => {
       // Validate patched PE binary with real GDB
       const gdbRes = cp.spawnSync(
         gdbExe,
-        ['-batch', '-ex', `file ${tempExe.replace(/\\/g, '/')}`, '-ex', 'info line main', '-ex', 'info line panelCB'],
-        { windowsHide: true, encoding: 'utf8', timeout: 5000 }
+        ['-nx', '-batch', '-ex', `file ${tempExe.replace(/\\/g, '/')}`, '-ex', 'info line main', '-ex', 'info line panelCB'],
+        { windowsHide: true, encoding: 'utf8', timeout: 15000 }
       );
       assert.strictEqual(gdbRes.status, 0);
       assert.ok(gdbRes.stdout.includes('starts at address'), 'GDB must resolve line table cleanly after DWARF processing');

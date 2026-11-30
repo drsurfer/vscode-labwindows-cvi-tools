@@ -1,8 +1,12 @@
 import { test, describe } from 'node:test';
 import * as assert from 'node:assert';
 import '../setup';
+import * as os from 'os';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as vscode from 'vscode';
-import { CviDebugSessionStateService, isSuppressedStoppedEvent } from '../../services/cviDebugSessionState';
+import { CviDebugSessionStateService, isCviDebugSession, isSuppressedStoppedEvent } from '../../services/cviDebugSessionState';
+import { resolveBuildConfigFlags } from '../../model/cviBuildOptionsModel';
 import { CviResourceTrackerService } from '../../services/cviResourceTrackerService';
 import { CviBuildService, guardBuildWhileDebugging } from '../../services/cviBuildService';
 import { CviDiscreteBuildService } from '../../services/cviDiscreteBuildService';
@@ -302,6 +306,45 @@ describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
     } finally {
       (vscode.window as any).showWarningMessage = origWarn;
       (vscode.debug as any).activeDebugSession = origActive;
+    }
+  });
+
+  test('isCviDebugSession identifies CVI sessions and rejects unrelated cppdbg sessions', () => {
+    assert.strictEqual(isCviDebugSession({ type: 'cvi', name: 'Anything', configuration: {} } as any), true);
+    assert.strictEqual(isCviDebugSession({ type: 'cppdbg', name: 'CVI Debug (GDB): App', configuration: {} } as any), true);
+    assert.strictEqual(isCviDebugSession({ type: 'cppdbg', name: 'Native', configuration: { cviProject: 'App.prj' } } as any), true);
+    assert.strictEqual(isCviDebugSession({ type: 'cppdbg', name: 'Native', configuration: { cviArchitecture: 'x64' } } as any), true);
+    assert.strictEqual(isCviDebugSession({ type: 'cppdbg', name: 'Other C++ App', configuration: { program: 'D:\\foo\\app.exe' } } as any), false);
+    assert.strictEqual(isCviDebugSession({ type: 'node', name: 'CVI Script', configuration: {} } as any), false);
+  });
+
+  test('resolveBuildConfigFlags handles standard modes and custom build configurations', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-cfg-flags-'));
+    const prjPath = path.join(tmpDir, 'test.prj');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 1900',
+        '[Custom Build Config 1]',
+        'Config Name = "FastRelease64"',
+        'Is Release = True',
+        'Is 64-Bit = True',
+        '[Custom Build Config 2]',
+        'Config Name = "DevDebug32"',
+        'Is Release = False',
+        'Is 64-Bit = False'
+      ].join('\n'),
+      'utf8'
+    );
+    try {
+      assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'debug'), { isDebug: true, is64: false });
+      assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'release64'), { isDebug: false, is64: true });
+      assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'debug', 'fastrelease64'), { isDebug: false, is64: true });
+      assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'release64', 'DevDebug32'), { isDebug: true, is64: false });
+      assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'debug64', 'NonExistent'), { isDebug: true, is64: true });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

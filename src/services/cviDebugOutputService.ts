@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { isCviDebugSession } from './cviDebugSessionState';
 
 /**
  * Service providing a dedicated "LabWindows/CVI Debug Output" window in VS Code,
@@ -49,23 +50,11 @@ export class CviDebugOutputService implements vscode.Disposable {
     );
   }
 
-  private isCviSession(session: vscode.DebugSession): boolean {
-    if (session.type === 'cvi') {
-      return true;
-    }
-    if (session.type === 'cppdbg') {
-      const name = session.name.toLowerCase();
-      const config = session.configuration;
-      return name.includes('cvi') || !!config?.cviProject || !!config?.cviArchitecture || !!config?.program?.toLowerCase().includes('cvi');
-    }
-    return false;
-  }
-
   private registerDebugLifecycle(): void {
     // 1. Session start
     this.disposables.push(
       vscode.debug.onDidStartDebugSession((session) => {
-        if (!this.isCviSession(session)) {
+        if (!isCviDebugSession(session)) {
           return;
         }
 
@@ -79,12 +68,6 @@ export class CviDebugOutputService implements vscode.Disposable {
 
         const now = new Date().toLocaleTimeString();
         this.outputChannel.appendLine(`--- Session started at ${now}: ${session.name} ---`);
-
-        const autoShow = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.showDebugOutputWindow', true);
-        if (autoShow) {
-          this.outputChannel.show(true);
-          this.hasShownForCurrentSession = true;
-        }
       })
     );
 
@@ -105,7 +88,7 @@ export class CviDebugOutputService implements vscode.Disposable {
     this.disposables.push(
       vscode.debug.registerDebugAdapterTrackerFactory('cppdbg', {
         createDebugAdapterTracker: (session: vscode.DebugSession) => {
-          if (!this.isCviSession(session)) {
+          if (!isCviDebugSession(session)) {
             return undefined;
           }
 

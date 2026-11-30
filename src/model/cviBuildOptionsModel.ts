@@ -591,3 +591,25 @@ export function removeCustomBuildConfig(projectPath: string, configName: string)
     } catch {}
   }
 }
+
+/**
+ * Resolves `{ isDebug, is64 }` from a base build mode and optional custom CVI configuration name.
+ */
+export function resolveBuildConfigFlags(
+  projectPath: string,
+  mode: string,
+  customConfig?: string
+): { isDebug: boolean; is64: boolean } {
+  let isDebug = mode === 'debug' || mode === 'debug64';
+  let is64 = mode === 'debug64' || mode === 'release64';
+  const trimmedCustom = customConfig?.trim();
+  if (trimmedCustom) {
+    const customConfigs = parseCustomBuildConfigs(projectPath);
+    const match = customConfigs.find((c) => c.name.toLowerCase() === trimmedCustom.toLowerCase());
+    if (match) {
+      isDebug = !match.isRelease;
+      is64 = Boolean(match.is64Bit);
+    }
+  }
+  return { isDebug, is64 };
+}

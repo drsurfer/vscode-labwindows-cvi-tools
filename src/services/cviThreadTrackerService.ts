@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviCpuStripchartPanel } from '../views/cviCpuStripchartPanel';
-import { isSuppressedStoppedEvent } from './cviDebugSessionState';
+import { isCviDebugSession, isSuppressedStoppedEvent } from './cviDebugSessionState';
 
 export type CviThreadRole = 'main' | 'pool' | 'worker' | 'runtime';
 
@@ -84,28 +84,11 @@ export class CviThreadTrackerService implements vscode.Disposable {
     return [...this.historyBuffer];
   }
 
-  private isCviSession(session: vscode.DebugSession): boolean {
-    if (session.type === 'cvi') {
-      return true;
-    }
-    if (session.type === 'cppdbg') {
-      const name = session.name.toLowerCase();
-      const config = session.configuration;
-      return (
-        name.includes('cvi') ||
-        !!config?.cviProject ||
-        (typeof config?.program === 'string' && config.program.toLowerCase().includes('cvi')) ||
-        true
-      );
-    }
-    return false;
-  }
-
   private registerDebugLifecycle(): void {
     // 1. Debug Session Start
     this.disposables.push(
       vscode.debug.onDidStartDebugSession((session) => {
-        if (!this.isCviSession(session)) return;
+        if (!isCviDebugSession(session)) return;
         this.activeSession = session;
         this.historyBuffer = [];
 
@@ -145,7 +128,7 @@ export class CviThreadTrackerService implements vscode.Disposable {
     // 3. Adapter tracker for cppdbg and cvi
     const trackerFactory: vscode.DebugAdapterTrackerFactory = {
       createDebugAdapterTracker: (session: vscode.DebugSession) => {
-        if (!this.isCviSession(session)) return undefined;
+        if (!isCviDebugSession(session)) return undefined;
         return {
           onDidSendMessage: (message: any) => {
             if (message.type === 'response' && message.command === 'initialize') {

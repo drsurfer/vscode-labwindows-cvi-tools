@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviResourceItem, CviResourceSnapshot, formatBytes, parseResourceDump } from '../model/cviResourceModel';
-import { isSuppressedStoppedEvent } from './cviDebugSessionState';
+import { isCviDebugSession, isSuppressedStoppedEvent } from './cviDebugSessionState';
 
 export class CviResourceTrackerService implements vscode.Disposable {
   private readonly _onDidChangeData = new vscode.EventEmitter<void>();
@@ -56,23 +56,11 @@ export class CviResourceTrackerService implements vscode.Disposable {
     return !!this.lastSessionLeaks && this.lastSessionLeaks.items.length > 0;
   }
 
-  private isCviSession(session: vscode.DebugSession): boolean {
-    if (session.type === 'cvi') {
-      return true;
-    }
-    if (session.type === 'cppdbg') {
-      const name = session.name.toLowerCase();
-      const config = session.configuration;
-      return name.includes('cvi') || !!config?.cviProject || !!config?.program?.toLowerCase().includes('cvi');
-    }
-    return false;
-  }
-
   private registerDebugLifecycle(): void {
     // 1. Session start
     this.disposables.push(
       vscode.debug.onDidStartDebugSession((session) => {
-        if (!this.isCviSession(session)) {
+        if (!isCviDebugSession(session)) {
           return;
         }
         this.activeCviSession = session;
@@ -125,7 +113,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
     this.disposables.push(
       vscode.debug.registerDebugAdapterTrackerFactory('cppdbg', {
         createDebugAdapterTracker: (session: vscode.DebugSession) => {
-          if (!this.isCviSession(session)) {
+          if (!isCviDebugSession(session)) {
             return undefined;
           }
 

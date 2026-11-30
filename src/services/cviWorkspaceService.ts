@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviParser, defaultFolderForType } from '../model/cviParser';
+import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviProject, CviProjectFile, CviRecentItem, CviWorkspace, CviWorkspaceProjectRef } from '../model/types';
 import { notifyUnrecognizedCviVersionOnce, resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { CviInstallationService } from './cviInstallationService';
@@ -363,16 +364,7 @@ export class CviWorkspaceService implements vscode.Disposable {
       if (!projectRef.exists) {
         continue;
       }
-      let isDebug = mode === 'debug' || mode === 'debug64';
-      let is64 = mode === 'debug64' || mode === 'release64';
-      if (customConfig) {
-        const customConfigs = this.parser.getCustomConfigurations(projectRef.absolutePath);
-        const match = customConfigs.find((c) => c.name.toLowerCase() === customConfig.toLowerCase());
-        if (match) {
-          isDebug = !match.isRelease;
-          is64 = Boolean(match.is64Bit);
-        }
-      }
+      const { isDebug, is64 } = resolveBuildConfigFlags(projectRef.absolutePath, mode, customConfig);
       const res = this.parser.synchronizeProjectLibraries(projectRef.absolutePath, isDebug, is64);
       if (res.changed) {
         anyChanged = true;
