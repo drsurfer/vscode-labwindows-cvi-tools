@@ -2,12 +2,16 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.59",
+  "version": "0.0.60",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
     "vscode": "^1.90.0"
   },
+  "activationEvents": [
+    "workspaceContains:**/*.cws",
+    "workspaceContains:**/*.prj"
+  ],
   "extensionDependencies": [
     "ms-vscode.cpptools"
   ],
@@ -2022,7 +2026,17 @@
         "labwindowsCvi.autoLoadWorkspace": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically load a .cws file when the opened VS Code folder contains exactly one CVI workspace."
+          "description": "Automatically load a .cws file when the opened VS Code folder contains a CVI workspace or references one via labwindowsCvi.workspaceFile."
+        },
+        "labwindowsCvi.workspaceFile": {
+          "type": "string",
+          "default": "",
+          "description": "Relative or absolute path to the LabWindows/CVI .cws file associated with this VS Code workspace (.code-workspace)."
+        },
+        "labwindowsCvi.autoOpenCodeWorkspace": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically generate and open the companion '<name> (workspace LabWindows).code-workspace' file when loading a .cws from a plain folder, preventing 'Save Workspace' prompts on close."
         },
         "labwindowsCvi.autoConfigureCppTools": {
           "type": "boolean",

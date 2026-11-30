@@ -1,5 +1,6 @@
 import * as cp from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
@@ -7,8 +8,11 @@ import {
   findExecutableInWinGetPackages,
   executeWinGetCommand
 } from '../utils/win32Utils';
+import { computePeDebugLineProloguePatches, parsePeDwarfInfo } from '../utils/dwarfLinePatcher';
 
 export class CviGdbDebugService {
+  private readonly patchedExeCache = new Map<string, { mtimeMs: number; size: number }>();
+
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly output: vscode.OutputChannel,
@@ -241,6 +245,18 @@ export class CviGdbDebugService {
    * to ensure seamless stepping and call-stack unwinding in GDB.
    */
   async enableDwarfSymbols(executablePath: string, objcopyPath?: string): Promise<boolean> {
+    if (!fs.existsSync(executablePath)) {
+      return false;
+    }
+
+    const cacheKey = path.win32.normalize(executablePath).toLowerCase();
+    const initialStat = fs.statSync(executablePath);
+    const cached = this.patchedExeCache.get(cacheKey);
+    if (cached && cached.mtimeMs === initialStat.mtimeMs && cached.size === initialStat.size) {
+      this.traceOutput.appendLine(`[GDB Debug] Fast-path skip: DWARF symbols & prologue coverage already verified for ${path.basename(executablePath)}.`);
+      return true;
+    }
+
     const resolvedObjcopy = objcopyPath ?? await this.findObjcopy();
     if (!resolvedObjcopy) {
       this.traceOutput.appendLine('[GDB Debug] Warning: objcopy.exe not found. DWARF symbols may not be recognized by GDB.');
@@ -248,34 +264,46 @@ export class CviGdbDebugService {
       return false;
     }
 
-    const args = [
-      '--long-section-names', 'enable',
-      '--rename-section', '.db_info=.debug_info',
-      '--rename-section', '.db_abbv=.debug_abbrev',
-      '--rename-section', '.db_line=.debug_line',
-      '--rename-section', '.db_pnam=.debug_pubnames',
-      '--rename-section', '.db_str=.debug_str',
-      '--rename-section', '.db_ref=.debug_ranges',
-      '--rename-section', '.db_fram=.debug_frame',
-      '--rename-section', '.db_loc=.debug_loc',
-      executablePath
-    ];
+    const peInfo = parsePeDwarfInfo(fs.readFileSync(executablePath));
+    if (!peInfo || peInfo.hasAbbreviatedDwarfSections || !peInfo.hasStandardDwarfSections) {
+      const args = [
+        '--long-section-names', 'enable',
+        '--rename-section', '.db_info=.debug_info',
+        '--rename-section', '.db_abbv=.debug_abbrev',
+        '--rename-section', '.db_line=.debug_line',
+        '--rename-section', '.db_pnam=.debug_pubnames',
+        '--rename-section', '.db_str=.debug_str',
+        '--rename-section', '.db_ref=.debug_ranges',
+        '--rename-section', '.db_fram=.debug_frame',
+        '--rename-section', '.db_loc=.debug_loc',
+        executablePath
+      ];
 
-    this.traceOutput.appendLine(`[GDB Debug] Enabling DWARF debug symbols on ${path.basename(executablePath)}...`);
-    this.traceOutput.appendLine(`[GDB Debug] Executing: "${resolvedObjcopy}" ${args.join(' ')}`);
+      this.traceOutput.appendLine(`[GDB Debug] Enabling DWARF debug symbols on ${path.basename(executablePath)}...`);
+      this.traceOutput.appendLine(`[GDB Debug] Executing: "${resolvedObjcopy}" ${args.join(' ')}`);
 
-    const startTime = Date.now();
-    const result = cp.spawnSync(resolvedObjcopy, args, {
-      windowsHide: true,
-      encoding: 'utf8'
-    });
+      const startTime = Date.now();
+      const result = cp.spawnSync(resolvedObjcopy, args, {
+        windowsHide: true,
+        encoding: 'utf8'
+      });
 
-    const durationMs = Date.now() - startTime;
-    if (result.status !== 0) {
-      this.traceOutput.appendLine(`[GDB Debug] objcopy failed (exit code ${result.status}): ${result.stderr || result.stdout}`);
-      return false;
+      const durationMs = Date.now() - startTime;
+      if (result.status !== 0) {
+        this.traceOutput.appendLine(`[GDB Debug] objcopy failed (exit code ${result.status}): ${result.stderr || result.stdout}`);
+        return false;
+      }
+      this.traceOutput.appendLine(`[GDB Debug] DWARF section symbols restored successfully (${durationMs} ms).`);
+    } else {
+      this.traceOutput.appendLine(`[GDB Debug] Standard .debug_* sections already present in ${path.basename(executablePath)}; skipping section rename.`);
     }
-    this.traceOutput.appendLine(`[GDB Debug] DWARF section symbols restored successfully (${durationMs} ms).`);
+
+    // Patch uncovered function prologues in .debug_line so GDB step-into (F11) enters user functions & function pointers cleanly
+    try {
+      this.patchDebugLinePrologues(executablePath, resolvedObjcopy);
+    } catch (err: any) {
+      this.traceOutput.appendLine(`[GDB Debug] Warning: DWARF .debug_line prologue patcher note: ${err?.message || err}`);
+    }
 
     // For 32-bit (x86) PE binaries, inject a DWARF FDE for the frameless ___cvi_stoppoint stub
     try {
@@ -284,7 +312,50 @@ export class CviGdbDebugService {
       this.traceOutput.appendLine(`[GDB Debug] Warning: 32-bit stoppoint FDE processing note: ${err?.message || err}`);
     }
 
+    const finalStat = fs.statSync(executablePath);
+    this.patchedExeCache.set(cacheKey, { mtimeMs: finalStat.mtimeMs, size: finalStat.size });
     return true;
+  }
+
+  /**
+   * Patches `.debug_line` (and shifts `DW_AT_stmt_list` offsets in `.debug_info`) for any user function
+   * whose body has DWARF line info while its `[low_pc, first_body_pc)` prologue is uncovered.
+   */
+  public patchDebugLinePrologues(executablePath: string, objcopyPath: string): boolean {
+    const t0 = Date.now();
+    const patch = computePeDebugLineProloguePatches(executablePath);
+    if (!patch.changed || !patch.updatedDebugLine || !patch.updatedDebugInfo) {
+      return false;
+    }
+
+    const suffix = `${process.pid}_${Date.now()}`;
+    const tmpLinePath = path.join(os.tmpdir(), `cvi_debug_line_${suffix}.bin`);
+    const tmpInfoPath = path.join(os.tmpdir(), `cvi_debug_info_${suffix}.bin`);
+    try {
+      fs.writeFileSync(tmpLinePath, patch.updatedDebugLine);
+      fs.writeFileSync(tmpInfoPath, patch.updatedDebugInfo);
+      const res = cp.spawnSync(
+        objcopyPath,
+        [
+          '--update-section', `.debug_line=${tmpLinePath}`,
+          '--update-section', `.debug_info=${tmpInfoPath}`,
+          executablePath
+        ],
+        { windowsHide: true, encoding: 'utf8' }
+      );
+      if (res.status !== 0) {
+        this.traceOutput.appendLine(`[GDB Debug] Warning: objcopy --update-section failed: ${res.stderr || res.stdout}`);
+        return false;
+      }
+      const elapsedMs = Date.now() - t0;
+      this.traceOutput.appendLine(
+        `[GDB Debug] Patched .debug_line prologue coverage for ${patch.patchedFunctionsCount} function(s) across ${patch.patchedCuCount} CU(s) (${elapsedMs} ms).`
+      );
+      return true;
+    } finally {
+      try { if (fs.existsSync(tmpLinePath)) fs.unlinkSync(tmpLinePath); } catch { /* ignore */ }
+      try { if (fs.existsSync(tmpInfoPath)) fs.unlinkSync(tmpInfoPath); } catch { /* ignore */ }
+    }
   }
 
   /**

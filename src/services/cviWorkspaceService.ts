@@ -10,6 +10,106 @@ import { getConfiguredCviEncoding, readCviTextFile, writeCviTextFile } from '../
 
 const LAST_WORKSPACE_KEY = 'labwindowsCvi.lastWorkspace';
 const RECENT_ITEMS_KEY = 'labwindowsCvi.recentItems';
+const CVI_WORKSPACE_SUFFIX = ' (workspace LabWindows)';
+
+export interface CompanionCodeWorkspaceDoc {
+  folders: Array<{ name?: string; path: string }>;
+  settings: Record<string, unknown>;
+  extensions: { recommendations: string[] };
+  [key: string]: unknown;
+}
+
+/**
+ * Builds the companion `.code-workspace` JSON document for a CVI `.cws` file.
+ * Preserves user-defined settings/extensions/folders while synchronizing CVI project roots,
+ * `labwindowsCvi.workspaceFile`, `files.encoding`, and required extension recommendations.
+ */
+export function buildCompanionCodeWorkspaceDocument(
+  cwsPath: string,
+  workspace: CviWorkspace,
+  encoding: string,
+  existingRawJson?: string
+): CompanionCodeWorkspaceDoc {
+  const workspaceDir = path.dirname(cwsPath);
+  const label = `${workspace.name}${CVI_WORKSPACE_SUFFIX}`;
+
+  let existing: Record<string, any> = {};
+  if (existingRawJson) {
+    try {
+      const parsed = JSON.parse(existingRawJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+
+  const folderEntries: Array<{ name?: string; path: string }> = [{ name: label, path: '.' }];
+  const trackedDirs = new Set<string>([path.normalize(workspaceDir).toLowerCase()]);
+
+  const isUnderTrackedDir = (dirPath: string): boolean => {
+    const normalized = path.normalize(dirPath).toLowerCase();
+    for (const root of trackedDirs) {
+      if (normalized === root || normalized.startsWith(root + path.win32.sep) || normalized.startsWith(root + '/')) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (const projectRef of workspace.projects) {
+    const projectDir = path.dirname(projectRef.absolutePath);
+    if (isUnderTrackedDir(projectDir)) {
+      continue;
+    }
+    trackedDirs.add(path.normalize(projectDir).toLowerCase());
+    const rel = path.relative(workspaceDir, projectDir);
+    const storedPath = rel && !path.isAbsolute(rel) && !/^[a-zA-Z]:/.test(rel)
+      ? rel.replace(/\\/g, '/')
+      : projectDir.replace(/\\/g, '/');
+    folderEntries.push({ name: path.basename(projectDir) || projectRef.name, path: storedPath });
+  }
+
+  if (Array.isArray(existing.folders)) {
+    for (const entry of existing.folders) {
+      if (!entry || typeof entry.path !== 'string') {
+        continue;
+      }
+      const abs = path.resolve(workspaceDir, entry.path);
+      if (!isUnderTrackedDir(abs)) {
+        trackedDirs.add(path.normalize(abs).toLowerCase());
+        folderEntries.push(entry);
+      }
+    }
+  }
+
+  const existingSettings = existing.settings && typeof existing.settings === 'object' && !Array.isArray(existing.settings)
+    ? existing.settings
+    : {};
+  const existingRecs: string[] = Array.isArray(existing.extensions?.recommendations)
+    ? existing.extensions.recommendations.filter((x: unknown): x is string => typeof x === 'string')
+    : [];
+  const mergedRecs = Array.from(new Set([
+    ...existingRecs,
+    'drsurfer.labwindows-cvi-tools',
+    'ms-vscode.cpptools'
+  ]));
+
+  return {
+    ...existing,
+    folders: folderEntries,
+    settings: {
+      ...existingSettings,
+      'files.encoding': encoding,
+      'labwindowsCvi.workspaceFile': path.basename(cwsPath)
+    },
+    extensions: {
+      ...(existing.extensions && typeof existing.extensions === 'object' ? existing.extensions : {}),
+      recommendations: mergedRecs
+    }
+  };
+}
 
 export class CviWorkspaceService implements vscode.Disposable {
   private workspace: CviWorkspace | undefined;
@@ -76,21 +176,91 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async restoreOrAutoLoad(): Promise<void> {
-    const lastWorkspace = this.context.workspaceState.get<string>(LAST_WORKSPACE_KEY);
-    if (lastWorkspace && fs.existsSync(lastWorkspace)) {
+    const configuredWorkspaceFile = this.resolveConfiguredWorkspaceFile();
+    if (configuredWorkspaceFile && fs.existsSync(configuredWorkspaceFile)) {
       try {
-        await this.load(lastWorkspace);
+        await this.load(configuredWorkspaceFile);
         return;
       } catch (error) {
-        this.output.appendLine(`[CVI] Cannot reload previous workspace: ${error instanceof Error ? error.message : String(error)}`);
+        this.output.appendLine(`[CVI] Cannot load configured labwindowsCvi.workspaceFile (${configuredWorkspaceFile}): ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    const fromCodeWorkspace = this.resolveSiblingCwsFromCodeWorkspaceFile();
+    if (fromCodeWorkspace && fs.existsSync(fromCodeWorkspace)) {
+      try {
+        await this.load(fromCodeWorkspace);
+        return;
+      } catch (error) {
+        this.output.appendLine(`[CVI] Cannot load companion .cws (${fromCodeWorkspace}): ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    const lastWorkspace = this.context.workspaceState.get<string>(LAST_WORKSPACE_KEY);
+    if (lastWorkspace && fs.existsSync(lastWorkspace)) {
+      const openFolders = vscode.workspace.workspaceFolders ?? [];
+      const matchesOpenFolder = openFolders.length === 0 || openFolders.some((f) => {
+        const normFolder = path.normalize(f.uri.fsPath).toLowerCase();
+        const normLast = path.normalize(lastWorkspace).toLowerCase();
+        return normLast === normFolder || normLast.startsWith(normFolder + path.sep);
+      });
+      if (matchesOpenFolder) {
+        try {
+          await this.load(lastWorkspace);
+          return;
+        } catch (error) {
+          this.output.appendLine(`[CVI] Cannot reload previous workspace: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
     }
     await this.autoLoad();
   }
 
+  private resolveConfiguredWorkspaceFile(): string | undefined {
+    const configured = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('workspaceFile', '').trim();
+    if (!configured) {
+      return undefined;
+    }
+    if (path.isAbsolute(configured)) {
+      return configured;
+    }
+    const baseDir = vscode.workspace.workspaceFile?.scheme === 'file'
+      ? path.dirname(vscode.workspace.workspaceFile.fsPath)
+      : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    return baseDir ? path.resolve(baseDir, configured) : undefined;
+  }
+
+  private resolveSiblingCwsFromCodeWorkspaceFile(): string | undefined {
+    const wsFile = vscode.workspace.workspaceFile;
+    if (!wsFile || wsFile.scheme !== 'file' || !wsFile.fsPath.toLowerCase().endsWith('.code-workspace')) {
+      return undefined;
+    }
+    const base = path.basename(wsFile.fsPath, '.code-workspace');
+    if (base.endsWith(CVI_WORKSPACE_SUFFIX)) {
+      const cwsName = base.slice(0, -CVI_WORKSPACE_SUFFIX.length);
+      const candidate = path.join(path.dirname(wsFile.fsPath), `${cwsName}.cws`);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
   async autoLoad(): Promise<void> {
     const enabled = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoLoadWorkspace', true);
     if (!enabled || this.workspace) {
+      return;
+    }
+
+    const configuredWorkspaceFile = this.resolveConfiguredWorkspaceFile();
+    if (configuredWorkspaceFile && fs.existsSync(configuredWorkspaceFile)) {
+      await this.load(configuredWorkspaceFile);
+      return;
+    }
+
+    const fromCodeWorkspace = this.resolveSiblingCwsFromCodeWorkspaceFile();
+    if (fromCodeWorkspace && fs.existsSync(fromCodeWorkspace)) {
+      await this.load(fromCodeWorkspace);
       return;
     }
 
@@ -437,48 +607,35 @@ export class CviWorkspaceService implements vscode.Disposable {
 
   private async registerNativeWorkspace(filePath: string, workspace: CviWorkspace): Promise<void> {
     const workspaceDir = path.dirname(filePath);
-    const label = `${workspace.name} (workspace LabWindows)`;
+    const label = `${workspace.name}${CVI_WORKSPACE_SUFFIX}`;
 
-    // 1. Sync companion .code-workspace file
+    // 1. Sync companion .code-workspace file cleanly (without mutating open single-folder windows into Untitled Workspaces)
     const codeWorkspacePath = path.join(workspaceDir, `${label}.code-workspace`);
     try {
-      const content = {
-        folders: [
-          {
-            name: label,
-            path: '.'
-          }
-        ],
-        settings: {
-          'files.encoding': getConfiguredCviEncoding()
-        }
-      };
-      fs.writeFileSync(codeWorkspacePath, JSON.stringify(content, null, 2), 'utf8');
-      this.output.appendLine(`[CVI] Synchronized native workspace file: ${codeWorkspacePath}`);
+      const existingRaw = fs.existsSync(codeWorkspacePath) ? fs.readFileSync(codeWorkspacePath, 'utf8') : undefined;
+      const doc = buildCompanionCodeWorkspaceDocument(filePath, workspace, getConfiguredCviEncoding(), existingRaw);
+      const serialized = JSON.stringify(doc, null, 2) + '\n';
+      if (existingRaw !== serialized) {
+        fs.writeFileSync(codeWorkspacePath, serialized, 'utf8');
+        this.output.appendLine(`[CVI] Synchronized native workspace file: ${codeWorkspacePath}`);
+      }
     } catch (err: any) {
       this.output.appendLine(`[CVI] Warning: unable to write .code-workspace file: ${err?.message || err}`);
     }
 
-    // 2. Ensure folder in VS Code workspace folders is labeled with (workspace LabWindows)
-    try {
-      const currentFolders = vscode.workspace.workspaceFolders ?? [];
-      const dirNormalized = path.normalize(workspaceDir).toLowerCase();
-      const existingIndex = currentFolders.findIndex((f) => path.normalize(f.uri.fsPath).toLowerCase() === dirNormalized);
-
-      if (existingIndex >= 0) {
-        if (currentFolders[existingIndex].name !== label) {
-          vscode.workspace.updateWorkspaceFolders(existingIndex, 1, {
-            uri: currentFolders[existingIndex].uri,
-            name: label
-          });
-        }
-      } else {
-        vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, {
-          uri: vscode.Uri.file(workspaceDir),
-          name: label
-        });
+    // 2. If VS Code opened a plain folder (not a .code-workspace), switch seamlessly to the saved .code-workspace
+    //    so closing the folder never prompts "Do you want to save your workspace configuration as a file?".
+    const autoOpen = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoOpenCodeWorkspace', true);
+    const currentWsFile = vscode.workspace.workspaceFile;
+    const isPlainFolderOrEmpty = !currentWsFile || currentWsFile.scheme !== 'file';
+    if (autoOpen && isPlainFolderOrEmpty && fs.existsSync(codeWorkspacePath)) {
+      const normalizedTarget = path.normalize(codeWorkspacePath).toLowerCase();
+      const normalizedCurrent = currentWsFile?.fsPath ? path.normalize(currentWsFile.fsPath).toLowerCase() : '';
+      if (normalizedCurrent !== normalizedTarget) {
+        this.output.appendLine(`[CVI] Switching transparently to VS Code workspace: ${codeWorkspacePath}`);
+        void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(codeWorkspacePath), false);
       }
-    } catch { /* ignored */ }
+    }
   }
 
   async moveFileBefore(projectRef: CviWorkspaceProjectRef, sectionName: string, targetSectionName?: string, targetFolder?: string): Promise<void> {
@@ -584,6 +741,9 @@ export class CviWorkspaceService implements vscode.Disposable {
     }
     this.parser.addProjectToWorkspace(this.workspace.path, files[0].fsPath);
     this.refresh();
+    if (path.extname(this.workspace.path).toLowerCase() === '.cws' && this.workspace) {
+      await this.registerNativeWorkspace(this.workspace.path, this.workspace);
+    }
   }
 
   async createProjectInWorkspace(): Promise<void> {
@@ -633,6 +793,9 @@ export class CviWorkspaceService implements vscode.Disposable {
     const projectIndex = this.parser.addProjectToWorkspace(workspace.path, projectPath);
     this.parser.setWorkspaceActiveProject(workspace.path, projectIndex);
     this.refresh();
+    if (this.workspace) {
+      await this.registerNativeWorkspace(workspace.path, this.workspace);
+    }
     vscode.window.showInformationMessage(`Created ${path.basename(projectPath)} and added it to ${path.basename(workspace.path)} as the active project.`);
   }
 
@@ -650,6 +813,9 @@ export class CviWorkspaceService implements vscode.Disposable {
     }
     this.parser.removeProjectFromWorkspace(this.workspace.path, projectRef.index);
     this.refresh();
+    if (path.extname(this.workspace.path).toLowerCase() === '.cws' && this.workspace) {
+      await this.registerNativeWorkspace(this.workspace.path, this.workspace);
+    }
   }
 
   async addFiles(projectRef?: CviWorkspaceProjectRef, folderOverride?: string): Promise<void> {

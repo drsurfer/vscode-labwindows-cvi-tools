@@ -2,6 +2,18 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.60] - 2026-11-30
+
+### Fixed & Improved
+- **Definitive `F11` (Step Into) Fix for User Functions & Function Pointers (`dwarfLinePatcher.ts`, `CviGdbDebugService`)**:
+  - Added `src/utils/dwarfLinePatcher.ts` (`O(F log L)`) to detect user `DW_TAG_subprogram` functions whose bodies have `.debug_line` entries while their `[low_pc, first_body_pc)` entry prologues are uncovered.
+  - Appends DWARF 2 prologue line coverage directly inside each affected CU's `.debug_line` unit and shifts subsequent `DW_AT_stmt_list` offsets in `.debug_info` cleanly via `objcopy --update-section` (works across both 64-bit x64 and 32-bit x86 binaries so GDB `step-mode off` enters direct and function-pointer calls reliably without stopping inside runtime stubs).
+  - Added PE section header pre-check to skip redundant `objcopy --rename-section` invocations and an `(mtimeMs, size)` fast-path cache for instant repeat debug launches (`< 1 ms`).
+- **Transparent `.cws` $\leftrightarrow$ `.code-workspace` Association**:
+  - Added `"activationEvents": ["workspaceContains:**/*.cws", "workspaceContains:**/*.prj"]` plus `labwindowsCvi.workspaceFile` and `labwindowsCvi.autoOpenCodeWorkspace` settings in `package.json`.
+  - Companion `<name> (workspace LabWindows).code-workspace` now includes external project folders from `.cws`, `labwindowsCvi.workspaceFile`, `files.encoding`, and `extensions.recommendations` (`drsurfer.labwindows-cvi-tools`, `ms-vscode.cpptools`), while preserving user-defined folders/settings and ignoring `.cws` open-tab/window-layout clutter.
+  - Eliminated untitled multi-root `updateWorkspaceFolders` mutations on plain folders and automatically reopens into the saved `.code-workspace`, eliminating *"Do you want to save your workspace configuration as a file?"* prompts on close.
+
 ## [0.0.59] - 2026-11-27
 
 ### Added & Improved

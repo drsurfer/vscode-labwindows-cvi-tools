@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { CviParser } from '../../model/cviParser';
+import { buildCompanionCodeWorkspaceDocument } from '../../services/cviWorkspaceService';
 
 describe('CviParser Unit Tests', () => {
   const parser = new CviParser();
@@ -259,5 +260,48 @@ describe('CviParser Unit Tests', () => {
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  test('buildCompanionCodeWorkspaceDocument includes multi-project folders, extension recommendations, and preserves user settings', () => {
+    const cwsPath = 'D:\\Work\\MainSuite\\Suite.cws';
+    const workspace = {
+      path: cwsPath,
+      name: 'Suite',
+      activeProjectIndex: 1,
+      projects: [
+        {
+          index: 1,
+          name: 'App',
+          relativePath: 'App\\App.prj',
+          absolutePath: 'D:\\Work\\MainSuite\\App\\App.prj',
+          exists: true
+        },
+        {
+          index: 2,
+          name: 'SharedLib',
+          relativePath: '..\\SharedLib\\SharedLib.prj',
+          absolutePath: 'D:\\Work\\SharedLib\\SharedLib.prj',
+          exists: true
+        }
+      ]
+    };
+
+    const existingJson = JSON.stringify({
+      folders: [{ name: 'CustomDocs', path: '../Docs' }],
+      settings: { 'editor.tabSize': 4 },
+      extensions: { recommendations: ['ms-vscode.hexeditor'] }
+    });
+
+    const doc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson);
+    assert.strictEqual(doc.folders[0].name, 'Suite (workspace LabWindows)');
+    assert.strictEqual(doc.folders[0].path, '.');
+    assert.ok(doc.folders.some((f) => f.path === '../SharedLib'), 'External sibling .prj directory must be included');
+    assert.ok(doc.folders.some((f) => f.path === '../Docs'), 'Existing user folder must be preserved');
+    assert.strictEqual(doc.settings['editor.tabSize'], 4);
+    assert.strictEqual(doc.settings['files.encoding'], 'windows1252');
+    assert.strictEqual(doc.settings['labwindowsCvi.workspaceFile'], 'Suite.cws');
+    assert.ok(doc.extensions.recommendations.includes('drsurfer.labwindows-cvi-tools'));
+    assert.ok(doc.extensions.recommendations.includes('ms-vscode.cpptools'));
+    assert.ok(doc.extensions.recommendations.includes('ms-vscode.hexeditor'));
   });
 });

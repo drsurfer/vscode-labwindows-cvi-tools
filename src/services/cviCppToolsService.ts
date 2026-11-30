@@ -222,6 +222,10 @@ export class CviCppToolsService implements vscode.Disposable {
     }
 
     const currentFolders = vscode.workspace.workspaceFolders ?? [];
+    if (!vscode.workspace.workspaceFile && currentFolders.length > 0) {
+      this.output.appendLine(`[CVI] Skipping automatic multi-root folder mutation for ${root} to keep single-folder mode clean (use .code-workspace for multi-folder layouts).`);
+      return false;
+    }
     const added = vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, { uri: rootUri, name: path.basename(root) });
     if (!added) {
       this.output.appendLine(`[CVI] VS Code could not add ${root} to the standard Explorer automatically.`);

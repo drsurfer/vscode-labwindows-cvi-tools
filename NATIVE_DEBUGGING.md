@@ -245,6 +245,15 @@ At the first instruction of *any* function or jump thunk reached by a `call` ins
 
 By assigning an FDE inheriting CIE 0 to every unmapped code gap in `.text`, GDB evaluates the return address with 100% mathematical precision the instant it steps onto the entry instruction of any runtime routine or import thunk. GDB identifies `main` as the parent frame, places the step-resume breakpoint at the return address, and continues execution natively until the function call completes. Stepping over (`next`) and stepping into (`step`) operate with 100% reliability across all CVI functions and external libraries.
 
+### 6.3b DWARF `.debug_line` Prologue Coverage Patcher (`F11` Step Into on User Functions & Function Pointers)
+
+In both 64-bit (`x64`) and 32-bit (`x86`) CVI binaries, NI Clang often emits `.debug_line` line records beginning only at the first body statement (`firstBodyPc`), leaving the function entry prologue `[low_pc, firstBodyPc)` uncovered (`info line *low_pc` reports *"No line number information available"*). When stepping into a function or function-pointer call (`F11`) with `step-mode off`, GDB lands at `low_pc`, detects missing line info, and immediately steps back out to the caller.
+
+`src/utils/dwarfLinePatcher.ts` (`CviGdbDebugService.patchDebugLinePrologues`) resolves this deterministically in $O(F \log L)$ after `.db_*` $\rightarrow$ `.debug_*` section renaming:
+1. Parses `DW_TAG_compile_unit` (`DW_AT_stmt_list`) and `DW_TAG_subprogram` (`DW_AT_low_pc`, `DW_AT_high_pc`, `DW_AT_decl_file`, `DW_AT_decl_line`) from `.debug_info` / `.debug_abbrev`.
+2. Scans existing `.debug_line` units and binary-searches each CU's sorted line rows for functions where `firstRow.address > low_pc`.
+3. Appends compact DWARF 2 line coverage (`[low_pc, firstRow.address)`) at the end of each affected CU's `.debug_line` unit, shifts subsequent `DW_AT_stmt_list` offsets in `.debug_info`, and updates the binary atomically via `objcopy --update-section` with an `(mtimeMs, size)` fast-path cache for `< 1 ms` repeat launches.
+
 ---
 
 ### 6.4 Export Symbol Decoration & Dynamic Architecture Dispatch
