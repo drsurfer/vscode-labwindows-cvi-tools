@@ -78,6 +78,15 @@ describe('CVI Version Profile & Multi-Version Compatibility Unit Tests', () => {
     const res1200 = resolveCviVersionProfile({ formatVersion: 1200 });
     assert.strictEqual(res1200.recognized, false);
     assert.strictEqual(res1200.profile, CVI_2020_PROFILE);
+
+    const res1200WithCvi2020Dir = resolveCviVersionProfile({
+      formatVersion: 1200,
+      cviDir: '/c/Program Files (x86)/National Instruments/CVI2020'
+    });
+    assert.strictEqual(res1200WithCvi2020Dir.recognized, true);
+    assert.strictEqual(res1200WithCvi2020Dir.profile, CVI_2020_PROFILE);
+    assert.strictEqual(res1200WithCvi2020Dir.numericVersion, 2000);
+    assert.strictEqual(notifyUnrecognizedCviVersionOnce('C:\\Proj\\test_new_ws.cws', res1200WithCvi2020Dir), false);
   });
 
   test('notifyUnrecognizedCviVersionOnce warns and logs once per project and version', () => {

@@ -1,6 +1,8 @@
+import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { CviBuildService } from '../services/cviBuildService';
-import { CviWorkspaceService } from '../services/cviWorkspaceService';
+import { CviWorkspaceService, buildCviLaunchConfigurationName, getActiveShortBuildConfigLabel } from '../services/cviWorkspaceService';
+import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 
 export class CviDebugConfigurationProvider implements vscode.DebugConfigurationProvider {
   constructor(
@@ -8,17 +10,30 @@ export class CviDebugConfigurationProvider implements vscode.DebugConfigurationP
     private readonly builds: CviBuildService
   ) {}
 
+  private isActiveConfigDebug(): boolean {
+    const mode = this.builds.buildMode;
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const activeRef = this.workspaces.activeProjectRef;
+    if (customConfig && activeRef?.exists && fs.existsSync(activeRef.absolutePath)) {
+      return resolveBuildConfigFlags(activeRef.absolutePath, mode, customConfig).isDebug;
+    }
+    return mode === 'debug' || mode === 'debug64';
+  }
+
   provideDebugConfigurations(
     _folder: vscode.WorkspaceFolder | undefined,
     _token?: vscode.CancellationToken
   ): vscode.ProviderResult<vscode.DebugConfiguration[]> {
-    const isDebug = this.builds.buildMode === 'debug' || this.builds.buildMode === 'debug64';
-    if (!isDebug) {
+    if (!this.isActiveConfigDebug()) {
       return [];
     }
+    const workspace = this.workspaces.currentWorkspace;
+    const name = workspace
+      ? buildCviLaunchConfigurationName(workspace, getActiveShortBuildConfigLabel())
+      : 'LabWindows/CVI: Debug Active Project';
     return [
       {
-        name: 'LabWindows/CVI: Debug Active Project',
+        name,
         type: 'cvi',
         request: 'launch'
       }
@@ -30,8 +45,7 @@ export class CviDebugConfigurationProvider implements vscode.DebugConfigurationP
     config: vscode.DebugConfiguration,
     _token?: vscode.CancellationToken
   ): Promise<vscode.DebugConfiguration | undefined | null> {
-    const isDebug = this.builds.buildMode === 'debug' || this.builds.buildMode === 'debug64';
-    if (!isDebug) {
+    if (!this.isActiveConfigDebug()) {
       vscode.window.showWarningMessage('Run and Debug is disabled in Release configurations. Switch build mode to Debug or Debug64 to debug.');
       return undefined;
     }

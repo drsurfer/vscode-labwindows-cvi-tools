@@ -135,12 +135,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const threadTreeView = vscode.window.createTreeView('labwindowsCvi.processThreads', { treeDataProvider: threadTreeProvider, showCollapseAll: true });
   threadTracker.setVisibilityCheck(() => threadTreeView.visible);
 
-  const runViewProvider: vscode.TreeDataProvider<unknown> = {
-    getTreeItem: () => ({} as vscode.TreeItem),
-    getChildren: () => []
-  };
-  context.subscriptions.push(vscode.window.registerTreeDataProvider('labwindowsCvi.runView', runViewProvider));
-
   // Hide native "Select and Start Debug Configuration" from status bar
   const debugSettings = vscode.workspace.getConfiguration('debug');
   if (debugSettings.get<string>('showInStatusBar') !== 'never') {
@@ -358,6 +352,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (event.affectsConfiguration('labwindowsCvi.buildMode') || event.affectsConfiguration('labwindowsCvi.customBuildConfiguration')) {
         workspaces.synchronizeLibrariesForWorkspace();
         workspaces.refresh();
+        void workspaces.syncNativeLaunchConfiguration();
       }
       if (event.affectsConfiguration('labwindowsCvi.activeInstallation') || event.affectsConfiguration('labwindowsCvi.autoConfigureCppTools') || event.affectsConfiguration('labwindowsCvi.autoAddCviFolderToWorkspace') || event.affectsConfiguration('labwindowsCvi.useCppToolsConfigurationProvider') || event.affectsConfiguration('labwindowsCvi.intelliSenseCompilerPath') || event.affectsConfiguration('labwindowsCvi.additionalIncludePaths')) {
         void cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace).finally(() => {

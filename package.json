@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.65",
+  "version": "0.0.66",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -78,13 +78,6 @@
       ],
       "debug": [
         {
-          "id": "labwindowsCvi.runView",
-          "name": "Run",
-          "contextualTitle": "Run",
-          "icon": "media/cvi-tools.svg",
-          "when": "!inDebugMode"
-        },
-        {
           "id": "labwindowsCvi.resourceTracking",
           "name": "Resource Tracking",
           "contextualTitle": "Resource Tracking",
@@ -104,11 +97,6 @@
       {
         "view": "labwindowsCvi.workspaceExplorer",
         "contents": "No LabWindows/CVI workspace is currently loaded.\n[Open a workspace](command:labwindowsCvi.openWorkspace)\n[Create a workspace and project](command:labwindowsCvi.createWorkspaceProject)"
-      },
-      {
-        "view": "labwindowsCvi.runView",
-        "contents": "[Debug](command:labwindowsCvi.debugWithVsCode)",
-        "enablement": "labwindowsCvi.isDebugConfig"
       }
     ],
     "commands": [
@@ -2020,9 +2008,9 @@
         },
         "labwindowsCvi.projectFormatVersion": {
           "type": "number",
-          "default": 1200,
+          "default": 2000,
           "minimum": 1,
-          "description": "Version value used when generating new .cws and .prj files. The default matches the supplied CVI 2012 examples."
+          "description": "Version value used when generating new .cws and .prj files (e.g. 2000 for CVI 2020, 1900 for CVI 2019, 1700 for CVI 2017)."
         },
         "labwindowsCvi.autoLoadWorkspace": {
           "type": "boolean",

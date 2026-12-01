@@ -2,6 +2,17 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.66] - 2026-12-01
+
+### Fixed & Improved
+- **Clean Single-Button Native Debug Sidebar UX (`CviWorkspaceService`, `CviDebugConfigurationProvider`)**:
+  - Automatically generates and synchronizes a managed `"type": "cvi"` `launch` configuration (`Debug <ActiveProject> (<Config>)`) inside the companion `.code-workspace` (and workspace `launch.configurations` on project/build-mode switches) while preserving custom user launch entries.
+  - Eliminated the redundant `labwindowsCvi.runView` section and VS Code's default `workbench.debug.welcome` banner ("create a launch.json file", terminal/chat hints, C/C++ docs link), placing VS Code's native **`▶ Debug`** launcher cleanly at the very top of the Debug sidebar.
+  - Updated `CviDebugConfigurationProvider` to evaluate custom build configuration Debug/Release flags via `resolveBuildConfigFlags` and dynamically reflect the active project/mode name.
+- **CVI Version Profile & Format Default (`cviVersionProfile.ts`, `package.json`)**:
+  - Updated `resolveCviVersionProfile` so files stamped with older `Version` headers (such as `1200` from CVI 2012 / older tooling) whose `CVI Dir` explicitly points to a supported toolchain (`CVI2017`, `CVI2019`, `CVI2020`) resolve cleanly without emitting spurious fallback warnings (fixing the false warning on `ni/test_new/test_new_ws.cws`).
+  - Updated default `labwindowsCvi.projectFormatVersion` from `1200` to `2000` (and active-installation fallback in `CviWorkspaceService`).
+
 ## [0.0.65] - 2026-12-01
 
 ### Fixed & Improved

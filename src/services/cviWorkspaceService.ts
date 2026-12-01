@@ -13,23 +13,89 @@ const LAST_WORKSPACE_KEY = 'labwindowsCvi.lastWorkspace';
 const RECENT_ITEMS_KEY = 'labwindowsCvi.recentItems';
 const CVI_WORKSPACE_SUFFIX = ' (workspace LabWindows)';
 
+export interface CviLaunchConfigurationEntry {
+  name: string;
+  type: string;
+  request: string;
+  [key: string]: unknown;
+}
+
 export interface CompanionCodeWorkspaceDoc {
   folders: Array<{ name?: string; path: string }>;
   settings: Record<string, unknown>;
+  launch: {
+    version: string;
+    configurations: CviLaunchConfigurationEntry[];
+    [key: string]: unknown;
+  };
   extensions: { recommendations: string[] };
   [key: string]: unknown;
 }
 
 /**
+ * Formats the display label used in VS Code's Run and Debug launch configuration entry.
+ */
+export function buildCviLaunchConfigurationName(workspace: CviWorkspace, configLabel?: string): string {
+  const activeProject = workspace.projects.find((p) => p.index === workspace.activeProjectIndex) ?? workspace.projects[0];
+  if (!activeProject) {
+    return 'Debug';
+  }
+  const cleanLabel = configLabel?.trim();
+  return cleanLabel ? `Debug ${activeProject.name} (${cleanLabel})` : `Debug ${activeProject.name}`;
+}
+
+/**
+ * Resolves the short display label (e.g. Debug, Debug64, Release, Custom) for the active VS Code build mode.
+ */
+export function getActiveShortBuildConfigLabel(): string {
+  const cfg = vscode.workspace.getConfiguration('labwindowsCvi');
+  const customConfig = cfg.get<string>('customBuildConfiguration', '').trim();
+  if (customConfig) {
+    return customConfig;
+  }
+  const buildMode = cfg.get<string>('buildMode', 'debug');
+  switch (buildMode.toLowerCase()) {
+    case 'debug64': return 'Debug64';
+    case 'release': return 'Release';
+    case 'release64': return 'Release64';
+    default: return 'Debug';
+  }
+}
+
+/**
+ * Merges the managed CVI launch entry (`type: 'cvi'`) first in the launch configurations list
+ * while preserving any custom non-CVI launch configurations authored by the user.
+ */
+export function mergeCviLaunchConfigurations(
+  existingConfigurations: unknown,
+  workspace: CviWorkspace,
+  configLabel?: string
+): CviLaunchConfigurationEntry[] {
+  const cviEntry: CviLaunchConfigurationEntry = {
+    name: buildCviLaunchConfigurationName(workspace, configLabel),
+    type: 'cvi',
+    request: 'launch'
+  };
+  const preserved = Array.isArray(existingConfigurations)
+    ? existingConfigurations.filter(
+        (entry): entry is CviLaunchConfigurationEntry =>
+          Boolean(entry && typeof entry === 'object' && !Array.isArray(entry) && (entry as any).type !== 'cvi')
+      )
+    : [];
+  return [cviEntry, ...preserved];
+}
+
+/**
  * Builds the companion `.code-workspace` JSON document for a CVI `.cws` file.
- * Preserves user-defined settings/extensions/folders while synchronizing CVI project roots,
- * `labwindowsCvi.workspaceFile`, `files.encoding`, and required extension recommendations.
+ * Preserves user-defined settings/extensions/folders/custom launch entries while synchronizing CVI project roots,
+ * `labwindowsCvi.workspaceFile`, `files.encoding`, native `launch` entry, and required extension recommendations.
  */
 export function buildCompanionCodeWorkspaceDocument(
   cwsPath: string,
   workspace: CviWorkspace,
   encoding: string,
-  existingRawJson?: string
+  existingRawJson?: string,
+  launchConfigLabel?: string
 ): CompanionCodeWorkspaceDoc {
   const workspaceDir = path.dirname(cwsPath);
   const label = `${workspace.name}${CVI_WORKSPACE_SUFFIX}`;
@@ -97,6 +163,10 @@ export function buildCompanionCodeWorkspaceDocument(
     'ms-vscode.cpptools'
   ]));
 
+  const existingLaunch = existing.launch && typeof existing.launch === 'object' && !Array.isArray(existing.launch)
+    ? existing.launch
+    : {};
+
   return {
     ...existing,
     folders: folderEntries,
@@ -104,6 +174,11 @@ export function buildCompanionCodeWorkspaceDocument(
       ...existingSettings,
       'files.encoding': encoding,
       'labwindowsCvi.workspaceFile': path.basename(cwsPath)
+    },
+    launch: {
+      ...existingLaunch,
+      version: typeof existingLaunch.version === 'string' ? existingLaunch.version : '0.2.0',
+      configurations: mergeCviLaunchConfigurations(existingLaunch.configurations, workspace, launchConfigLabel)
     },
     extensions: {
       ...(existing.extensions && typeof existing.extensions === 'object' ? existing.extensions : {}),
@@ -402,6 +477,8 @@ export class CviWorkspaceService implements vscode.Disposable {
     await this.addRecentItem(filePath);
     if (extension === '.cws') {
       await this.registerNativeWorkspace(filePath, this.workspace);
+    } else {
+      await this.syncNativeLaunchConfiguration();
     }
     await this.syncEditorEncoding();
     this.synchronizeLibrariesForWorkspace();
@@ -556,7 +633,10 @@ export class CviWorkspaceService implements vscode.Disposable {
     if (!installation) {
       installation = await this.installations.selectInstallation();
     }
-    const formatVersion = vscode.workspace.getConfiguration('labwindowsCvi').get<number>('projectFormatVersion', 1200);
+    const formatVersion = vscode.workspace.getConfiguration('labwindowsCvi').get<number>(
+      'projectFormatVersion',
+      resolveCviVersionProfile({ installation }).profile.numericVersion
+    );
     const result = this.parser.createWorkspaceAndProject(folder[0].fsPath, workspaceName, projectName, target.value, installation?.root, formatVersion);
     await this.load(result.workspacePath);
     vscode.window.showInformationMessage(`Created ${path.basename(result.workspacePath)} and ${path.basename(result.projectPath)}.`);
@@ -709,7 +789,13 @@ export class CviWorkspaceService implements vscode.Disposable {
     const codeWorkspacePath = path.join(workspaceDir, `${label}.code-workspace`);
     try {
       const existingRaw = fs.existsSync(codeWorkspacePath) ? fs.readFileSync(codeWorkspacePath, 'utf8') : undefined;
-      const doc = buildCompanionCodeWorkspaceDocument(filePath, workspace, getConfiguredCviEncoding(), existingRaw);
+      const doc = buildCompanionCodeWorkspaceDocument(
+        filePath,
+        workspace,
+        getConfiguredCviEncoding(),
+        existingRaw,
+        getActiveShortBuildConfigLabel()
+      );
       const serialized = JSON.stringify(doc, null, 2) + '\n';
       if (existingRaw !== serialized) {
         fs.writeFileSync(codeWorkspacePath, serialized, 'utf8');
@@ -730,7 +816,34 @@ export class CviWorkspaceService implements vscode.Disposable {
       if (normalizedCurrent !== normalizedTarget) {
         this.output.appendLine(`[CVI] Switching transparently to VS Code workspace: ${codeWorkspacePath}`);
         void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(codeWorkspacePath), false);
+        return;
       }
+    }
+    await this.syncNativeLaunchConfiguration();
+  }
+
+  /**
+   * Synchronizes the workspace's `launch.configurations` with a managed `type: 'cvi'` entry
+   * reflecting the active project and build configuration, keeping VS Code's Run & Debug
+   * sidebar in default mode (single top Play button, no welcome/launch.json prompt).
+   */
+  async syncNativeLaunchConfiguration(): Promise<void> {
+    if (!this.workspace || !vscode.workspace.workspaceFolders?.length) {
+      return;
+    }
+    try {
+      const launchConfig = vscode.workspace.getConfiguration('launch');
+      if (typeof launchConfig.update !== 'function') {
+        return;
+      }
+      const current = launchConfig.get<unknown>('configurations');
+      const merged = mergeCviLaunchConfigurations(current, this.workspace, getActiveShortBuildConfigLabel());
+      if (JSON.stringify(current) === JSON.stringify(merged)) {
+        return;
+      }
+      await launchConfig.update('configurations', merged, vscode.ConfigurationTarget.Workspace);
+    } catch {
+      // Ignore if host doesn't support updating workspace launch configuration
     }
   }
 
@@ -818,6 +931,7 @@ export class CviWorkspaceService implements vscode.Disposable {
     }
     workspace.activeProjectIndex = selected.index;
     this.refresh();
+    void this.syncNativeLaunchConfiguration();
   }
 
   async addExistingProject(): Promise<void> {
@@ -884,7 +998,10 @@ export class CviWorkspaceService implements vscode.Disposable {
     if (!installation && !workspace.cviDir) {
       installation = await this.installations.selectInstallation();
     }
-    const formatVersion = vscode.workspace.getConfiguration('labwindowsCvi').get<number>('projectFormatVersion', 1200);
+    const formatVersion = vscode.workspace.getConfiguration('labwindowsCvi').get<number>(
+      'projectFormatVersion',
+      resolveCviVersionProfile({ installation }).profile.numericVersion
+    );
     const projectPath = this.parser.createProject(folders[0].fsPath, projectName, target.value, installation?.root ?? workspace.cviDir, formatVersion);
     const projectIndex = this.parser.addProjectToWorkspace(workspace.path, projectPath);
     this.parser.setWorkspaceActiveProject(workspace.path, projectIndex);

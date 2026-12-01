@@ -93,8 +93,21 @@ export function extractNumericVersionFromText(text: string | undefined): number 
   return undefined;
 }
 
+function profileForNumericVersion(version: number | undefined): CviVersionProfile | undefined {
+  if (version === 1700) {
+    return CVI_2017_PROFILE;
+  }
+  if (version === 1900) {
+    return CVI_2019_PROFILE;
+  }
+  if (version === 2000) {
+    return CVI_2020_PROFILE;
+  }
+  return undefined;
+}
+
 /**
- * Resolves the CVI version profile (2017 or 2020), falling back to CVI 2020 when
+ * Resolves the CVI version profile (2017, 2019, or 2020), falling back to CVI 2020 when
  * an unrecognized version is encountered.
  */
 export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVersionResolution {
@@ -113,8 +126,25 @@ export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVer
   }
 
   if (detectedNumeric === undefined && input?.formatVersion !== undefined && Number.isFinite(input.formatVersion)) {
-    detectedNumeric = input.formatVersion;
-    detectedVersion = String(input.formatVersion);
+    const fmtProfile = profileForNumericVersion(input.formatVersion);
+    if (fmtProfile) {
+      detectedNumeric = input.formatVersion;
+      detectedVersion = String(input.formatVersion);
+    } else if (input?.cviDir) {
+      // Legacy workspace/project headers (e.g. Version = 1200 written by older tools) can still
+      // point CVI Dir explicitly to a supported CVI installation such as CVI2020/CVI2019/CVI2017.
+      const dirNum = extractNumericVersionFromText(input.cviDir);
+      if (profileForNumericVersion(dirNum)) {
+        detectedNumeric = dirNum;
+        detectedVersion = String(dirNum);
+      } else {
+        detectedNumeric = input.formatVersion;
+        detectedVersion = String(input.formatVersion);
+      }
+    } else {
+      detectedNumeric = input.formatVersion;
+      detectedVersion = String(input.formatVersion);
+    }
   }
 
   if (detectedNumeric === undefined && input?.cviDir) {
@@ -133,30 +163,13 @@ export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVer
     };
   }
 
-  if (detectedNumeric === 1700) {
+  const matchedProfile = profileForNumericVersion(detectedNumeric);
+  if (matchedProfile) {
     return {
-      profile: CVI_2017_PROFILE,
+      profile: matchedProfile,
       recognized: true,
       detectedVersion,
-      numericVersion: 1700
-    };
-  }
-
-  if (detectedNumeric === 1900) {
-    return {
-      profile: CVI_2019_PROFILE,
-      recognized: true,
-      detectedVersion,
-      numericVersion: 1900
-    };
-  }
-
-  if (detectedNumeric === 2000) {
-    return {
-      profile: CVI_2020_PROFILE,
-      recognized: true,
-      detectedVersion,
-      numericVersion: 2000
+      numericVersion: matchedProfile.numericVersion
     };
   }
 

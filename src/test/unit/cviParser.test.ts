@@ -289,10 +289,17 @@ describe('CviParser Unit Tests', () => {
     const existingJson = JSON.stringify({
       folders: [{ name: 'CustomDocs', path: '../Docs' }],
       settings: { 'editor.tabSize': 4 },
+      launch: {
+        version: '0.2.0',
+        configurations: [
+          { name: 'Stale CVI', type: 'cvi', request: 'launch' },
+          { name: 'Custom Script', type: 'node', request: 'launch' }
+        ]
+      },
       extensions: { recommendations: ['ms-vscode.hexeditor'] }
     });
 
-    const doc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson);
+    const doc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson, 'Debug64');
     assert.strictEqual(doc.folders[0].name, 'Suite (workspace LabWindows)');
     assert.strictEqual(doc.folders[0].path, '.');
     assert.ok(doc.folders.some((f) => f.path === '../SharedLib'), 'External sibling .prj directory must be included');
@@ -300,6 +307,10 @@ describe('CviParser Unit Tests', () => {
     assert.strictEqual(doc.settings['editor.tabSize'], 4);
     assert.strictEqual(doc.settings['files.encoding'], 'windows1252');
     assert.strictEqual(doc.settings['labwindowsCvi.workspaceFile'], 'Suite.cws');
+    assert.strictEqual(doc.launch.version, '0.2.0');
+    assert.strictEqual(doc.launch.configurations.length, 2, 'Managed CVI config should replace stale CVI entry while preserving user configs');
+    assert.deepStrictEqual(doc.launch.configurations[0], { name: 'Debug App (Debug64)', type: 'cvi', request: 'launch' });
+    assert.deepStrictEqual(doc.launch.configurations[1], { name: 'Custom Script', type: 'node', request: 'launch' });
     assert.ok(doc.extensions.recommendations.includes('drsurfer.labwindows-cvi-tools'));
     assert.ok(doc.extensions.recommendations.includes('ms-vscode.cpptools'));
     assert.ok(doc.extensions.recommendations.includes('ms-vscode.hexeditor'));

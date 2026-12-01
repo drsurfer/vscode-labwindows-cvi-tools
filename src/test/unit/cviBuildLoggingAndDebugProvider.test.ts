@@ -99,6 +99,22 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       });
       assert.strictEqual(resolved, undefined, 'Must reject launch in release mode');
     });
+
+    test('provideDebugConfigurations uses active project and build mode label when workspace is loaded', () => {
+      const mockWorkspaces: any = {
+        currentWorkspace: {
+          name: 'Suite',
+          path: 'd:\\test\\suite.cws',
+          activeProjectIndex: 1,
+          projects: [{ index: 1, name: 'MyApp', relativePath: 'MyApp.prj', absolutePath: 'd:\\test\\MyApp.prj', exists: true }]
+        },
+        activeProjectRef: { index: 1, name: 'MyApp', relativePath: 'MyApp.prj', absolutePath: 'd:\\test\\MyApp.prj', exists: true }
+      };
+      const provider = new CviDebugConfigurationProvider(mockWorkspaces, { buildMode: 'debug' } as any);
+      const configs = provider.provideDebugConfigurations(undefined) as any[];
+      assert.strictEqual(configs.length, 1);
+      assert.strictEqual(configs[0].name, 'Debug MyApp (Debug)');
+    });
   });
 
   describe('CviResourceTrackerService Trace Channel Separation', () => {
