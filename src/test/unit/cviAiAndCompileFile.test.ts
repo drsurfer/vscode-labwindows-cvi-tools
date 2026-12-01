@@ -10,6 +10,8 @@ import { CviNinjaGenerator } from '../../services/cviNinjaGenerator';
 import { buildSanitizedToolchainInfo } from '../../utils/cviToolchainInfo';
 import { parseCviCliArgs, runCviCli } from '../../cli/cviCli';
 import { CviWorkspaceService } from '../../services/cviWorkspaceService';
+import { CviDiscreteBuildService } from '../../services/cviDiscreteBuildService';
+import { MockOutputChannel } from '../mockVscode';
 
 describe('Compile File, AI Toolchain Info & Standalone CLI Unit Tests', () => {
   test('buildSanitizedToolchainInfo includes project defines, configuration macros, and never exposes process.env secrets', () => {
@@ -233,6 +235,93 @@ describe('Compile File, AI Toolchain Info & Standalone CLI Unit Tests', () => {
     } finally {
       (vscode.workspace as any).onDidSaveTextDocument = origOnSave;
       (vscode.workspace as any).onDidChangeWorkspaceFolders = origOnFolders;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('CviDiscreteBuildService.compileFile emits concise single-file status messages on success and failure', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_single_msg_'));
+    const prjPath = path.join(tmpDir, 'MyApp.prj');
+    const cPath = path.join(tmpDir, 'controller_rsp.c');
+    const origWithProgress = (vscode.window as any).withProgress;
+    (vscode.window as any).withProgress = async (_opts: any, task: any) => await task({}, { onCancellationRequested: () => {} });
+
+    try {
+      fs.writeFileSync(
+        prjPath,
+        `[Project Header]\nVersion = 2000\n[File 0001]\nFile Type = "CSource"\nPath Rel Path = "controller_rsp.c"\n[Default Build Config Debug]\nTarget Name = "MyApp_debug.exe"\n[Default Build Config Debug64]\nTarget Name = "MyApp64_debug.exe"\n`,
+        'utf8'
+      );
+      fs.writeFileSync(cPath, 'void f(void) {}\n', 'utf8');
+
+      const parser = new CviParser();
+      const project = parser.parseProject(prjPath);
+      const ref = { index: 0, name: 'MyApp', relativePath: 'MyApp.prj', absolutePath: prjPath, exists: true };
+      const out = new MockOutputChannel('LabWindows/CVI') as any;
+      const trace = new MockOutputChannel('LabWindows/CVI Build Trace') as any;
+      const fakeWorkspaces: any = {
+        currentWorkspace: undefined,
+        activeProjectRef: ref,
+        getProject: () => project,
+        getBuildMode: () => 'debug64',
+        getWorkspaceDebugLevel: () => 2
+      };
+      const fakeInstallations: any = {
+        getActiveInstallation: () => ({
+          root: tmpDir,
+          version: '2020',
+          clangExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2020\\bin\\clang\\3.3\\clang.exe',
+          linkExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2020\\bin\\cvilink.exe',
+          rcExe: 'rc.exe',
+          profile: {
+            clangExeCandidates: ['bin\\clang\\3.3\\clang.exe'],
+            resourceCompilerCandidates: [],
+            linkerRelativePath: 'bin\\cvilink.exe',
+            defineCviValue: '2000',
+            sdkHeadersSubdir: '8.1'
+          }
+        }),
+        getKnownInstallations: () => []
+      };
+      const fakePrereq: any = { ensureNinja: async () => 'ninja.exe' };
+      const fakeDiagnostics: any = { set: () => {}, delete: () => {}, clear: () => {} };
+      const svc = new CviDiscreteBuildService(parser, fakeWorkspaces, fakeInstallations, {} as any, {} as any, fakePrereq, out, trace, fakeDiagnostics);
+      (svc as any).generator.generate = () => {};
+
+      // Case 1: success
+      (svc as any).runSimpleTool = async () => ({ exitCode: 0, stdout: '', stderr: '' });
+      (svc as any).runNinja = async (_exe: string, _args: string[], _cwd: string, _lbl: string, onLine?: (l: string) => void) => {
+        // Simulate Ninja emitting the CC progress line which single-file compile should filter cleanly
+        const formattedCc = ' controller_rsp.c';
+        if (onLine) onLine(formattedCc);
+        return { success: true, stdout: '[1/1] CC controller_rsp.c\n', stderr: '', diagnostics: [] };
+      };
+      const okRes = await svc.compileFile(cPath, ref, { silent: true });
+      assert.strictEqual(okRes.success, true);
+      assert.deepStrictEqual(okRes.output.split('\n'), ['Compiling controller_rsp.c', 'Compilation ended successfully']);
+
+      // Case 2: failure with compiler error
+      (svc as any).runNinja = async (_exe: string, _args: string[], _cwd: string, _lbl: string, onLine?: (l: string) => void) => {
+        if (onLine) {
+          onLine(' controller_rsp.c');
+          onLine('  controller_rsp.c:12:5: error: undeclared identifier');
+        }
+        return {
+          success: false,
+          stdout: '',
+          stderr: 'controller_rsp.c:12:5: error: undeclared identifier',
+          diagnostics: [{ severity: 'error', file: cPath, line: 12, column: 5, message: 'undeclared identifier' }]
+        };
+      };
+      const errRes = await svc.compileFile(cPath, ref, { silent: true });
+      assert.strictEqual(errRes.success, false);
+      assert.deepStrictEqual(errRes.output.split('\n'), [
+        'Compiling controller_rsp.c',
+        '  controller_rsp.c:12:5: error: undeclared identifier',
+        'Compilation failed'
+      ]);
+    } finally {
+      (vscode.window as any).withProgress = origWithProgress;
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

@@ -211,6 +211,12 @@ export class CviDebugLauncherService {
 
     const toolchainDataDir = path.win32.join(path.win32.dirname(gdbPath), 'share', 'gdb');
     const hasDataDir = fs.existsSync(toolchainDataDir);
+    // Load all DWARF CUs eagerly so indirect function-pointer calls across CUs (e.g. struct vtables)
+    // always resolve callee line tables during F11 Step Into (CVI omits CU high_pc/ranges metadata).
+    const miDebuggerArgs = [
+      ...(hasDataDir ? [`--data-directory="${toolchainDataDir}"`] : []),
+      '--readnow'
+    ].join(' ');
 
     const debugConfig: vscode.DebugConfiguration = {
       name: `CVI Debug (GDB): ${ref.name}`,
@@ -230,7 +236,7 @@ export class CviDebugLauncherService {
       externalConsole: true,
       MIMode: 'gdb',
       miDebuggerPath: gdbPath,
-      ...(hasDataDir ? { miDebuggerArgs: `--data-directory="${toolchainDataDir}"` } : {}),
+      miDebuggerArgs,
       unknownBreakpointHandling: 'stop',
       logging: {
         programOutput: true,

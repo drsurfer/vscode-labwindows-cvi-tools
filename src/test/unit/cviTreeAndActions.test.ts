@@ -188,4 +188,83 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
 
     view.dispose();
   });
+
+  test('QuickActionsView places Compile <file.c> before Build and disables it when no .c file is active', () => {
+    const origEditor = (vscode.window as any).activeTextEditor;
+    const origOnChange = (vscode.window as any).onDidChangeActiveTextEditor;
+    const emitter = new vscode.EventEmitter<any>();
+    (vscode.window as any).onDidChangeActiveTextEditor = emitter.event;
+    (vscode.window as any).activeTextEditor = undefined;
+
+    const ws: CviWorkspace = {
+      name: 'SingleWorkspace',
+      path: 'C:\\test\\single.cws',
+      activeProjectIndex: 0,
+      projects: [{ index: 0, name: 'OnlyProject', relativePath: 'OnlyProject.prj', absolutePath: 'C:\\test\\OnlyProject.prj', exists: true }]
+    };
+    const mockWorkspaces: any = {
+      currentWorkspace: ws,
+      activeProjectRef: ws.projects[0],
+      getProject: () => ({ name: 'OnlyProject', path: 'C:\\test\\OnlyProject.prj', targetType: 'Executable', folders: [], files: [] }),
+      onDidChange: () => ({ dispose: () => {} })
+    };
+    const mockBuilds: any = {
+      buildMode: 'debug64',
+      isBuilding: false,
+      onDidChangeBuilding: () => ({ dispose: () => {} })
+    };
+    const mockProjectSettings: any = {
+      getSettings: () => ({
+        preBuildActions: [],
+        customBuildActions: [],
+        postBuildActions: [],
+        dependencies: [],
+        run: { arguments: '', workingDirectory: '', environmentOptions: '', externalProcessPath: '' }
+      })
+    };
+
+    try {
+      const view = new QuickActionsView(mockWorkspaces, mockBuilds, mockProjectSettings);
+      let refreshCount = 0;
+      const disp = view.onDidChangeTreeData(() => { refreshCount++; });
+
+      // 1. No active editor -> disabled before Build
+      let buildChildren = view.getChildren(view.getChildren()[0]);
+      let compileIdx = buildChildren.findIndex((c) => c.label === 'Compile active file');
+      let buildIdx = buildChildren.findIndex((c) => c.label === 'Build');
+      assert.ok(compileIdx >= 0 && buildIdx > compileIdx, 'Compile item must appear immediately before Build');
+      assert.strictEqual(buildChildren[compileIdx].icon, 'lock');
+      assert.strictEqual(buildChildren[compileIdx].command, undefined);
+
+      // 2. Active .h file -> still disabled
+      (vscode.window as any).activeTextEditor = { document: { uri: { scheme: 'file', fsPath: 'C:\\test\\hdr.h' }, fileName: 'C:\\test\\hdr.h' } };
+      emitter.fire((vscode.window as any).activeTextEditor);
+      assert.strictEqual(refreshCount, 1);
+      buildChildren = view.getChildren(view.getChildren()[0]);
+      compileIdx = buildChildren.findIndex((c) => c.label === 'Compile active file');
+      assert.ok(compileIdx >= 0);
+      assert.strictEqual(buildChildren[compileIdx].icon, 'lock');
+      assert.strictEqual(buildChildren[compileIdx].command, undefined);
+
+      // 3. Active .c file -> enabled with explicit "Compile controller_rsp.c" label before Build
+      (vscode.window as any).activeTextEditor = {
+        document: { uri: { scheme: 'file', fsPath: 'C:\\test\\controller_rsp.c' }, fileName: 'C:\\test\\controller_rsp.c' }
+      };
+      emitter.fire((vscode.window as any).activeTextEditor);
+      assert.strictEqual(refreshCount, 2);
+      buildChildren = view.getChildren(view.getChildren()[0]);
+      compileIdx = buildChildren.findIndex((c) => c.label === 'Compile controller_rsp.c');
+      buildIdx = buildChildren.findIndex((c) => c.label === 'Build');
+      assert.ok(compileIdx >= 0 && buildIdx > compileIdx, 'Explicit Compile <file.c> node must appear before Build');
+      assert.strictEqual(buildChildren[compileIdx].icon, 'file-binary');
+      assert.strictEqual(buildChildren[compileIdx].command?.command, 'labwindowsCvi.compileFile');
+
+      disp.dispose();
+      view.dispose();
+      emitter.dispose();
+    } finally {
+      (vscode.window as any).activeTextEditor = origEditor;
+      (vscode.window as any).onDidChangeActiveTextEditor = origOnChange;
+    }
+  });
 });

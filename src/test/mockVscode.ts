@@ -104,7 +104,32 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
     ThemeColor: class MockThemeColor {
       constructor(public id: string) {}
     },
+    ProgressLocation: {
+      SourceControl: 1,
+      Window: 10,
+      Notification: 15
+    },
+    Uri: {
+      file: (fsPath: string) => ({ scheme: 'file', fsPath, path: fsPath.replace(/\\/g, '/'), toString: () => `file://${fsPath}` })
+    },
+    Position: class MockPosition {
+      constructor(public line: number, public character: number) {}
+    },
+    Range: class MockRange {
+      constructor(public startLine: number, public startCharacter: number, public endLine: number, public endCharacter: number) {}
+    },
+    Diagnostic: class MockDiagnostic {
+      constructor(public range: any, public message: string, public severity?: number) {}
+    },
+    DiagnosticSeverity: {
+      Error: 0,
+      Warning: 1,
+      Information: 2,
+      Hint: 3
+    },
     window: {
+      activeTextEditor: undefined as any,
+      onDidChangeActiveTextEditor: () => new MockDisposable(),
       createOutputChannel: (name: string) => {
         const ch = new MockOutputChannel(name);
         outputChannels.set(name, ch);

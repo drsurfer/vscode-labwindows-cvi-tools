@@ -1,3 +1,4 @@
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviBuildMode, modeDescription } from '../model/types';
 import { CviBuildService } from '../services/cviBuildService';
@@ -44,6 +45,9 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
     this.disposables.push(this.builds.onDidChangeBuilding(() => this.update()));
     this.disposables.push(vscode.debug.onDidStartDebugSession(() => this.update()));
     this.disposables.push(vscode.debug.onDidTerminateDebugSession(() => this.update()));
+    if (vscode.window.onDidChangeActiveTextEditor) {
+      this.disposables.push(vscode.window.onDidChangeActiveTextEditor(() => this.update()));
+    }
     this.disposables.push(vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('labwindowsCvi.buildMode') || e.affectsConfiguration('labwindowsCvi.customBuildConfiguration')) {
         this.update();
@@ -142,14 +146,36 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
             tooltip: 'Build, rebuild, or clean active project only (ignoring dependencies)'
           };
 
+      const activeDoc = vscode.window.activeTextEditor?.document;
+      const activeFilePath = activeDoc?.uri?.scheme === 'file' ? (activeDoc.fileName || activeDoc.uri.fsPath) : undefined;
+      const activeCFileName = activeFilePath && path.win32.extname(activeFilePath).toLowerCase() === '.c'
+        ? path.win32.basename(activeFilePath)
+        : undefined;
+      const compileFileNode: QuickActionNode = activeCFileName
+        ? buildAction(
+            `Compile ${activeCFileName}`,
+            'labwindowsCvi.compileFile',
+            this.builds.isBuilding ? 'sync~spin' : 'file-binary',
+            this.builds.isBuilding ? 'compiling…' : undefined,
+            `Compile ${activeCFileName} (Ctrl+F7)`
+          )
+        : {
+            label: 'Compile active file',
+            description: '(No active .c file)',
+            icon: 'lock',
+            collapsibleState: vscode.TreeItemCollapsibleState.None,
+            contextValue: 'cviQuickActionDisabled',
+            tooltip: 'Open or focus a C source file (.c) to compile'
+          };
+
       return [
         action('Configuration', 'labwindowsCvi.selectBuildMode', 'settings-gear', configLabel, 'Click to switch configuration (Debug, Release, x64, custom)'),
         action('Target type', 'labwindowsCvi.selectTargetType', 'symbol-enum', summary.targetType, 'Click to switch CVI target type (Executable, DLL, Static Library)'),
         action('Build options…', 'labwindowsCvi.editBuildOptions', 'tools', undefined, 'Click to configure compiler flags, warnings, defines, and stack sizes'),
         action('Target Settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, DLL exports, icons, manifests, version info'),
+        compileFileNode,
         buildAction('Build', 'labwindowsCvi.build', this.builds.isBuilding ? 'sync~spin' : 'zap', this.builds.isBuilding ? 'building…' : undefined, 'Build active project respecting dependency graph'),
         buildAction('Rebuild', 'labwindowsCvi.rebuild', 'sync', undefined, 'Clean and rebuild active project respecting dependency graph'),
-        buildAction('Compile active file', 'labwindowsCvi.compileFile', 'file-binary', undefined, 'Compile only the currently active C source file (Ctrl+F7)'),
         buildAction('Clean', 'labwindowsCvi.clean', 'trash', undefined, 'Clean active project and its dependencies'),
         projectOnlyNode,
         action('Cancel build', 'labwindowsCvi.cancelBuild', 'stop-circle', this.builds.isBuilding ? '(Running)' : undefined, 'Cancel currently running build task/process'),

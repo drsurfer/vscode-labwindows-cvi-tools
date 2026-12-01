@@ -10,6 +10,7 @@ import { resolveBuildConfigFlags } from '../../model/cviBuildOptionsModel';
 import { CviResourceTrackerService } from '../../services/cviResourceTrackerService';
 import { CviBuildService, guardBuildWhileDebugging } from '../../services/cviBuildService';
 import { CviDiscreteBuildService } from '../../services/cviDiscreteBuildService';
+import { CviDebugLauncherService } from '../../services/cviDebugLauncherService';
 import { CviParser } from '../../model/cviParser';
 import { MockOutputChannel } from '../mockVscode';
 
@@ -343,6 +344,63 @@ describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
       assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'debug', 'fastrelease64'), { isDebug: false, is64: true });
       assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'release64', 'DevDebug32'), { isDebug: true, is64: false });
       assert.deepStrictEqual(resolveBuildConfigFlags(prjPath, 'debug64', 'NonExistent'), { isDebug: true, is64: true });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('CviDebugLauncherService passes --readnow in miDebuggerArgs so GDB indexes all DWARF CUs for indirect F11 stepping', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-gdb-readnow-'));
+    const prjPath = path.join(tmpDir, 'App.prj');
+    const exePath = path.join(tmpDir, 'App64_debug.exe');
+    const gdbBinDir = path.join(tmpDir, 'toolchain');
+    const gdbDataDir = path.join(gdbBinDir, 'share', 'gdb');
+    const gdbExe = path.join(gdbBinDir, 'gdb.exe');
+    fs.mkdirSync(gdbDataDir, { recursive: true });
+    fs.writeFileSync(gdbExe, '', 'utf8');
+    fs.writeFileSync(exePath, '', 'utf8');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Create Executable]',
+        'Executable File_Debug64 Is Rel = True',
+        'Executable File_Debug64 Rel Path = "App64_debug.exe"',
+        '[Default Build Config Debug64]',
+        'Target Name = "App64_debug.exe"',
+        'Debugging Level = "Extended"'
+      ].join('\n'),
+      'utf8'
+    );
+
+    try {
+      const parser = new CviParser();
+      const ref = { index: 0, name: 'App', relativePath: 'App.prj', absolutePath: prjPath, exists: true };
+      const fakeWs: any = { currentWorkspace: undefined, activeProjectRef: ref, getProject: () => parser.parseProject(prjPath) };
+      const fakeSettings: any = {
+        getSettings: () => ({ run: { arguments: '', workingDirectory: '', environmentOptions: '', externalProcessPath: '' } }),
+        parseEnvironment: () => ({}),
+        parseArguments: () => []
+      };
+      const fakeGdb: any = {
+        extensionPath: tmpDir,
+        ensureGdb: async () => gdbExe,
+        findMainReturnAddresses: async () => [],
+        enableDwarfSymbols: async () => true
+      };
+      const fakeBuildHost: any = {
+        buildMode: 'debug64',
+        build: async () => true,
+        resolveProjectEffectiveBuildConfig: () => ({ mode: 'debug64', displayLabel: 'Debug64' })
+      };
+      const out = new MockOutputChannel('CVI') as any;
+      const launcher = new CviDebugLauncherService(parser, fakeWs, fakeSettings, fakeGdb, fakeBuildHost, out, out);
+      const cfg = await launcher.prepareDebugConfiguration(ref);
+      assert.ok(cfg, 'prepareDebugConfiguration must return a config');
+      assert.ok(String(cfg.miDebuggerArgs).includes('--readnow'), `miDebuggerArgs must include --readnow, got: ${cfg.miDebuggerArgs}`);
+      assert.ok(String(cfg.miDebuggerArgs).includes(`--data-directory="${gdbDataDir}"`), 'miDebuggerArgs must preserve bundled data-directory');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

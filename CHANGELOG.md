@@ -2,6 +2,17 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.65] - 2026-12-01
+
+### Fixed & Improved
+- **Concise Single-File Compile Output (`CviDiscreteBuildService`)**:
+  - Single-file compilation now prints `Compiling <file.c>`, any compiler warnings/errors, and finishes cleanly with `Compilation ended successfully` or `Compilation failed` (replacing project-level `Build Status (...)` and `Build complete.` summaries).
+- **Dynamic Actions Panel Single-File Item (`QuickActionsView`)**:
+  - Moved the single-file compile item **immediately before `Build`** under the `Build` category.
+  - Refreshes automatically on active editor changes (`onDidChangeActiveTextEditor`): displays **`Compile <filename.c>`** when a `.c` file is active, and disables itself (`lock` icon, non-clickable) with `(No active .c file)` when no `.c` editor is focused.
+- **`F11` (Step Into) on Indirect Function Pointer Calls (`CviDebugLauncherService`)**:
+  - Added `--readnow` to `miDebuggerArgs` when launching native GDB sessions so GDB eagerly loads all DWARF compilation units and line tables (works around `cvilink.exe` omitting `DW_AT_high_pc`/`DW_AT_ranges` on `DW_TAG_compile_unit`), ensuring `F11` enters struct function-pointer calls (such as `oEng.StepperEnableSet(...)`) and cross-CU static library routines reliably.
+
 ## [0.0.64] - 2026-12-01
 
 ### Added & Improved

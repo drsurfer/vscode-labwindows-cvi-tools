@@ -475,7 +475,7 @@ export class CviDiscreteBuildService {
             this.output.show(true);
           }
 
-          emitMain(`Build Status (${path.basename(ref.absolutePath)} - ${resolvedCfg.shortLabel})`);
+          emitMain(`Compiling ${baseName}`);
           this.traceOutput.appendLine(`--- Compile File (Ninja): ${filePath} ---`);
           this.traceOutput.appendLine(`  Project : ${ref.absolutePath}`);
           this.traceOutput.appendLine(`  Config  : ${resolvedCfg.displayLabel}`);
@@ -522,9 +522,12 @@ export class CviDiscreteBuildService {
 
           if (isListedInNinja) {
             await this.runSimpleTool(ninjaExe, ['-t', 'clean', objTargetPath], outputDir);
-            runResult = await this.runNinja(ninjaExe, ['-j', '1', objTargetPath], outputDir, `Compile ${baseName}`, emitMain);
+            runResult = await this.runNinja(ninjaExe, ['-j', '1', objTargetPath], outputDir, `Compile ${baseName}`, (line) => {
+              if (line.trim() !== baseName) {
+                emitMain(line);
+              }
+            });
           } else {
-            emitMain(` ${baseName}`);
             const directCmd = this.generator.buildSingleFileClangCommand(filePath, objTargetPath, genOpts);
             this.traceOutput.appendLine(`  [Direct Clang Fallback] "${directCmd.clangExe}" ${directCmd.args.join(' ')}`);
             const directOut = await this.runSimpleTool(directCmd.clangExe, directCmd.args, outputDir, {
@@ -549,7 +552,7 @@ export class CviDiscreteBuildService {
           }
 
           this.publishDiagnosticsForFile(filePath, runResult.diagnostics);
-          emitMain(`Build complete. ${runResult.success ? 1 : 0} succeeded, 0 up-to-date, ${runResult.success ? 0 : 1} failed`);
+          emitMain(runResult.success ? 'Compilation ended successfully' : 'Compilation failed');
 
           if (!silent) {
             if (runResult.success) {
