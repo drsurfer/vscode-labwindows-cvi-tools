@@ -149,6 +149,7 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
         action('Target Settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, DLL exports, icons, manifests, version info'),
         buildAction('Build', 'labwindowsCvi.build', this.builds.isBuilding ? 'sync~spin' : 'zap', this.builds.isBuilding ? 'building…' : undefined, 'Build active project respecting dependency graph'),
         buildAction('Rebuild', 'labwindowsCvi.rebuild', 'sync', undefined, 'Clean and rebuild active project respecting dependency graph'),
+        buildAction('Compile active file', 'labwindowsCvi.compileFile', 'file-binary', undefined, 'Compile only the currently active C source file (Ctrl+F7)'),
         buildAction('Clean', 'labwindowsCvi.clean', 'trash', undefined, 'Clean active project and its dependencies'),
         projectOnlyNode,
         action('Cancel build', 'labwindowsCvi.cancelBuild', 'stop-circle', this.builds.isBuilding ? '(Running)' : undefined, 'Cancel currently running build task/process'),

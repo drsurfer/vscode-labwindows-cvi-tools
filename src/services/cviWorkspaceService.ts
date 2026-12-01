@@ -176,6 +176,110 @@ export class CviWorkspaceService implements vscode.Disposable {
     }
   }
 
+  /**
+   * Resolves a workspace-relative or absolute path using the active CVI workspace directory or VS Code folders.
+   */
+  resolveInputPath(inputPath: string): string {
+    const trimmed = inputPath.trim();
+    if (!trimmed) {
+      return '';
+    }
+    if (path.isAbsolute(trimmed)) {
+      return path.normalize(trimmed);
+    }
+    const candidates: string[] = [];
+    if (this.workspace?.path) {
+      candidates.push(path.dirname(this.workspace.path));
+    }
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      candidates.push(folder.uri.fsPath);
+    }
+    if (this.activeProjectRef?.exists) {
+      candidates.push(path.dirname(this.activeProjectRef.absolutePath));
+    }
+    for (const baseDir of candidates) {
+      const resolved = path.resolve(baseDir, trimmed);
+      if (fs.existsSync(resolved)) {
+        return resolved;
+      }
+    }
+    return candidates[0] ? path.resolve(candidates[0], trimmed) : path.resolve(trimmed);
+  }
+
+  /**
+   * Finds the `.prj` project reference inside the active workspace matching a path, relative path, or project name.
+   */
+  resolveProjectRef(identifier?: string): CviWorkspaceProjectRef | undefined {
+    const raw = identifier?.trim();
+    if (!raw) {
+      return this.activeProjectRef;
+    }
+    const projects = this.workspace?.projects ?? [];
+    const resolvedPath = this.resolveInputPath(raw).toLowerCase();
+    const byPath = projects.find((p) => path.normalize(p.absolutePath).toLowerCase() === resolvedPath);
+    if (byPath) {
+      return byPath;
+    }
+    const lowerRaw = raw.toLowerCase().replace(/\.prj$/i, '');
+    const byName = projects.find(
+      (p) => p.name.toLowerCase() === lowerRaw || path.basename(p.absolutePath).toLowerCase() === raw.toLowerCase()
+    );
+    if (byName) {
+      return byName;
+    }
+    if (fs.existsSync(resolvedPath) && path.extname(resolvedPath).toLowerCase() === '.prj') {
+      return {
+        index: 0,
+        name: path.basename(resolvedPath, path.extname(resolvedPath)),
+        relativePath: path.basename(resolvedPath),
+        absolutePath: this.resolveInputPath(raw),
+        exists: true
+      };
+    }
+    return undefined;
+  }
+
+  /**
+   * Finds the project in the active workspace that contains `filePath` (preferring non-excluded entries and active project on tie).
+   */
+  findProjectOwningFile(filePath: string): CviWorkspaceProjectRef | undefined {
+    const projects = this.workspace?.projects ?? [];
+    if (projects.length === 0) {
+      return undefined;
+    }
+    const normTarget = path.normalize(this.resolveInputPath(filePath)).toLowerCase();
+    const ordered = [...projects].sort((a, b) => {
+      const aActive = this.activeProjectRef?.absolutePath.toLowerCase() === a.absolutePath.toLowerCase() ? 0 : 1;
+      const bActive = this.activeProjectRef?.absolutePath.toLowerCase() === b.absolutePath.toLowerCase() ? 0 : 1;
+      return aActive - bActive;
+    });
+    for (const ref of ordered) {
+      if (!ref.exists) continue;
+      const prj = this.getProject(ref);
+      if (!prj) continue;
+      if (prj.files.some((f) => !f.excluded && path.normalize(f.absolutePath).toLowerCase() === normTarget)) {
+        return ref;
+      }
+    }
+    for (const ref of ordered) {
+      if (!ref.exists) continue;
+      const prj = this.getProject(ref);
+      if (!prj) continue;
+      if (prj.files.some((f) => path.normalize(f.absolutePath).toLowerCase() === normTarget)) {
+        return ref;
+      }
+    }
+    // Fallback: match by containing project directory (longest prefix)
+    const dirMatches = ordered
+      .filter((ref) => ref.exists)
+      .filter((ref) => {
+        const dir = path.normalize(path.dirname(ref.absolutePath)).toLowerCase() + path.sep;
+        return normTarget.startsWith(dir);
+      })
+      .sort((a, b) => b.absolutePath.length - a.absolutePath.length);
+    return dirMatches[0] ?? this.activeProjectRef;
+  }
+
   async restoreOrAutoLoad(): Promise<void> {
     const configuredWorkspaceFile = this.resolveConfiguredWorkspaceFile();
     if (configuredWorkspaceFile && fs.existsSync(configuredWorkspaceFile)) {

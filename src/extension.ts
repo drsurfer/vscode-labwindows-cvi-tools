@@ -33,6 +33,8 @@ import { CviCpuStripchartPanel } from './views/cviCpuStripchartPanel';
 import { CviConfigurationService } from './services/cviConfigurationService';
 import { CviPrerequisitesService } from './services/cviPrerequisitesService';
 import { CviDiscreteBuildService } from './services/cviDiscreteBuildService';
+import { CviTaskProvider } from './services/cviTaskProvider';
+import { registerCviLanguageModelTools } from './services/cviLanguageModelTools';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const output = vscode.window.createOutputChannel('LabWindows/CVI');
@@ -549,7 +551,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
       }
     }),
-    register('labwindowsCvi.compileFile', (node?: FileNode) => node ? builds.compileFile(node.file.absolutePath, node.ref) : undefined),
+    register('labwindowsCvi.compileFile', async (nodeOrUri?: FileNode | vscode.Uri) => {
+      if (nodeOrUri && typeof nodeOrUri === 'object' && 'file' in nodeOrUri && nodeOrUri.file) {
+        return await builds.compileFile(nodeOrUri.file.absolutePath, nodeOrUri.ref);
+      }
+      const editor = vscode.window.activeTextEditor;
+      const targetPath = nodeOrUri instanceof vscode.Uri
+        ? nodeOrUri.fsPath
+        : editor?.document.uri.scheme === 'file'
+          ? editor.document.uri.fsPath
+          : undefined;
+      if (!targetPath) {
+        vscode.window.showInformationMessage('Open or select a C source file (.c) to compile.');
+        return false;
+      }
+      const openDoc = vscode.workspace.textDocuments.find(
+        (d) => d.uri.scheme === 'file' && path.normalize(d.uri.fsPath).toLowerCase() === path.normalize(targetPath).toLowerCase()
+      );
+      if (openDoc?.isDirty) {
+        await openDoc.save();
+      }
+      const owningRef = workspaces.findProjectOwningFile(targetPath) ?? workspaces.activeProjectRef;
+      return await builds.compileFile(targetPath, owningRef);
+    }),
     register('labwindowsCvi.generatePrototypes', (node?: FileNode) => node ? workspaces.generatePrototypes(node.ref, node.file) : undefined),
     register('labwindowsCvi.prepareDllImportLibraryGeneration', (node?: FileNode) => node ? builds.prepareDllImportLibraryGeneration(node.file.absolutePath) : undefined),
     register('labwindowsCvi.refreshFileSymbols', () => fileSymbolsProvider.refresh()),
@@ -703,8 +727,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   const debugConfigProvider = new CviDebugConfigurationProvider(workspaces, builds);
+  const taskProvider = new CviTaskProvider(workspaces, builds);
+  const lmToolDisposables = registerCviLanguageModelTools(context, workspaces, builds);
+
+  const cliDir = path.join(context.extensionPath, 'bin', 'cli');
+  if (fs.existsSync(cliDir)) {
+    context.environmentVariableCollection.prepend('PATH', cliDir + path.delimiter);
+    if (path.basename(process.execPath).toLowerCase().includes('code')) {
+      context.environmentVariableCollection.replace('CVI_TOOLS_ELECTRON_EXE', process.execPath);
+    }
+  }
+
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider('cvi', debugConfigProvider, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
+    vscode.tasks.registerTaskProvider(CviTaskProvider.taskType, taskProvider),
+    ...lmToolDisposables,
     resourceTracker,
     resourceTreeView,
     threadTracker,

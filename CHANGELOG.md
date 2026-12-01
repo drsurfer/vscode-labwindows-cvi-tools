@@ -2,6 +2,19 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.64] - 2026-12-01
+
+### Added & Improved
+- **Full "Compile File" Support (`Ctrl+F7`, Ninja & Legacy)**:
+  - Exposed `LabWindows/CVI: Compile File` in the Command Palette, active `.c` editor title toolbar (`$(file-binary)`), editor context menu, and the **Actions** panel (`Compile active file`).
+  - Automatically saves unsaved edits and resolves the exact owning `.prj` in multi-project `.cws` workspaces (`CviWorkspaceService.findProjectOwningFile`).
+  - Added single-file compilation in `CviDiscreteBuildService` (Ninja engine): forces single `.obj` compilation via `ninja -t clean` + `ninja -j 1` for project sources or `CviNinjaGenerator.buildSingleFileClangCommand()` for ad-hoc `.c` files, applying all project `/D` defines, configuration macros (`x86`/`x64`, `Debug`/`Release`), and include paths while updating the Problems panel cleanly.
+- **GitHub Copilot Language Model Tools (`cvi_compile_file`, `cvi_build_project`, `cvi_get_toolchain_info`)**:
+  - Declared `contributes.languageModelTools` in `package.json` and registered native tools via `vscode.lm.registerTool` returning structured JSON (`success`, `exitCode`, `output`, `diagnostics` with file/line/column/message) with workspace-relative paths and zero `process.env` / secret exposure.
+- **VS Code Task Provider (`cvi`) & Standalone PowerShell CLI (`cvi-build`)**:
+  - Added `CviTaskProvider` (`Compile Active File`, `Build Active Project`, `Rebuild Active Project`) with `$gcc` problem matcher.
+  - Added pure-Node CLI (`out/cli/cviCli.js` + `bin/cli/cvi-build.cmd`, exposed in VS Code integrated terminals via `environmentVariableCollection`) supporting `cvi-build toolchain`, `cvi-build compile`, and `cvi-build build` (`--project`, `--config`, `--rebuild`, `--json`), backed by extracted pure-Node discovery modules (`cviInstallationDiscovery.ts`, `cviToolchainInfo.ts`).
+
 ## [0.0.63] - 2026-12-01
 
 ### Improved

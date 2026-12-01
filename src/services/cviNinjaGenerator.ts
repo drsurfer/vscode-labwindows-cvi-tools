@@ -4,7 +4,7 @@ import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } fro
 import { CviBuildOptions, CviParser } from '../model/cviParser';
 import { CviNativeTargetSettings } from '../model/cviTargetSettings';
 import { resolveCviVersionProfile } from '../model/cviVersionProfile';
-import { hasFullDevelopmentSystemLicense } from './cviInstallationService';
+import { hasFullDevelopmentSystemLicense } from '../utils/cviInstallationDiscovery';
 
 export interface NinjaGenerationOptions {
   projectRef: CviWorkspaceProjectRef;
@@ -1045,6 +1045,60 @@ export class CviNinjaGenerator {
     lines.push('');
 
     this.writeFileIfChanged(ninjaFile, lines.join('\n'));
+  }
+
+  /**
+   * Builds an exact direct `clang.exe -cc1` invocation for compiling a single `.c` file
+   * with all project `/D` defines, predefined configuration macros, and include paths
+   * (used when compiling an ad-hoc `.c` file not listed in `.prj` `CSource` targets).
+   */
+  public buildSingleFileClangCommand(
+    filePath: string,
+    objOutPath: string,
+    options: NinjaGenerationOptions
+  ): { clangExe: string; args: string[] } {
+    const { installation, effectiveConfig, project, outputDir } = options;
+    const is64 = effectiveConfig.is64Bit;
+    const isDebug = !effectiveConfig.isRelease;
+    const clangExe = installation.clangExe ?? path.join(installation.root, 'bin', 'clang', '3.3', 'clang.exe');
+    const versionProfile = resolveCviVersionProfile({
+      installation,
+      formatVersion: project.formatVersion,
+      cviDir: project.cviDir
+    }).profile;
+
+    const compileVersionFlags = [
+      versionProfile.supportsEncodingFlag ? '-cvi-file-encoding=ansi' : undefined,
+      versionProfile.supportsDecoratePathNames ? '-fcvi-decorate-path-names' : undefined
+    ].filter((flag): flag is string => Boolean(flag));
+
+    const predefinedFlags = this.generatePredefinedMacros(options).map((f) => f.replace(/\$\$/g, '$'));
+    const projectIncludes = dedupeCompilerOptions(
+      (project.includePaths || []).map((inc) => `-I "${inc.replace(/\\/g, '/')}"`)
+    );
+    const singleFileRspPath = path.join(outputDir, 'CC_single_file_defines.txt');
+    this.writeFileIfChanged(singleFileRspPath, [...projectIncludes, ...predefinedFlags].join(' ') + '\n');
+
+    return {
+      clangExe,
+      args: [
+        '-cc1',
+        '-nostdsysteminc',
+        '-fno-builtin-include-notes',
+        '-emit-obj',
+        ...compileVersionFlags,
+        '-target-cpu',
+        is64 ? 'x86-64' : 'i386',
+        ...(isDebug ? ['-g'] : []),
+        '-std=c99',
+        '@CC_no_dep_options.txt',
+        '@CC_options.txt',
+        `@CC_single_file_defines.txt`,
+        '-o',
+        objOutPath,
+        filePath
+      ]
+    };
   }
 
   /**

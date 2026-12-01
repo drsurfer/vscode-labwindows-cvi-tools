@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as vscode from 'vscode';
 
 export function quote(value: string): string {
   return `"${value.replace(/"/g, '\\"')}"`;
@@ -109,8 +108,14 @@ const CP1252_EXTRA_ENCODE: Record<number, number> = Object.fromEntries(
 );
 
 export function getConfiguredCviEncoding(): 'windows1252' | 'utf8' {
-  const value = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('fileEncoding', 'windows1252');
-  return value === 'utf8' ? 'utf8' : 'windows1252';
+  try {
+    // Lazy lookup so standalone pure-Node CLI (out/cli/cviCli.js) runs without VS Code host
+    const vscodeApi = require('vscode');
+    const value = vscodeApi?.workspace?.getConfiguration?.('labwindowsCvi')?.get('fileEncoding', 'windows1252');
+    return value === 'utf8' ? 'utf8' : 'windows1252';
+  } catch {
+    return 'windows1252';
+  }
 }
 
 export function decodeWindows1252(buffer: Buffer): string {

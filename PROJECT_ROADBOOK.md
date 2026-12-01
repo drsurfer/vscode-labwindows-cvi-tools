@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.63` (December 2026)  
+> **Current Version:** `0.0.64` (December 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.

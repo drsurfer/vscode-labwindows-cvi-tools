@@ -11,7 +11,9 @@ import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviGdbDebugService } from './cviGdbDebugService';
-import { CviDiscreteBuildService } from './cviDiscreteBuildService';
+import { CviDiscreteBuildService, CviBuildExecutionResult, CviDiagnosticInfo } from './cviDiscreteBuildService';
+import { buildSanitizedToolchainInfo, SanitizedToolchainInfo } from '../utils/cviToolchainInfo';
+import { resolveBundledToolchainBinary } from '../utils/cviInstallationDiscovery';
 import { CviBuildStepService } from './cviBuildStepService';
 import { CviDebugLauncherService } from './cviDebugLauncherService';
 import { getDefaultMacroContext } from './cviMacroService';
@@ -853,33 +855,118 @@ export class CviBuildService {
     }
   }
 
-  async compileFile(filePath: string, projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
-    if (guardBuildWhileDebugging('compile file', this.output)) {
-      return false;
+  async buildStructured(
+    rebuild = false,
+    projectRef?: CviWorkspaceProjectRef,
+    singleProjectOnly = false,
+    options?: { silent?: boolean; configOverride?: string }
+  ): Promise<CviBuildExecutionResult> {
+    if (this.buildEngine === 'ninja' && this.discreteBuilds) {
+      return await this.discreteBuilds.buildStructured(rebuild, projectRef, singleProjectOnly, options);
     }
     const ref = projectRef ?? this.workspaces.activeProjectRef;
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const effectiveConfig = options?.configOverride?.trim() || formatConfigurationLabel(this.buildMode, customConfig);
+    const success = await this.build(rebuild, ref, singleProjectOnly);
+    const report = this.currentReport;
+    const diags: CviDiagnosticInfo[] = report
+      ? [...report.errors, ...report.warnings, ...report.notes].map((d) => ({
+          severity: d.severity,
+          file: d.file,
+          line: d.line,
+          column: d.column,
+          message: d.message
+        }))
+      : [];
+    return {
+      success,
+      exitCode: success ? 0 : 1,
+      engine: 'legacy',
+      action: rebuild ? 'rebuild' : 'build',
+      projectPath: ref?.absolutePath ?? '',
+      configuration: effectiveConfig,
+      output: diags.map((d) => `${d.file ?? ''}${d.line ? `:${d.line}` : ''}: ${d.severity}: ${d.message}`).join('\n') || (success ? 'Success' : 'Failure'),
+      diagnostics: diags
+    };
+  }
+
+  async compileFile(filePath: string, projectRef?: CviWorkspaceProjectRef): Promise<boolean> {
+    const result = await this.compileFileStructured(filePath, projectRef);
+    return result.success;
+  }
+
+  async compileFileStructured(
+    filePath: string,
+    projectRef?: CviWorkspaceProjectRef,
+    options?: { silent?: boolean; configOverride?: string }
+  ): Promise<CviBuildExecutionResult> {
+    if (guardBuildWhileDebugging('compile file', this.output)) {
+      return {
+        success: false,
+        exitCode: 1,
+        engine: this.buildEngine === 'ninja' ? 'ninja' : 'legacy',
+        action: 'compileFile',
+        projectPath: projectRef?.absolutePath ?? this.workspaces.activeProjectRef?.absolutePath ?? '',
+        filePath,
+        configuration: options?.configOverride || this.buildMode,
+        output: 'Compile File blocked because a debug session is active. Stop debugging first.',
+        diagnostics: [{ severity: 'error', file: filePath, message: 'Compile File blocked because a debug session is active. Stop debugging first.' }]
+      };
+    }
+
+    const resolvedPath = this.workspaces.resolveInputPath?.(filePath) || filePath;
+    const ref = projectRef ?? this.workspaces.findProjectOwningFile?.(resolvedPath) ?? this.workspaces.activeProjectRef;
+
+    if (this.buildEngine === 'ninja' && this.discreteBuilds) {
+      return await this.discreteBuilds.compileFile(resolvedPath, ref, options);
+    }
+
+    const silent = Boolean(options?.silent);
+    const makeErrorResult = (message: string): CviBuildExecutionResult => ({
+      success: false,
+      exitCode: 1,
+      engine: 'legacy',
+      action: 'compileFile',
+      projectPath: ref?.absolutePath ?? '',
+      filePath: resolvedPath,
+      configuration: options?.configOverride || this.buildMode,
+      output: message,
+      diagnostics: [{ severity: 'error', file: resolvedPath, message }]
+    });
     if (!ref?.exists) {
-      vscode.window.showErrorMessage('No existing CVI project is available to provide compiler options.');
-      return false;
+      const msg = 'No existing CVI project is available to provide compiler options.';
+      if (!silent) {
+        vscode.window.showErrorMessage(msg);
+      }
+      return makeErrorResult(msg);
     }
     if (this._isBuilding) {
-      vscode.window.showWarningMessage('A LabWindows/CVI build is already in progress.');
-      return false;
+      const msg = 'A LabWindows/CVI build is already in progress.';
+      if (!silent) {
+        vscode.window.showWarningMessage(msg);
+      }
+      return makeErrorResult(msg);
     }
-    if (path.extname(filePath).toLowerCase() !== '.c') {
-      vscode.window.showErrorMessage('Compile File is available only for C source files.');
-      return false;
+    if (path.extname(resolvedPath).toLowerCase() !== '.c') {
+      const msg = 'Compile File is available only for C source files (.c).';
+      if (!silent) {
+        vscode.window.showErrorMessage(msg);
+      }
+      return makeErrorResult(msg);
     }
-    if (!fs.existsSync(filePath)) {
-      vscode.window.showErrorMessage(`Source file not found: ${filePath}`);
-      return false;
+    if (!fs.existsSync(resolvedPath)) {
+      const msg = `Source file not found: ${resolvedPath}`;
+      if (!silent) {
+        vscode.window.showErrorMessage(msg);
+      }
+      return makeErrorResult(msg);
     }
     const installation = await this.requireCompiler();
     if (!installation?.compileExe) {
-      return false;
+      return makeErrorResult('LabWindows/CVI compile.exe was not found.');
     }
 
-    const baseName = path.basename(filePath);
+    const baseName = path.basename(resolvedPath);
     this._isBuilding = true;
     this._buildingProject = ref.absolutePath;
     this._onDidChangeBuilding.fire({ isBuilding: true, projectPath: ref.absolutePath, label: `Compiling ${baseName}` });
@@ -888,31 +975,64 @@ export class CviBuildService {
     try {
       return await vscode.window.withProgress(
         {
-          location: vscode.ProgressLocation.Notification,
+          location: silent ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification,
           title: `LabWindows/CVI: Compiling ${baseName}...`,
           cancellable: false
         },
         async () => {
-          const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+          const customConfig = options?.configOverride?.trim() || vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
           const configLabel = formatConfigurationLabel(this.buildMode, customConfig);
-          const report = this.beginOutput(`Compile ${baseName}`, true, baseName, configLabel, 'Build Status');
+          const report = this.beginOutput(`Compile ${baseName}`, !silent, baseName, configLabel, 'Build Status');
           let success = false;
+          let resultDiagnostics: ParsedCviDiagnostic[] = [];
+          let combinedOutput = '';
           try {
             const { args: compilerArgs, effective } = this.compilerArgumentsForProject(ref, false, ref);
+            if (options?.configOverride?.trim()) {
+              const ov = options.configOverride.trim().toLowerCase();
+              if (ov === 'debug' || ov === 'release' || ov === 'debug64' || ov === 'release64') {
+                compilerArgs[0] = `-${ov}`;
+              } else {
+                const idx = compilerArgs.findIndex((a) => a.startsWith('-config='));
+                if (idx >= 0) {
+                  compilerArgs[idx] = `-config=${options.configOverride.trim()}`;
+                } else {
+                  compilerArgs.push(`-config=${options.configOverride.trim()}`);
+                }
+              }
+            }
             this.appendSection('SOURCE / TOOLCHAIN', this.traceOutput);
-            this.traceOutput.appendLine(`  Source    : ${filePath}`);
+            this.traceOutput.appendLine(`  Source    : ${resolvedPath}`);
             this.traceOutput.appendLine(`  Project   : ${ref.absolutePath}`);
             this.traceOutput.appendLine(`  Config    : ${effective.displayLabel}`);
             this.traceOutput.appendLine(`  Compiler  : ${installation.compileExe}`);
             this.traceOutput.appendLine('');
 
-            const args = [filePath, ref.absolutePath, ...compilerArgs];
+            const args = [resolvedPath, ref.absolutePath, ...compilerArgs];
             const result = await this.runCviCompile(installation.compileExe!, args, path.dirname(ref.absolutePath), `Compile ${baseName} (${effective.displayLabel})`);
             success = result.success;
-            if (success) {
+            resultDiagnostics = result.diagnostics;
+            combinedOutput = [result.logText, result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+            if (success && !silent) {
               vscode.window.showInformationMessage(`${baseName} compiled successfully.`);
             }
-            return success;
+            return {
+              success,
+              exitCode: result.code ?? (success ? 0 : 1),
+              engine: 'legacy',
+              action: 'compileFile',
+              projectPath: ref.absolutePath,
+              filePath: resolvedPath,
+              configuration: configLabel,
+              output: combinedOutput || (success ? `${baseName} compiled successfully.` : 'Compilation failed.'),
+              diagnostics: resultDiagnostics.map((d) => ({
+                severity: d.severity,
+                file: d.file,
+                line: d.line,
+                column: d.column,
+                message: d.message
+              }))
+            };
           } finally {
             this.finishOutput(report, success, success ? '' : `Compile ${baseName}`);
           }
@@ -924,6 +1044,44 @@ export class CviBuildService {
       void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isBuilding', false);
       this._onDidChangeBuilding.fire({ isBuilding: false });
     }
+  }
+
+  getSanitizedToolchainInfo(
+    projectRef?: CviWorkspaceProjectRef,
+    configOverride?: string,
+    extensionRoot?: string
+  ): SanitizedToolchainInfo {
+    const ws = this.workspaces.currentWorkspace;
+    const ref = projectRef ?? this.workspaces.activeProjectRef;
+    const installation = this.installations.getActiveInstallation(ws?.cviDir) ?? this.installations.getKnownInstallations(ws?.cviDir)[0];
+    const configuredCustom = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    const override = configOverride?.trim();
+
+    let mode: CviBuildMode = this.buildMode;
+    let custom = configuredCustom;
+    if (override) {
+      const lower = override.toLowerCase();
+      if (lower === 'debug' || lower === 'release' || lower === 'debug64' || lower === 'release64') {
+        mode = lower as CviBuildMode;
+        custom = '';
+      } else {
+        custom = override;
+      }
+    }
+
+    return buildSanitizedToolchainInfo({
+      parser: this.parser,
+      extensionRoot,
+      installation,
+      buildEngine: this.buildEngine === 'ninja' ? 'ninja' : 'legacy',
+      buildMode: mode,
+      customConfig: custom,
+      workspacePath: ws?.path,
+      activeProjectPath: this.workspaces.activeProjectRef?.absolutePath,
+      workspaceProjects: ws?.projects,
+      projectPath: ref?.absolutePath,
+      ninjaExe: extensionRoot ? resolveBundledToolchainBinary(extensionRoot, 'ninja.exe') : undefined
+    });
   }
 
   async run(projectRef?: CviWorkspaceProjectRef): Promise<void> {

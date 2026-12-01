@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.63",
+  "version": "0.0.64",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -304,7 +304,8 @@
       },
       {
         "command": "labwindowsCvi.compileFile",
-        "title": "Compile File"
+        "title": "Compile File",
+        "icon": "$(file-binary)"
       },
       {
         "command": "labwindowsCvi.saveFile",
@@ -1595,7 +1596,7 @@
         },
         {
           "command": "labwindowsCvi.compileFile",
-          "when": "false"
+          "when": "!inDebugMode"
         },
         {
           "command": "labwindowsCvi.saveFile",
@@ -1778,7 +1779,19 @@
           "when": "!inDebugMode"
         }
       ],
+      "editor/title": [
+        {
+          "command": "labwindowsCvi.compileFile",
+          "when": "(editorLangId == c || resourceExtname == .c) && !inDebugMode",
+          "group": "navigation@2"
+        }
+      ],
       "editor/context": [
+        {
+          "command": "labwindowsCvi.compileFile",
+          "when": "(editorLangId == c || resourceExtname == .c) && !inDebugMode",
+          "group": "navigation@99"
+        },
         {
           "submenu": "labwindowsCvi.contextRoot",
           "when": "editorLangId == c || editorLangId == cpp",
@@ -2230,6 +2243,12 @@
         "when": "!inDebugMode && (resourceExtname == .c || resourceExtname == .h || resourceExtname == .prj || editorLangId == c || editorLangId == cpp)"
       },
       {
+        "command": "labwindowsCvi.compileFile",
+        "key": "ctrl+f7",
+        "mac": "cmd+f7",
+        "when": "editorTextFocus && (editorLangId == c || resourceExtname == .c) && !inDebugMode"
+      },
+      {
         "command": "labwindowsCvi.moveItemUp",
         "key": "alt+up",
         "when": "focusedView == labwindowsCvi.workspaceExplorer"
@@ -2305,6 +2324,138 @@
             }
           }
         ]
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "cvi",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "compileFile",
+              "build",
+              "rebuild"
+            ],
+            "description": "CVI action to execute"
+          },
+          "file": {
+            "type": "string",
+            "description": "Workspace-relative or absolute C file path (for compileFile)"
+          },
+          "project": {
+            "type": "string",
+            "description": "Optional .prj path or project name"
+          },
+          "configuration": {
+            "type": "string",
+            "description": "Optional build configuration (debug, release, debug64, release64, or custom name)"
+          },
+          "projectOnly": {
+            "type": "boolean",
+            "description": "Build only the target project ignoring dependencies"
+          }
+        }
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "cvi_compile_file",
+        "toolReferenceName": "cviCompileFile",
+        "displayName": "CVI: Compile File",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(file-binary)",
+        "tags": [
+          "cvi",
+          "labwindows",
+          "c",
+          "compile"
+        ],
+        "userDescription": "Compile a single .c source file in the active LabWindows/CVI project",
+        "modelDescription": "Compiles a single C source file (.c) in the active LabWindows/CVI workspace/project using all configured /D preprocessor defines, active configuration macros (x86/x64, Debug/Release), and include paths. Accepts workspace-relative paths (defaults to active editor file) and returns structured JSON with success, exitCode, output, and parsed diagnostics (file, line, column, severity, message).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filePath": {
+              "type": "string",
+              "description": "Workspace-relative or absolute path to the .c source file. Omit to compile the currently active editor file."
+            },
+            "projectPath": {
+              "type": "string",
+              "description": "Optional workspace-relative .prj path or project name. Omit to auto-detect the owning project."
+            },
+            "configuration": {
+              "type": "string",
+              "description": "Optional configuration override: debug, release, debug64, release64, or custom configuration name."
+            }
+          }
+        }
+      },
+      {
+        "name": "cvi_build_project",
+        "toolReferenceName": "cviBuildProject",
+        "displayName": "CVI: Build Project",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(tools)",
+        "tags": [
+          "cvi",
+          "labwindows",
+          "c",
+          "build"
+        ],
+        "userDescription": "Build or rebuild a LabWindows/CVI project or workspace",
+        "modelDescription": "Builds or rebuilds a LabWindows/CVI project (respecting dependency order unless projectOnly is true) using the active engine (Ninja or compile.exe). Accepts workspace-relative project paths or project names and returns structured JSON with success, exitCode, output, and parsed diagnostics.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "projectPath": {
+              "type": "string",
+              "description": "Optional workspace-relative .prj path or project name. Omit to use the active project."
+            },
+            "configuration": {
+              "type": "string",
+              "description": "Optional configuration override: debug, release, debug64, release64, or custom configuration name."
+            },
+            "rebuild": {
+              "type": "boolean",
+              "description": "Set true to perform a clean rebuild."
+            },
+            "projectOnly": {
+              "type": "boolean",
+              "description": "Set true to build only the selected project without upstream dependencies."
+            }
+          }
+        }
+      },
+      {
+        "name": "cvi_get_toolchain_info",
+        "toolReferenceName": "cviToolchain",
+        "displayName": "CVI: Get Toolchain Info",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(info)",
+        "tags": [
+          "cvi",
+          "labwindows",
+          "toolchain"
+        ],
+        "userDescription": "Inspect resolved LabWindows/CVI compiler paths, includes, defines, and CLI command",
+        "modelDescription": "Returns sanitized LabWindows/CVI toolchain diagnostics including resolved CVI installation version/root, compiler paths (clang.exe, compile.exe, ninja.exe, cvilink.exe, rc.exe), active build configuration, compiler defines, include directories, libraries, target info, and the non-interactive terminal command (`cvi-build`). Never exposes environment variables or secrets.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "projectPath": {
+              "type": "string",
+              "description": "Optional workspace-relative .prj path or project name."
+            },
+            "configuration": {
+              "type": "string",
+              "description": "Optional configuration override: debug, release, debug64, release64, or custom configuration name."
+            }
+          }
+        }
       }
     ]
   },
