@@ -191,4 +191,82 @@ Sign = False
     assert.strictEqual(isNinjaNoWorkOutput('[1/3] RC resources.in.rc\n[2/3] LINK app.exe\n', ''), false);
     assert.strictEqual(isNinjaNoWorkOutput('', ''), false);
   });
+
+  test('CviBuildStepService conciseMode routes verbose logs to traceChannel and formats indented actions', async () => {
+    const { CviBuildStepService } = await import('../../services/cviBuildStepService');
+    const { getDefaultMacroContext } = await import('../../services/cviMacroService');
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_step_concise_test_'));
+    const prjDir = path.join(tempDir, 'App');
+    fs.mkdirSync(prjDir, { recursive: true });
+    const prjPath = path.join(prjDir, 'App.prj');
+    const outputDir = path.join(prjDir, '.build');
+
+    const context = getDefaultMacroContext({
+      cviDir: 'C:\\FakeCvi',
+      projectPath: prjPath,
+      targetPath: path.join(prjDir, 'App.exe'),
+      buildConfig: 'Debug64',
+      buildEngine: 'NINJA'
+    });
+
+    const mainLines: string[] = [];
+    const traceLines: string[] = [];
+    const mainChannel = {
+      append: (s: string) => mainLines.push(s),
+      appendLine: (s: string) => mainLines.push(s + '\n')
+    } as any;
+    const traceChannel = {
+      append: (s: string) => traceLines.push(s),
+      appendLine: (s: string) => traceLines.push(s + '\n')
+    } as any;
+
+    const stepService = new CviBuildStepService();
+    const ok = await stepService.executeStep({
+      stepType: 'custom',
+      actions: ['@echo Custom line 1', '@echo Custom line 2'],
+      context,
+      outputChannel: mainChannel,
+      traceChannel,
+      conciseMode: true,
+      outputDir
+    });
+
+    assert.strictEqual(ok, true);
+    const mainText = mainLines.join('');
+    const traceText = traceLines.join('');
+    assert.ok(mainText.includes(' Custom build actions:\n'), 'concise channel must show step header');
+    assert.ok(mainText.includes('  Custom line 1\n'), 'concise channel must indent output lines by 2 spaces');
+    assert.ok(!mainText.includes('Build Step complete for'), 'concise channel must suppress runner completion chatter');
+    assert.ok(!mainText.includes('[CVI] Running'), 'concise channel must suppress verbose [CVI] Running banner');
+    assert.ok(!mainText.includes('[OK] Custom build actions'), 'concise channel must suppress verbose [OK] line');
+    assert.ok(traceText.includes('Build Step complete for customBuild'), 'trace channel must keep verbose runner output');
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch { /* ignored */ }
+  });
+
+  test('formatCviShortConfigLabel and createNinjaConciseLineFormatter format tree output while preserving errors', async () => {
+    const { formatCviShortConfigLabel, createNinjaConciseLineFormatter } = await import('../../services/cviDiscreteBuildService');
+    assert.strictEqual(formatCviShortConfigLabel('debug'), 'Debug');
+    assert.strictEqual(formatCviShortConfigLabel('release'), 'Release');
+    assert.strictEqual(formatCviShortConfigLabel('debug64'), 'Debug64');
+    assert.strictEqual(formatCviShortConfigLabel('release64'), 'Release64');
+    assert.strictEqual(formatCviShortConfigLabel('debug64', 'MyCustomCfg'), 'MyCustomCfg');
+
+    const fmt = createNinjaConciseLineFormatter();
+    assert.strictEqual(fmt('ninja: no work to do.'), undefined);
+    assert.strictEqual(fmt('[1/4] CC d:\\Megaris\\dev_CVI\\_MegaLib\\CenterMessageBox.c'), ' CenterMessageBox.c');
+    assert.strictEqual(fmt('[2/4] RC d:\\Megaris\\dev_CVI\\NW_L\\MTX\\.build\\debug64\\resources.in.rc'), undefined);
+    assert.strictEqual(fmt('Microsoft (R) Windows (R) Resource Compiler Version 6.3.9600.17200'), undefined);
+    assert.strictEqual(fmt('Copyright (C) Microsoft Corporation.  All rights reserved.'), undefined);
+    assert.strictEqual(fmt('[3/4] LINK d:\\Megaris\\dev_CVI\\NW_L\\MTX\\.build\\debug64\\MTX64_debug.exe'), ' Link MTX64_debug.exe');
+    assert.strictEqual(fmt('[4/4] COPY d:\\src\\MTX64_debug.exe -> d:\\dst\\MTX64_debug.exe'), undefined);
+    assert.strictEqual(fmt('FAILED: d:\\proj\\.build\\dumper.obj'), undefined);
+    assert.strictEqual(fmt('"C:\\CVI2020\\bin\\clang\\3.3\\clang.exe" -cc1 -emit-obj dumper.c'), undefined);
+    assert.strictEqual(fmt('dumper.c:42:5: error: use of undeclared identifier \'foo\''), '  dumper.c:42:5: error: use of undeclared identifier \'foo\'');
+    assert.strictEqual(fmt('1 error generated.'), '  1 error generated.');
+    assert.strictEqual(fmt('ninja: build stopped: subcommand failed.'), '  ninja: build stopped: subcommand failed.');
+  });
 });

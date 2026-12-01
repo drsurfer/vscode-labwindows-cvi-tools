@@ -2,6 +2,17 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.63] - 2026-12-01
+
+### Improved
+- **Concise NI CVI IDE-Style Ninja Build Output (`CviDiscreteBuildService`, `CviBuildStepService`)**:
+  - Removed the verbose banner, `[CVI]` progress lines, `[N/M] CC`/`RC`/`COPY` paths, `rc.exe` copyright banners, `ninja: no work to do.`, and raw `FAILED:` command echoes from the primary **`LabWindows/CVI`** output channel, keeping all full raw details inside **`LabWindows/CVI Build Trace`**.
+  - Formatted **`LabWindows/CVI`** in the exact hierarchical NI LabWindows/CVI IDE style:
+    - `Build Status (<project>.prj - <Config>)`
+    - Indented `Custom build actions:`, `Pre-build actions:`, `<file>.c`, `Link <target>`, `"<targetPath>" successfully created.` (including `msvc`/`msvc64` static library sync output), and `Post-build actions:`
+    - Preserves all compiler, resource compiler, linker, and build-step errors/warnings indented cleanly beneath each project.
+    - Final summary line: `Build complete. <X> succeeded, <Y> up-to-date, <Z> failed`.
+
 ## [0.0.62] - 2026-11-30
 
 ### Fixed & Improved

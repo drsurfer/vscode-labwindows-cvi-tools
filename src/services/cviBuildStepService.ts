@@ -11,6 +11,8 @@ export interface ExecuteStepOptions {
   context: CviMacroContext;
   outputChannel: vscode.OutputChannel;
   outputDir: string;
+  traceChannel?: vscode.OutputChannel;
+  conciseMode?: boolean;
 }
 
 export class CviBuildStepService {
@@ -32,7 +34,8 @@ export class CviBuildStepService {
 
   async executeStep(options: ExecuteStepOptions): Promise<boolean> {
     this._abortRequested = false;
-    const { stepType, actions, context, outputChannel, outputDir } = options;
+    const { stepType, actions, context, outputChannel, outputDir, traceChannel, conciseMode = false } = options;
+    const verboseChannel = traceChannel ?? outputChannel;
     const activeActions = (actions || [])
       .map((a) => String(a ?? '').trim())
       .filter((a) => a.length > 0 && !a.startsWith('rem ') && !a.startsWith('REM ') && !a.startsWith('::'));
@@ -53,7 +56,14 @@ export class CviBuildStepService {
         ? 'Pre-build actions'
         : 'Post-build actions';
 
-    outputChannel.appendLine(`[CVI] Running ${stepLabel} for ${context.projectName} (${context.buildConfig})...`);
+    if (conciseMode) {
+      outputChannel.appendLine(` ${stepLabel}:`);
+      if (traceChannel && traceChannel !== outputChannel) {
+        traceChannel.appendLine(`[CVI] Running ${stepLabel} for ${context.projectName} (${context.buildConfig})...`);
+      }
+    } else {
+      verboseChannel.appendLine(`[CVI] Running ${stepLabel} for ${context.projectName} (${context.buildConfig})...`);
+    }
 
     // Ensure output directory exists
     fs.mkdirSync(outputDir, { recursive: true });
@@ -108,26 +118,49 @@ export class CviBuildStepService {
     } catch { /* ignore */ }
 
     let outOffset = 0;
-    const drainOut = (): void => {
-      if (!fs.existsSync(outFilePath)) {
-        return;
-      }
-      try {
-        const stat = fs.statSync(outFilePath);
-        if (stat.size > outOffset) {
-          const fd = fs.openSync(outFilePath, 'r');
-          const buffer = Buffer.alloc(stat.size - outOffset);
-          fs.readSync(fd, buffer, 0, buffer.length, outOffset);
-          fs.closeSync(fd);
-          outOffset = stat.size;
-          outputChannel.append(normalizeOutputText(buffer.toString('utf8')));
+    let outLineBuffer = '';
+    const appendConciseLines = (chunkText: string, flushRemainder = false): void => {
+      outLineBuffer += chunkText;
+      const lines = outLineBuffer.split('\n');
+      outLineBuffer = flushRemainder ? '' : (lines.pop() ?? '');
+      for (const rawLine of lines) {
+        const cleanLine = rawLine.replace(/\r$/, '').trimEnd();
+        if (cleanLine.trim().length > 0) {
+          outputChannel.appendLine(`  ${cleanLine}`);
         }
-      } catch {
-        // file might be locked temporarily by cmd.exe; retry on next interval
       }
     };
 
-    const pollInterval = setInterval(drainOut, 100);
+    const drainOut = (flushRemainder = false): void => {
+      if (fs.existsSync(outFilePath)) {
+        try {
+          const stat = fs.statSync(outFilePath);
+          if (stat.size > outOffset) {
+            const fd = fs.openSync(outFilePath, 'r');
+            const buffer = Buffer.alloc(stat.size - outOffset);
+            fs.readSync(fd, buffer, 0, buffer.length, outOffset);
+            fs.closeSync(fd);
+            outOffset = stat.size;
+            const text = normalizeOutputText(buffer.toString('utf8'));
+            if (conciseMode) {
+              if (traceChannel && traceChannel !== outputChannel) {
+                traceChannel.append(text);
+              }
+              appendConciseLines(text, false);
+            } else {
+              verboseChannel.append(text);
+            }
+          }
+        } catch {
+          // file might be locked temporarily by cmd.exe; retry on next interval
+        }
+      }
+      if (flushRemainder && conciseMode && outLineBuffer.length > 0) {
+        appendConciseLines('', true);
+      }
+    };
+
+    const pollInterval = setInterval(() => drainOut(false), 100);
 
     // 4. Build process environment with all 17 CVI variables
     const env: NodeJS.ProcessEnv = {
@@ -146,22 +179,37 @@ export class CviBuildStepService {
 
       child.stdout.on('data', (data: Buffer) => {
         if (!this._abortRequested) {
-          outputChannel.append(data.toString());
+          if (!conciseMode) {
+            verboseChannel.append(data.toString());
+          } else if (traceChannel && traceChannel !== outputChannel) {
+            traceChannel.append(data.toString());
+          }
         }
       });
 
       child.stderr.on('data', (data: Buffer) => {
         if (!this._abortRequested) {
-          outputChannel.append(data.toString());
+          if (!conciseMode) {
+            verboseChannel.append(data.toString());
+          } else if (traceChannel && traceChannel !== outputChannel) {
+            traceChannel.append(data.toString());
+          }
         }
       });
 
       child.on('error', (err) => {
         this.activeChild = undefined;
         clearInterval(pollInterval);
-        drainOut();
+        drainOut(true);
         if (!this._abortRequested) {
-          outputChannel.appendLine(`[X] Unable to execute ${stepLabel}: ${err.message}`);
+          if (conciseMode) {
+            outputChannel.appendLine(`  [X] Unable to execute ${stepLabel}: ${err.message}`);
+            if (traceChannel && traceChannel !== outputChannel) {
+              traceChannel.appendLine(`[X] Unable to execute ${stepLabel}: ${err.message}`);
+            }
+          } else {
+            verboseChannel.appendLine(`[X] Unable to execute ${stepLabel}: ${err.message}`);
+          }
         }
         resolve(false);
       });
@@ -170,7 +218,7 @@ export class CviBuildStepService {
         this.activeChild = undefined;
         clearInterval(pollInterval);
         for (let attempt = 0; attempt < 5; attempt++) {
-          drainOut();
+          drainOut(attempt === 4);
           if (attempt < 4) {
             await new Promise((r) => setTimeout(r, 40));
           }
@@ -180,10 +228,21 @@ export class CviBuildStepService {
           return;
         }
         if (code === 0) {
-          outputChannel.appendLine(`[OK] ${stepLabel} completed successfully.`);
+          if (!conciseMode) {
+            verboseChannel.appendLine(`[OK] ${stepLabel} completed successfully.`);
+          } else if (traceChannel && traceChannel !== outputChannel) {
+            traceChannel.appendLine(`[OK] ${stepLabel} completed successfully.`);
+          }
           resolve(true);
         } else {
-          outputChannel.appendLine(`[X] ${stepLabel} failed with exit code ${String(code)}.`);
+          if (conciseMode) {
+            outputChannel.appendLine(`  [X] ${stepLabel} failed (exit code ${String(code)}).`);
+            if (traceChannel && traceChannel !== outputChannel) {
+              traceChannel.appendLine(`[X] ${stepLabel} failed with exit code ${String(code)}.`);
+            }
+          } else {
+            verboseChannel.appendLine(`[X] ${stepLabel} failed with exit code ${String(code)}.`);
+          }
           resolve(false);
         }
       });

@@ -36,6 +36,99 @@ export function isNinjaNoWorkOutput(stdout: string, stderr = ''): boolean {
   return `${stdout}\n${stderr}`.toLowerCase().includes('no work to do');
 }
 
+/**
+ * Formats CVI IDE-style short configuration label (e.g. "Debug64", "Release", or custom config name).
+ */
+export function formatCviShortConfigLabel(mode: CviBuildMode, customConfig?: string): string {
+  const custom = customConfig?.trim();
+  if (custom) {
+    return custom;
+  }
+  switch (mode) {
+    case 'debug64':
+      return 'Debug64';
+    case 'release':
+      return 'Release';
+    case 'release64':
+      return 'Release64';
+    default:
+      return 'Debug';
+  }
+}
+
+/**
+ * Stateful line formatter converting raw Ninja stdout/stderr lines into concise CVI tree lines
+ * for the primary "LabWindows/CVI" channel while keeping every warning and error visible.
+ */
+export function createNinjaConciseLineFormatter(): (line: string) => string | undefined {
+  let inRcStep = false;
+  let skipNextCommandEcho = false;
+
+  return (rawLine: string): string | undefined => {
+    const clean = rawLine.replace(/\r$/, '').trimEnd();
+    const trimmed = clean.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+
+    const ccMatch = trimmed.match(/^\[\d+\/\d+\]\s+CC\s+(.+)$/i);
+    if (ccMatch) {
+      inRcStep = false;
+      skipNextCommandEcho = false;
+      return ` ${path.win32.basename(ccMatch[1].trim())}`;
+    }
+
+    if (/^\[\d+\/\d+\]\s+RC\s+/i.test(trimmed)) {
+      inRcStep = true;
+      skipNextCommandEcho = false;
+      return undefined;
+    }
+
+    if (
+      inRcStep &&
+      (/^\s*Microsoft \(R\) Windows \(R\) Resource Compiler/i.test(clean) ||
+        /^\s*Copyright \(C\) Microsoft Corporation/i.test(clean))
+    ) {
+      return undefined;
+    }
+
+    const linkMatch = trimmed.match(/^\[\d+\/\d+\]\s+LINK\s+(.+)$/i);
+    if (linkMatch) {
+      inRcStep = false;
+      skipNextCommandEcho = false;
+      return ` Link ${path.win32.basename(linkMatch[1].trim())}`;
+    }
+
+    if (/^\[\d+\/\d+\]\s+COPY\s+/i.test(trimmed)) {
+      inRcStep = false;
+      skipNextCommandEcho = false;
+      return undefined;
+    }
+
+    if (/^ninja:\s*no work to do\.?$/i.test(trimmed)) {
+      inRcStep = false;
+      skipNextCommandEcho = false;
+      return undefined;
+    }
+
+    if (/^FAILED:\s+/.test(trimmed)) {
+      inRcStep = false;
+      skipNextCommandEcho = true;
+      return undefined;
+    }
+
+    if (skipNextCommandEcho) {
+      skipNextCommandEcho = false;
+      if (/(clang\.exe|cvilink\.exe|rc\.exe|cmd\.exe\s+\/d\s+\/c)/i.test(clean)) {
+        return undefined;
+      }
+    }
+
+    inRcStep = false;
+    return `  ${clean}`;
+  };
+}
+
 export class CviDiscreteBuildService {
   private readonly generator: CviNinjaGenerator;
   private readonly buildStepService = new CviBuildStepService();
@@ -173,12 +266,6 @@ export class CviDiscreteBuildService {
 
     this.output.show(true);
     const bar = '='.repeat(80);
-    this.output.appendLine(bar);
-    this.output.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
-    this.output.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
-    this.output.appendLine(bar);
-    this.output.appendLine('');
-
     this.traceOutput.appendLine(bar);
     this.traceOutput.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
     this.traceOutput.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
@@ -205,7 +292,7 @@ export class CviDiscreteBuildService {
           if (result.convertedPaths.length > 0) {
             msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
           }
-          this.output.appendLine(`[CVI] Auto libraries sync (${item.name} - ${displayLabel}): ${msgParts.join(' | ')}`);
+          this.traceOutput.appendLine(`[CVI] Auto libraries sync (${item.name} - ${displayLabel}): ${msgParts.join(' | ')}`);
         }
       }
       if (anyChanged) {
@@ -214,8 +301,12 @@ export class CviDiscreteBuildService {
     }
 
     const allDiagnostics: ParsedNinjaDiagnostic[] = [];
+    const shortConfigLabel = formatCviShortConfigLabel(mode, isCustom ? customConfig : undefined);
     let builtProjects = 0;
     let upToDateProjects = 0;
+    const emitSummaryFooter = (failedCount: number): void => {
+      this.output.appendLine(`Build complete. ${builtProjects} succeeded, ${upToDateProjects} up-to-date, ${failedCount} failed`);
+    };
 
     for (let i = 0; i < order.length; i++) {
       if (this._abortRequested) {
@@ -225,10 +316,12 @@ export class CviDiscreteBuildService {
       }
       const item = order[i];
       progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
+      this.output.appendLine(`Build Status (${path.basename(item.absolutePath)} - ${shortConfigLabel})`);
 
       const project = this.workspaces.getProject(item);
       if (!project) {
-        this.output.appendLine(`[X] Unable to load project model for: ${item.name}`);
+        this.output.appendLine(`  [X] Unable to load project model for: ${item.name}`);
+        emitSummaryFooter(1);
         return false;
       }
 
@@ -252,7 +345,7 @@ export class CviDiscreteBuildService {
         cviDir: installation.root,
         projectPath: item.absolutePath,
         targetPath: normTarget,
-        buildConfig: displayLabel,
+        buildConfig: shortConfigLabel,
         buildEngine: 'NINJA',
         targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
         targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
@@ -271,7 +364,6 @@ export class CviDiscreteBuildService {
       // 1. Clean phase: in Rebuild mode, clean MUST occur strictly BEFORE any build steps
       if (rebuild) {
         this.traceOutput.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
-        this.output.appendLine(`Cleaning previous build artifacts for ${item.name}`);
         if (fs.existsSync(outputDir)) {
           try {
             fs.rmSync(outputDir, { recursive: true, force: true });
@@ -283,7 +375,7 @@ export class CviDiscreteBuildService {
         if (fs.existsSync(normTarget)) {
           try {
             fs.rmSync(normTarget, { force: true });
-            this.output.appendLine(`  [OK] Cleaned target: ${normTarget}`);
+            this.traceOutput.appendLine(`  [OK] Cleaned target: ${normTarget}`);
           } catch { /* ignored */ }
         }
         if (project.targetType === 'Static Library') {
@@ -293,7 +385,7 @@ export class CviDiscreteBuildService {
           const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
           const msvcTarget = path.join(msvcDir, canonicalName);
           const auxTarget = path.join(msvcDir, rootFileName);
-          try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.output.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
+          try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.traceOutput.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
           try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
         }
       }
@@ -305,6 +397,8 @@ export class CviDiscreteBuildService {
           actions: settings.customBuildActions,
           context: macroContext,
           outputChannel: this.output,
+          traceChannel: this.traceOutput,
+          conciseMode: true,
           outputDir
         });
         if (!customOk) {
@@ -313,7 +407,7 @@ export class CviDiscreteBuildService {
             vscode.window.showInformationMessage('Build cancelled.');
             return false;
           }
-          this.output.appendLine(`\n[X] Custom build actions failed for ${item.name}.`);
+          emitSummaryFooter(1);
           vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Custom build actions failed for ${item.name}.`);
           return false;
         }
@@ -360,7 +454,8 @@ export class CviDiscreteBuildService {
           vscode.window.showInformationMessage('Build cancelled.');
           return false;
         }
-        this.output.appendLine(`[X] Ninja generation failed for ${item.name}: ${err?.message || err}`);
+        this.output.appendLine(`  [X] Ninja generation failed for ${item.name}: ${err?.message || err}`);
+        emitSummaryFooter(1);
         return false;
       }
 
@@ -383,6 +478,8 @@ export class CviDiscreteBuildService {
           actions: settings.preBuildActions,
           context: macroContext,
           outputChannel: this.output,
+          traceChannel: this.traceOutput,
+          conciseMode: true,
           outputDir
         });
         if (!preOk) {
@@ -391,7 +488,7 @@ export class CviDiscreteBuildService {
             vscode.window.showInformationMessage('Build cancelled.');
             return false;
           }
-          this.output.appendLine(`\n[X] Pre-build actions failed for ${item.name}.`);
+          emitSummaryFooter(1);
           vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Pre-build actions failed for ${item.name}.`);
           return false;
         }
@@ -407,8 +504,8 @@ export class CviDiscreteBuildService {
           vscode.window.showInformationMessage('Build cancelled.');
           return false;
         }
-        this.output.appendLine(`\n[X] Discrete build failed for ${item.name}. See diagnostics above.`);
         this.publishDiagnostics(allDiagnostics);
+        emitSummaryFooter(1);
         vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Build failed for ${item.name}.`);
         return false;
       }
@@ -430,6 +527,10 @@ export class CviDiscreteBuildService {
           this.traceOutput.appendLine(`  Injecting DWARF debug symbols into ${path.basename(normTarget)} for GDB...`);
           await this.gdbService.enableDwarfSymbols(normTarget);
         }
+      }
+
+      if (didBuildTarget && project.targetType !== 'Static Library' && fs.existsSync(normTarget)) {
+        this.output.appendLine(` "${normTarget}" successfully created.`);
       }
 
       // 6b. If static library, flush, validate integrity and deterministically synchronize to root & msvc/msvc64
@@ -457,7 +558,8 @@ export class CviDiscreteBuildService {
         if (syncNeeded) {
           const intermedOk = await this.ensureLibraryFlushedAndValid(intermediateTarget);
           if (!intermedOk) {
-            this.output.appendLine(`\n[X] Static library validation failed for intermediate target: ${intermediateTarget}`);
+            this.output.appendLine(`  [X] Static library validation failed for intermediate target: ${intermediateTarget}`);
+            emitSummaryFooter(1);
             vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Generated static library is corrupted or missing: ${path.basename(intermediateTarget)}`);
             return false;
           }
@@ -468,9 +570,14 @@ export class CviDiscreteBuildService {
               fs.copyFileSync(intermediateTarget, normTarget);
               await this.ensureLibraryFlushedAndValid(normTarget);
             } catch (err: any) {
-              this.output.appendLine(`\n[X] Failed to synchronize library to project root: ${err?.message || err}`);
+              this.output.appendLine(`  [X] Failed to synchronize library to project root: ${err?.message || err}`);
+              emitSummaryFooter(1);
               return false;
             }
+          }
+
+          if (didBuildTarget && fs.existsSync(normTarget)) {
+            this.output.appendLine(` "${normTarget}" successfully created.`);
           }
 
           fs.mkdirSync(msvcDir, { recursive: true });
@@ -483,9 +590,10 @@ export class CviDiscreteBuildService {
                 try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
               }
             }
-            this.output.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
+            this.output.appendLine(` "${msvcTargetPath}" successfully created.`);
+            this.traceOutput.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
           } catch (err: any) {
-            this.output.appendLine(`\n[!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
+            this.output.appendLine(`  [!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
           }
         }
       }
@@ -497,6 +605,8 @@ export class CviDiscreteBuildService {
           actions: settings.postBuildActions,
           context: macroContext,
           outputChannel: this.output,
+          traceChannel: this.traceOutput,
+          conciseMode: true,
           outputDir
         });
         if (!postOk) {
@@ -505,23 +615,22 @@ export class CviDiscreteBuildService {
             vscode.window.showInformationMessage('Build cancelled.');
             return false;
           }
-          this.output.appendLine(`\n[X] Post-build actions failed for ${item.name}.`);
+          emitSummaryFooter(1);
           vscode.window.showErrorMessage(`LabWindows/CVI (Ninja): Post-build actions failed for ${item.name}.`);
           return false;
         }
       }
 
-      this.output.appendLine(
+      this.traceOutput.appendLine(
         didBuildTarget
           ? `  [OK] ${item.name} built successfully.`
           : `  [OK] ${item.name} is up-to-date.`
       );
-      this.output.appendLine('');
+      this.traceOutput.appendLine('');
     }
 
     this.publishDiagnostics(allDiagnostics);
-    const buildSummary = `Build complete: ${builtProjects} succeeded, ${upToDateProjects} up-to-date, 0 failed.`;
-    this.output.appendLine(buildSummary);
+    emitSummaryFooter(0);
     this.traceOutput.appendLine(bar);
     this.traceOutput.appendLine(` DISCRETE BUILD (NINJA) COMPLETED SUCCESSFULLY (${builtProjects} built, ${upToDateProjects} up-to-date)`);
     this.traceOutput.appendLine(bar);
@@ -592,6 +701,30 @@ export class CviDiscreteBuildService {
     return new Promise((resolve) => {
       let stdout = '';
       let stderr = '';
+      let outLineBuf = '';
+      let errLineBuf = '';
+      const formatConciseLine = createNinjaConciseLineFormatter();
+      const emitConciseChunk = (text: string, isErr: boolean, flushRemainder = false): void => {
+        if (isErr) {
+          errLineBuf += text;
+        } else {
+          outLineBuf += text;
+        }
+        const buf = isErr ? errLineBuf : outLineBuf;
+        const lines = buf.split('\n');
+        const rem = flushRemainder ? '' : (lines.pop() ?? '');
+        if (isErr) {
+          errLineBuf = rem;
+        } else {
+          outLineBuf = rem;
+        }
+        for (const line of lines) {
+          const formatted = formatConciseLine(line);
+          if (formatted !== undefined) {
+            this.output.appendLine(formatted);
+          }
+        }
+      };
 
       const env: NodeJS.ProcessEnv = {
         ...process.env,
@@ -606,8 +739,8 @@ export class CviDiscreteBuildService {
         }
         const text = normalizeOutputText(d.toString());
         stdout += text;
-        this.output.append(text);
         this.traceOutput.append(text);
+        emitConciseChunk(text, false, false);
       });
 
       proc.stderr.on('data', (d) => {
@@ -616,12 +749,14 @@ export class CviDiscreteBuildService {
         }
         const text = normalizeOutputText(d.toString());
         stderr += text;
-        this.output.append(text);
         this.traceOutput.append(text);
+        emitConciseChunk(text, true, false);
       });
 
       proc.on('close', (code) => {
         this.activeProcess = undefined;
+        emitConciseChunk('', false, true);
+        emitConciseChunk('', true, true);
         if (this._abortRequested) {
           resolve({
             success: false,
