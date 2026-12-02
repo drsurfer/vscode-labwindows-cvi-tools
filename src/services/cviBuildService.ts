@@ -795,6 +795,10 @@ export class CviBuildService {
           for (let i = 0; i < selected.length; i++) {
             const item = selected[i];
             const configLabel = item.isCustom ? item.customName! : item.mode.toUpperCase();
+            if (i > 0) {
+              this.output.appendLine('');
+              this.traceOutput.appendLine('');
+            }
             progress.report({ message: `[${i + 1}/${selected.length}] ${configLabel}...` });
             this.traceOutput.appendLine(`--- [Batch ${actionChoice.label}] Setting build mode to: ${configLabel} ---`);
             

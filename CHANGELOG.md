@@ -2,6 +2,19 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.71] - 2026-12-02
+
+### Added & Improved
+- **LabWindows/CVI 2026 (`2600`) Support (`cviVersionProfile.ts`, `cviNinjaGenerator.ts`, `package.json`)**:
+  - Added `CVI_2026_PROFILE` (`2600`, `LabWindows/CVI 2026`) and updated `extractNumericVersionFromText()`, `profileForNumericVersion()`, and `resolveCviVersionMacro()` so CVI 2026 projects (`.cws`/`.prj` `Version = 2600`, `CVI2026`) open without unrecognized-version warnings and emit `-D_CVI_="2600"` alongside CVI 2020+-compatible compiler/linker flags (plus `Shared\CVI\Bin\msvc[64]\ivi.lib` when installed).
+- **Extension Startup Performance Optimization (`cviLibraryPackService.ts`, `jcLibEmbedded.ts`, `cviInstallationService.ts`, `cviInstallationDiscovery.ts`, `win32Utils.ts`, `cviPrerequisitesService.ts`, `extension.ts`)**:
+  - Replaced repeated synchronous >15 MB JSON parsing/scanning on `cvi_pack.json` with a 4 KB header metadata reader and `.pack-seed.stamp` mtime/size guard, plus non-blocking background pack seeding.
+  - Switched `CviLibraries` (`jcLibEmbedded.ts`) to lazy/on-demand database loading and delayed background warmup instead of blocking `activate()`.
+  - Added short-TTL memoization (invalidated on selection and setting changes) in `CviInstallationService` and `cviInstallationDiscovery`, replaced `spawnSync('where.exe')` with a cached pure-Node `PATH` lookup in `win32Utils.ts`, ran prerequisites probes concurrently, and moved post-load IntelliSense sync and startup prerequisite checks off the blocking activation path.
+- **Concise Debug & Batch Build Output (`cviDebugLauncherService.ts`, `extension.ts`, `cviBuildService.ts`)**:
+  - Routed detailed GDB and runtime break-interception setup logs to **`LabWindows/CVI Build Trace`** and emitted a single `Debug started on <executable.exe>` line in `LabWindows/CVI` Output on debug session start.
+  - Inserted blank separator lines between consecutive targets/configurations in `Output` and `Build Trace` during Batch Build.
+
 ## [0.0.70] - 2026-12-02
 
 ### Fixed & Improved

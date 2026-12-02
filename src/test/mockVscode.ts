@@ -1,3 +1,5 @@
+import * as path from 'path';
+
 /**
  * Minimal in-memory mock of the 'vscode' API for fast, headless unit tests.
  */
@@ -109,8 +111,17 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       Window: 10,
       Notification: 15
     },
+    ConfigurationTarget: {
+      Global: 1,
+      Workspace: 2,
+      WorkspaceFolder: 3
+    },
     Uri: {
-      file: (fsPath: string) => ({ scheme: 'file', fsPath, path: fsPath.replace(/\\/g, '/'), toString: () => `file://${fsPath}` })
+      file: (fsPath: string) => ({ scheme: 'file', fsPath, path: fsPath.replace(/\\/g, '/'), toString: () => `file://${fsPath}` }),
+      joinPath: (base: { fsPath: string }, ...segments: string[]) => {
+        const joined = path.join(base.fsPath, ...segments);
+        return { scheme: 'file', fsPath: joined, path: joined.replace(/\\/g, '/'), toString: () => `file://${joined}` };
+      }
     },
     Position: class MockPosition {
       constructor(public line: number, public character: number) {}
@@ -137,7 +148,9 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       },
       showInformationMessage: async () => undefined,
       showWarningMessage: async () => undefined,
-      showErrorMessage: async () => undefined
+      showErrorMessage: async () => undefined,
+      withProgress: async (_options: any, task: (progress: any, token: any) => Promise<any>) =>
+        await task({ report: () => undefined }, { isCancellationRequested: false })
     },
     workspace: {
       getConfiguration: (section?: string) => ({
@@ -146,7 +159,8 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
           if (fullKey in config) return config[fullKey] as T;
           if (key in config) return config[key] as T;
           return defaultValue as T;
-        }
+        },
+        update: async () => undefined
       }),
       onDidChangeConfiguration: () => new MockDisposable()
     },

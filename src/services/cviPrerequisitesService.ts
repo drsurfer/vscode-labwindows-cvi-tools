@@ -249,12 +249,12 @@ export class CviPrerequisitesService {
     const cppEnabled = cppExt?.isActive ?? false;
     const cppVersion = cppExt?.packageJSON?.version;
 
-    // Ninja check (optional accelerator)
-    const ninja = await this.findNinja();
-
-    // Debugger & symbol tools check
-    const gdb32 = await this.gdbService.findGdb(false);
-    const gdb64 = await this.gdbService.findGdb(true);
+    // Ninja, debugger & symbol tools checks (run async tool lookups in parallel)
+    const [ninja, gdb32, gdb64] = await Promise.all([
+      this.findNinja(),
+      this.gdbService.findGdb(false),
+      this.gdbService.findGdb(true)
+    ]);
     const rawObjcopy = await this.gdbService.findObjcopy(gdb64 ?? gdb32);
     const objcopy = rawObjcopy && fs.existsSync(rawObjcopy) ? rawObjcopy : undefined;
     const telemetryPath = path.win32.join(this.context.extensionPath, 'bin', 'cvi_telemetry.exe');

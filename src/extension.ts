@@ -100,6 +100,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
   void vscode.commands.executeCommand('setContext', 'labwindowsCvi.showFullFilePaths', vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showFullFilePaths', false));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration('labwindowsCvi.activeInstallation') || e.affectsConfiguration('labwindowsCvi.installations')) {
+      installations.invalidateCache();
+    }
     if (e.affectsConfiguration('labwindowsCvi.showFullFilePaths')) {
       const val = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showFullFilePaths', false);
       void vscode.commands.executeCommand('setContext', 'labwindowsCvi.showFullFilePaths', val);
@@ -181,6 +184,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.debug.onDidStartDebugSession((session) => {
       if (!isCviDebugSession(session)) {
         return;
+      }
+      const exePath = typeof session.configuration?.program === 'string' ? session.configuration.program : '';
+      if (exePath) {
+        output.appendLine(`Debug started on ${path.win32.basename(exePath)}`);
       }
       activeCviDebugSessions++;
       const config = vscode.workspace.getConfiguration('workbench');
@@ -787,8 +794,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     threadTreeView
   );
 
-  ensureBundledCviLibraryPack(context, output);
-  activateCviLibraryExplorer(context);
+  const packSeedPromise = new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        ensureBundledCviLibraryPack(context, output);
+      } finally {
+        resolve();
+      }
+    }, 0);
+    context.subscriptions.push({ dispose: () => { clearTimeout(timer); resolve(); } });
+  });
+  activateCviLibraryExplorer(context, packSeedPromise);
 
   let lastFocusedWorkspacePath: string | undefined;
   const focusWorkspaceUiIfChanged = (): void => {
@@ -803,15 +819,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   await workspaces.restoreOrAutoLoad();
   focusWorkspaceUiIfChanged();
-  const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace);
-  await cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace);
-  await cppTools.sync(workspaces.currentWorkspace);
-  if (repairedProvider) {
-    void vscode.window.showWarningMessage(
-      'LabWindows/CVI removed an obsolete C/C++ configuration provider reference that could disable normal completion outside CVI projects. Reload VS Code, then run C/C++: Reset IntelliSense Database once.',
-      'Reload Window'
-    ).then((action) => action === 'Reload Window' ? vscode.commands.executeCommand('workbench.action.reloadWindow') : undefined);
-  }
+  void (async () => {
+    const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace);
+    await cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace);
+    await cppTools.sync(workspaces.currentWorkspace);
+    if (repairedProvider) {
+      void vscode.window.showWarningMessage(
+        'LabWindows/CVI removed an obsolete C/C++ configuration provider reference that could disable normal completion outside CVI projects. Reload VS Code, then run C/C++: Reset IntelliSense Database once.',
+        'Reload Window'
+      ).then((action) => action === 'Reload Window' ? vscode.commands.executeCommand('workbench.action.reloadWindow') : undefined);
+    }
+  })();
   const activeEditor = vscode.window.activeTextEditor;
   if (activeEditor?.document.uri.scheme === 'file' && isSourceOrHeader(activeEditor.document.uri.fsPath)) {
     fileSymbolsProvider.setSelectedFile(activeEditor.document.uri.fsPath);
@@ -820,7 +838,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const checkPrereqsOnStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('checkPrerequisitesOnStartup', true);
   if (checkPrereqsOnStartup) {
-    void prerequisites.checkOnStartup();
+    const prereqTimer = setTimeout(() => {
+      void prerequisites.checkOnStartup();
+    }, 800);
+    context.subscriptions.push({ dispose: () => clearTimeout(prereqTimer) });
   }
 
   const isWorkspaceOpen = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);

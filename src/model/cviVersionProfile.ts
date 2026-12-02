@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { CviInstallation } from './types';
 
-export type CviVersionId = '2015' | '2017' | '2019' | '2020';
+export type CviVersionId = '2015' | '2017' | '2019' | '2020' | '2026';
 
 export interface CviVersionProfile {
   readonly id: CviVersionId;
@@ -68,6 +68,19 @@ export const CVI_2020_PROFILE: CviVersionProfile = Object.freeze({
   requiresDefaultOpenMpDefine: false
 });
 
+export const CVI_2026_PROFILE: CviVersionProfile = Object.freeze({
+  id: '2026',
+  numericVersion: 2600,
+  displayName: 'LabWindows/CVI 2026',
+  supportsEncodingFlag: true,
+  supportsDecoratePathNames: true,
+  supportsAsciiInIdentifiers: true,
+  supportsNoBuiltinFunctions: true,
+  supportsLinkProjectFlag: true,
+  supportsPrjEncodingKey: true,
+  requiresDefaultOpenMpDefine: false
+});
+
 export interface CviVersionResolution {
   profile: CviVersionProfile;
   recognized: boolean;
@@ -84,15 +97,15 @@ export interface CviVersionResolveInput {
 const notifiedUnrecognizedVersions = new Set<string>();
 
 /**
- * Extracts a numeric CVI version code (e.g. 1500, 1501, 1700, 1701, 1900, 2000) from an installation descriptor or path.
+ * Extracts a numeric CVI version code (e.g. 1500, 1501, 1700, 1701, 1900, 2000, 2600) from an installation descriptor or path.
  */
 export function extractNumericVersionFromText(text: string | undefined): number | undefined {
   if (!text) {
     return undefined;
   }
 
-  // Explicit 4-digit internal CVI version code (e.g. "1501", "1701")
-  const explicitCodeMatch = text.match(/\b(1500|1501|1700|1701|1900|2000)\b/);
+  // Explicit 4-digit internal CVI version code (e.g. "1501", "1701", "2600")
+  const explicitCodeMatch = text.match(/\b(1500|1501|1700|1701|1900|2000|2600)\b/);
   if (explicitCodeMatch) {
     return parseInt(explicitCodeMatch[1], 10);
   }
@@ -131,11 +144,14 @@ function profileForNumericVersion(version: number | undefined): CviVersionProfil
   if (version === 2000) {
     return CVI_2020_PROFILE;
   }
+  if (version === 2600) {
+    return CVI_2026_PROFILE;
+  }
   return undefined;
 }
 
 /**
- * Resolves the CVI version profile (2015, 2017, 2019, or 2020, including 2015/2017 SP1 1501/1701),
+ * Resolves the CVI version profile (2015, 2017, 2019, 2020, or 2026, including 2015/2017 SP1 1501/1701),
  * falling back to CVI 2020 when an unrecognized version is encountered.
  */
 export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVersionResolution {

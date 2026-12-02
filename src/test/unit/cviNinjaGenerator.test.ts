@@ -1025,6 +1025,8 @@ describe('CviNinjaGenerator Unit Tests', () => {
 
   describe('Predefined Macros Resolution & Ninja Parity Tests', () => {
     test('resolveCviVersionMacro resolves year-based and major.minor versions', () => {
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2026', label: 'CVI2026', source: 'scan' }), '2600');
+      assert.strictEqual(resolveCviVersionMacro(undefined, 2600), '2600');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2020', label: 'CVI2020', source: 'scan' }), '2000');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2019', label: 'CVI2019', source: 'scan' }), '1900');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2017', label: 'CVI2017', source: 'scan' }), '1700');
@@ -1819,6 +1821,60 @@ describe('CviNinjaGenerator Unit Tests', () => {
           assert.ok(probed.has('-cvi-no-builtin-functions'));
           assert.ok(probed.has('-cvi-file-encoding'));
           assert.strictEqual(probed.has('-fno-complex'), false);
+        }
+
+        // Verify CVI 2026 fixture (ni/test_2026/test_2026.prj) if present locally
+        const fixture2026 = path.resolve(__dirname, '../../../ni/test_2026/test_2026.prj');
+        const cws2026 = path.resolve(__dirname, '../../../ni/test_2026/test_2026.cws');
+        if (fs.existsSync(fixture2026) && fs.existsSync(cws2026)) {
+          const prj2026 = parser.parseProject(fixture2026);
+          const ws2026 = parser.parseWorkspace(cws2026);
+          assert.strictEqual(prj2026.formatVersion, 2600);
+          assert.strictEqual(ws2026.formatVersion, 2600);
+
+          const inst2026: CviInstallation = {
+            root: path.join(tempDir, 'CVI2026'),
+            label: 'CVI2026',
+            version: '2026',
+            clangExe: path.join(tempDir, 'CVI2026', 'bin', 'clang', '3.3', 'clang.exe'),
+            clangCcExe: path.join(tempDir, 'CVI2026', 'bin', 'clang', '3.3', 'clang.exe'),
+            cvilinkExe: path.join(tempDir, 'CVI2026', 'bin', 'cvilink.exe'),
+            rcExe: 'rc.exe',
+            source: 'scan'
+          };
+          fs.mkdirSync(path.join(inst2026.root, 'bin', 'msvc'), { recursive: true });
+          const ref2026: CviWorkspaceProjectRef = {
+            index: 1,
+            name: 'test_2026',
+            relativePath: 'test_2026.prj',
+            absolutePath: fixture2026,
+            exists: true
+          };
+          const out2026 = path.join(tempDir, 'CVI2026_Out');
+          const { ninjaFile } = generator.generate({
+            projectRef: ref2026,
+            project: prj2026,
+            installation: inst2026,
+            buildMode: 'debug',
+            effectiveConfig: { mode: 'debug', displayLabel: 'Debug', is64Bit: false, isRelease: false },
+            outputDir: out2026,
+            finalTargetPath: path.join(out2026, 'test_2026.exe'),
+            buildOptions: parser.getNativeBuildOptions(fixture2026, cws2026, 'debug'),
+            targetSettings: parser.getNativeTargetSettings(fixture2026, 'debug')
+          });
+
+          const ninjaContent2026 = fs.readFileSync(ninjaFile, 'utf8');
+          const ccOptions2026 = fs.readFileSync(path.join(out2026, 'CC_options.txt'), 'utf8');
+          const linkOptions2026 = fs.readFileSync(path.join(out2026, 'link_options.txt'), 'utf8');
+
+          assert.ok(ninjaContent2026.includes('# Profile: LabWindows/CVI 2026'));
+          assert.ok(ninjaContent2026.includes('-D_CVI_="2600"'));
+          assert.ok(ninjaContent2026.includes('-cvi-file-encoding=ansi'));
+          assert.ok(ninjaContent2026.includes('-fcvi-decorate-path-names'));
+          assert.ok(ccOptions2026.includes('-fascii-in-identifiers'));
+          assert.ok(ccOptions2026.includes('-cvi-no-builtin-functions'));
+          assert.strictEqual(ccOptions2026.includes('-fno-complex'), false);
+          assert.ok(linkOptions2026.includes('-project:'));
         }
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });

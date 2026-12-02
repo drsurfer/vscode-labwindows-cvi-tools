@@ -12,16 +12,33 @@ import {
 export { hasFullDevelopmentSystemLicense };
 
 const CONFIG_SECTION = 'labwindowsCvi';
+const INSTALLATION_CACHE_TTL_MS = 10_000;
 
 export class CviInstallationService {
+  private readonly describeCache = new Map<string, { expiresAt: number; value: CviInstallation }>();
+  private scanCache: { expiresAt: number; value: CviInstallation[] } | undefined;
+
   constructor(private readonly output: vscode.OutputChannel) {}
+
+  invalidateCache(): void {
+    this.describeCache.clear();
+    this.scanCache = undefined;
+  }
 
   get configuration(): vscode.WorkspaceConfiguration {
     return vscode.workspace.getConfiguration(CONFIG_SECTION);
   }
 
   describe(root: string, source: CviInstallation['source']): CviInstallation {
-    return describeCviInstallation(root, source);
+    const key = `${source}|${path.win32.normalize(root).toLowerCase()}`;
+    const now = Date.now();
+    const cached = this.describeCache.get(key);
+    if (cached && now < cached.expiresAt) {
+      return cached.value;
+    }
+    const described = describeCviInstallation(root, source);
+    this.describeCache.set(key, { expiresAt: now + INSTALLATION_CACHE_TTL_MS, value: described });
+    return described;
   }
 
   getConfiguredInstallations(): CviInstallation[] {
@@ -30,7 +47,13 @@ export class CviInstallationService {
   }
 
   scanInstallations(): CviInstallation[] {
-    return scanCviInstallations();
+    const now = Date.now();
+    if (this.scanCache && now < this.scanCache.expiresAt) {
+      return this.scanCache.value;
+    }
+    const scanned = scanCviInstallations();
+    this.scanCache = { expiresAt: now + INSTALLATION_CACHE_TTL_MS, value: scanned };
+    return scanned;
   }
 
   getKnownInstallations(workspaceCviDir?: string): CviInstallation[] {
@@ -109,6 +132,7 @@ export class CviInstallationService {
     if (!configured.some((root) => path.normalize(root).toLowerCase() === installation!.root.toLowerCase())) {
       await this.configuration.update('installations', [...configured, installation.root], vscode.ConfigurationTarget.Global);
     }
+    this.invalidateCache();
 
     this.output.appendLine(`[CVI] Selected installation: ${installation.root}`);
     if (!installation.compileExe) {

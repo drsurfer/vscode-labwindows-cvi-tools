@@ -848,6 +848,7 @@ export class CviNinjaGenerator {
       path.join(progDataMsvc, 'gpib.lib'),
       path.join(niSharedMsvc, 'NIDAQmx.lib'),
       path.join(niSharedMsvc, 'nisyscfg.lib'),
+      path.join(niSharedMsvc, 'ivi.lib'),
       path.join(msvcDir, 'nivxi.lib'),
       path.join(progDataMsvc, 'nivxi.lib'),
       path.join(msvcDir, 'omp.lib'),
@@ -1362,7 +1363,8 @@ export function resolveCviVersionMacro(installation?: CviInstallation, formatVer
     formatVersion === 1700 ||
     formatVersion === 1701 ||
     formatVersion === 1900 ||
-    formatVersion === 2000;
+    formatVersion === 2000 ||
+    formatVersion === 2600;
   if (!installation) {
     if (recognizedFormat) {
       return String(formatVersion);

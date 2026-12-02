@@ -395,13 +395,95 @@ describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
         build: async () => true,
         resolveProjectEffectiveBuildConfig: () => ({ mode: 'debug64', displayLabel: 'Debug64' })
       };
-      const out = new MockOutputChannel('CVI') as any;
-      const launcher = new CviDebugLauncherService(parser, fakeWs, fakeSettings, fakeGdb, fakeBuildHost, out, out);
+      const mainOut = new MockOutputChannel('CVI') as any;
+      const traceOut = new MockOutputChannel('CVI Trace') as any;
+      const launcher = new CviDebugLauncherService(parser, fakeWs, fakeSettings, fakeGdb, fakeBuildHost, mainOut, traceOut);
       const cfg = await launcher.prepareDebugConfiguration(ref);
       assert.ok(cfg, 'prepareDebugConfiguration must return a config');
       assert.ok(String(cfg.miDebuggerArgs).includes('--readnow'), `miDebuggerArgs must include --readnow, got: ${cfg.miDebuggerArgs}`);
       assert.ok(String(cfg.miDebuggerArgs).includes(`--data-directory="${gdbDataDir}"`), 'miDebuggerArgs must preserve bundled data-directory');
+      assert.strictEqual(mainOut.lines.length, 0, 'Detailed GDB preparation logs must not clutter main Output');
+      assert.ok(traceOut.lines.some((line: string) => line.includes('[CVI Debug] Configured break interception')), 'Break interception log must go to Build Trace');
+      assert.ok(traceOut.lines.some((line: string) => line.includes('[CVI Debug] Prepared VS Code native debugging session (GDB)')), 'GDB prepared log must go to Build Trace');
+      assert.ok(traceOut.lines.some((line: string) => line.includes('Debugger :')), 'Debugger path log must go to Build Trace');
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('batchBuildModal emits a blank line in Output and Build Trace between consecutive configurations', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-batch-blank-'));
+    const prjPath = path.join(tmpDir, 'App.prj');
+    const cwsPath = path.join(tmpDir, 'App.cws');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2600',
+        'Target Type = "Executable"',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        '[Default Build Config Release]',
+        'Config Name = "Release"',
+        'Is 64-Bit = False',
+        'Is Release = True'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      cwsPath,
+      '[Workspace Header]\nVersion = 2600\nNumber of Projects = 1\nActive Project = 1\nProject 0001 = "App.prj"\n',
+      'utf8'
+    );
+
+    const origActive = vscode.debug.activeDebugSession;
+    const origQuickPick = vscode.window.showQuickPick;
+    let pickStep = 0;
+    (vscode.debug as any).activeDebugSession = undefined;
+    (vscode.window as any).showQuickPick = async (items: any[]) => {
+      pickStep++;
+      if (pickStep === 1) {
+        return [items[0], items[1]];
+      }
+      return items[0];
+    };
+
+    try {
+      const parser = new CviParser();
+      const projectRef = { index: 1, name: 'App', relativePath: 'App.prj', absolutePath: prjPath, exists: true };
+      const fakeWorkspaces: any = {
+        currentWorkspace: { path: cwsPath, name: 'App', activeProjectIndex: 1, projects: [projectRef] },
+        activeProjectRef: projectRef,
+        synchronizeLibrariesForWorkspace: () => undefined,
+        refresh: () => undefined
+      };
+      const mainOut = new MockOutputChannel('LabWindows/CVI') as any;
+      const traceOut = new MockOutputChannel('LabWindows/CVI Build Trace') as any;
+      const builds = new CviBuildService(parser, fakeWorkspaces, {} as any, {} as any, {} as any, mainOut, traceOut, {} as any);
+      builds.setDiscreteBuildService({
+        build: async () => {
+          mainOut.appendLine('Build complete. 1 succeeded, 0 up-to-date, 0 failed');
+          return true;
+        },
+        clean: async () => {
+          mainOut.appendLine('Cleaned');
+        }
+      } as any);
+
+      await builds.batchBuildModal(projectRef);
+
+      const secondHeaderIdx = mainOut.lines.indexOf('Build RELEASE');
+      assert.ok(secondHeaderIdx > 1, `Expected second configuration header in Output, got: ${JSON.stringify(mainOut.lines)}`);
+      assert.strictEqual(mainOut.lines[secondHeaderIdx - 1], '', 'Expected a blank separator line before second batch target in Output');
+
+      const secondTraceIdx = traceOut.lines.findIndex((line: string) => line.includes('Setting build mode to: RELEASE'));
+      assert.ok(secondTraceIdx > 0);
+      assert.strictEqual(traceOut.lines[secondTraceIdx - 1], '', 'Expected a blank separator line before second batch target in Build Trace');
+    } finally {
+      (vscode.window as any).showQuickPick = origQuickPick;
+      (vscode.debug as any).activeDebugSession = origActive;
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

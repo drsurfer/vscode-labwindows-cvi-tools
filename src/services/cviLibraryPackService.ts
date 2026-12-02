@@ -9,8 +9,56 @@ interface PackIdentity {
   version?: string;
 }
 
+interface PackFileStamp {
+  sourceMtimeMs: number;
+  sourceSize: number;
+  targetMtimeMs: number;
+  targetSize: number;
+}
+
+interface SeedStampData {
+  version: number;
+  legacyChecked: boolean;
+  packs: Record<string, PackFileStamp>;
+  jsonFiles: string[];
+}
+
+const SEED_STAMP_FILE = '.pack-seed.stamp';
+const SEED_STAMP_VERSION = 1;
+
+function readHeaderStringField(headerText: string, key: string): string | undefined {
+  const regex = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`);
+  const match = headerText.match(regex);
+  if (!match) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(`"${match[1]}"`) as string;
+  } catch {
+    return match[1];
+  }
+}
+
 function readPackIdentity(filePath: string): PackIdentity | undefined {
   try {
+    // Fast path: pack metadata keys live at the top of bundled JSON files (avoids parsing >15 MB).
+    const fd = fs.openSync(filePath, 'r');
+    let head = '';
+    try {
+      const buffer = Buffer.allocUnsafe(4096);
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      head = buffer.toString('utf8', 0, bytesRead);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const id = readHeaderStringField(head, 'id');
+    const name = readHeaderStringField(head, 'name');
+    const language = readHeaderStringField(head, 'language');
+    const version = readHeaderStringField(head, 'version');
+    if (id || version) {
+      return { id, name, language, version };
+    }
+
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as PackIdentity;
     return parsed && typeof parsed === 'object' ? parsed : undefined;
   } catch {
@@ -198,7 +246,104 @@ function replaceWritablePackWithBundledCleanCopy(context: vscode.ExtensionContex
   output.appendLine(`[CVI Libraries] Replaced obsolete writable ${label} with the clean bundled copy; backup written to: ${backup}`);
 }
 
-function backupAndRemoveLegacyPrivatePacks(context: vscode.ExtensionContext, output: vscode.OutputChannel): void {
+const BUNDLED_PACK_SPECS: ReadonlyArray<{ fileName: string; label: string }> = [
+  { fileName: 'cvi_pack.json', label: 'CVI library pack' },
+  { fileName: 'c_language_pack.json', label: 'C language and C DLL library pack' }
+];
+
+function safeStat(filePath: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(filePath);
+  } catch {
+    return undefined;
+  }
+}
+
+function readSeedStamp(targetDirectory: string): SeedStampData | undefined {
+  const stampPath = path.join(targetDirectory, SEED_STAMP_FILE);
+  try {
+    const parsed = JSON.parse(fs.readFileSync(stampPath, 'utf8')) as SeedStampData;
+    if (parsed && parsed.version === SEED_STAMP_VERSION && typeof parsed.packs === 'object') {
+      return parsed;
+    }
+  } catch {
+    // ignore invalid or missing stamp
+  }
+  return undefined;
+}
+
+function writeSeedStamp(targetDirectory: string, data: SeedStampData): void {
+  const stampPath = path.join(targetDirectory, SEED_STAMP_FILE);
+  try {
+    fs.writeFileSync(stampPath, JSON.stringify(data), 'utf8');
+  } catch {
+    // non-fatal cache write failure
+  }
+}
+
+function listActiveJsonFiles(targetDirectory: string): string[] {
+  try {
+    return fs.readdirSync(targetDirectory)
+      .filter((entry) => entry.toLowerCase().endsWith('.json') && !isRootBackupFileName(entry))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function isBundledPackStampCurrent(context: vscode.ExtensionContext, targetDirectory: string): boolean {
+  const stamp = readSeedStamp(targetDirectory);
+  if (!stamp || !stamp.legacyChecked) {
+    return false;
+  }
+
+  for (const spec of BUNDLED_PACK_SPECS) {
+    const source = vscode.Uri.joinPath(context.extensionUri, 'data', spec.fileName).fsPath;
+    const target = path.join(targetDirectory, spec.fileName);
+    const sourceStat = safeStat(source);
+    const targetStat = safeStat(target);
+    const stamped = stamp.packs[spec.fileName];
+    if (!sourceStat || !targetStat || !stamped) {
+      return false;
+    }
+    if (
+      sourceStat.mtimeMs !== stamped.sourceMtimeMs ||
+      sourceStat.size !== stamped.sourceSize ||
+      targetStat.mtimeMs !== stamped.targetMtimeMs ||
+      targetStat.size !== stamped.targetSize
+    ) {
+      return false;
+    }
+  }
+
+  try {
+    const entries = fs.readdirSync(targetDirectory);
+    if (entries.some((entry) => entry.toLowerCase().endsWith('.json') && isRootBackupFileName(entry))) {
+      return false;
+    }
+    const currentJsonFiles = entries
+      .filter((entry) => entry.toLowerCase().endsWith('.json') && !isRootBackupFileName(entry))
+      .sort();
+    if (currentJsonFiles.length !== stamp.jsonFiles.length) {
+      return false;
+    }
+    for (let i = 0; i < currentJsonFiles.length; i++) {
+      if (currentJsonFiles[i] !== stamp.jsonFiles[i]) {
+        return false;
+      }
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
+}
+
+function backupAndRemoveLegacyPrivatePacks(
+  context: vscode.ExtensionContext,
+  output: vscode.OutputChannel,
+  freshlySeededFiles: ReadonlySet<string>
+): void {
   const targetDirectory = path.join(context.globalStorageUri.fsPath, 'packs');
   if (!fs.existsSync(targetDirectory)) {
     return;
@@ -208,7 +353,7 @@ function backupAndRemoveLegacyPrivatePacks(context: vscode.ExtensionContext, out
 
   for (const entry of fs.readdirSync(targetDirectory)) {
     const lowerName = entry.toLowerCase();
-    if (!lowerName.endsWith('.json') || isRootBackupFileName(entry)) {
+    if (!lowerName.endsWith('.json') || isRootBackupFileName(entry) || freshlySeededFiles.has(lowerName)) {
       continue;
     }
 
@@ -242,7 +387,50 @@ function backupAndRemoveLegacyPrivatePacks(context: vscode.ExtensionContext, out
 }
 
 export function ensureBundledCviLibraryPack(context: vscode.ExtensionContext, output: vscode.OutputChannel): void {
-  seedOrUpgradeBundledPack(context, output, 'cvi_pack.json', 'CVI library pack');
-  seedOrUpgradeBundledPack(context, output, 'c_language_pack.json', 'C language and C DLL library pack');
-  backupAndRemoveLegacyPrivatePacks(context, output);
+  const targetDirectory = path.join(context.globalStorageUri.fsPath, 'packs');
+  if (isBundledPackStampCurrent(context, targetDirectory)) {
+    return;
+  }
+
+  const freshlySeededFiles = new Set<string>();
+  for (const spec of BUNDLED_PACK_SPECS) {
+    const source = vscode.Uri.joinPath(context.extensionUri, 'data', spec.fileName).fsPath;
+    const target = path.join(targetDirectory, spec.fileName);
+    const beforeStat = safeStat(target);
+    seedOrUpgradeBundledPack(context, output, spec.fileName, spec.label);
+    const sourceStat = safeStat(source);
+    const afterStat = safeStat(target);
+    if (
+      sourceStat &&
+      afterStat &&
+      (!beforeStat || afterStat.mtimeMs !== beforeStat.mtimeMs || afterStat.size !== beforeStat.size)
+    ) {
+      freshlySeededFiles.add(spec.fileName.toLowerCase());
+    }
+  }
+
+  backupAndRemoveLegacyPrivatePacks(context, output, freshlySeededFiles);
+
+  const packsStamp: Record<string, PackFileStamp> = {};
+  for (const spec of BUNDLED_PACK_SPECS) {
+    const sourceStat = safeStat(vscode.Uri.joinPath(context.extensionUri, 'data', spec.fileName).fsPath);
+    const targetStat = safeStat(path.join(targetDirectory, spec.fileName));
+    if (sourceStat && targetStat) {
+      packsStamp[spec.fileName] = {
+        sourceMtimeMs: sourceStat.mtimeMs,
+        sourceSize: sourceStat.size,
+        targetMtimeMs: targetStat.mtimeMs,
+        targetSize: targetStat.size
+      };
+    }
+  }
+
+  if (fs.existsSync(targetDirectory)) {
+    writeSeedStamp(targetDirectory, {
+      version: SEED_STAMP_VERSION,
+      legacyChecked: true,
+      packs: packsStamp,
+      jsonFiles: listActiveJsonFiles(targetDirectory)
+    });
+  }
 }

@@ -8782,13 +8782,19 @@ class CviTreeProvider implements vscode.TreeDataProvider<CviItem> {
   private filterTerm = '';
   private filteredItems: CviItem[] = [];
 
-  constructor(private db: CviDatabase) {
+  constructor(
+    private db: CviDatabase,
+    private readonly ensureLoaded?: () => Promise<void>
+  ) {
     this.rebuildFilter();
   }
 
-  setDatabase(db: CviDatabase): void {
+  setDatabase(db: CviDatabase, fireEvent = true): void {
     this.db = db;
-    this.refresh();
+    this.rebuildFilter();
+    if (fireEvent) {
+      this._onDidChangeTreeData.fire();
+    }
   }
 
   getDatabase(): CviDatabase {
@@ -8831,12 +8837,15 @@ class CviTreeProvider implements vscode.TreeDataProvider<CviItem> {
     return undefined;
   }
 
-  getChildren(element?: CviItem): Promise<CviItem[]> {
+  async getChildren(element?: CviItem): Promise<CviItem[]> {
+    if (this.ensureLoaded) {
+      await this.ensureLoaded();
+    }
     if (!element) {
       if (this.filterTerm) {
-        return Promise.resolve(this.filteredItems);
+        return this.filteredItems;
       }
-      return Promise.resolve((this.db.environments || []).map((env) => new CviItem(
+      return (this.db.environments || []).map((env) => new CviItem(
         'environment',
         env.name,
         vscode.TreeItemCollapsibleState.Collapsed,
@@ -8844,7 +8853,7 @@ class CviTreeProvider implements vscode.TreeDataProvider<CviItem> {
         undefined,
         'Environment',
         `environment:${env.name}`
-      )));
+      ));
     }
     if (element.kind === 'environment') {
       const environment = (this.db.environments || []).find((env) => env.name === element.labelText);
@@ -19309,12 +19318,55 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
 </html>`;
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext, waitForPackSeed?: Promise<void>): void {
   ensureCustomTreeIcons(context);
-  let currentData = loadExtensionData(context);
+  let currentData: ExtensionData = { db: { environments: [] }, packs: [] };
+  let searchEntries: ReturnType<typeof flattenFunctions> = [];
+  let hasLoadedData = false;
+  let loadDataPromise: Promise<void> | undefined;
+  let detailsPanel: vscode.WebviewPanel | undefined;
+  let currentPanelFunction: CviFunction | undefined;
+  let currentDetailsStateKey: string | undefined;
+  let pendingDetailsRender = false;
+  let choicePickerPanel: vscode.WebviewPanel | undefined;
+  let currentChoicePickerRequest: { targetIndex: number; defaultTargetIndex: number; values: string[]; applyDefaultIfEmpty: boolean; multiSelect?: boolean; valueSeparator?: string; emptyValue?: string } | undefined;
+  const packEditorPanels = new Map<string, vscode.WebviewPanel>();
 
-  const treeProvider = new CviTreeProvider(currentData.db);
-  const treeView = vscode.window.createTreeView('labwindowsCvi.libraryExplorer', { treeDataProvider: treeProvider, showCollapseAll: true });
+  let treeView: vscode.TreeView<CviItem>;
+  const ensureLoaded = async (fireTreeRefresh = true): Promise<void> => {
+    if (hasLoadedData) {
+      return;
+    }
+    if (!loadDataPromise) {
+      loadDataPromise = (async () => {
+        if (waitForPackSeed) {
+          await waitForPackSeed;
+        }
+        currentData = loadExtensionData(context);
+        searchEntries = flattenFunctions(currentData.db);
+        hasLoadedData = true;
+        treeProvider.setDatabase(currentData.db, fireTreeRefresh);
+        updateViewMessage(treeView, treeProvider);
+      })().finally(() => {
+        loadDataPromise = undefined;
+      });
+    }
+    await loadDataPromise;
+  };
+
+  const treeProvider = new CviTreeProvider(currentData.db, () => ensureLoaded(false));
+  treeView = vscode.window.createTreeView('labwindowsCvi.libraryExplorer', { treeDataProvider: treeProvider, showCollapseAll: true });
+
+  context.subscriptions.push(treeView.onDidChangeVisibility((event) => {
+    if (event.visible) {
+      void ensureLoaded(true);
+    }
+  }));
+
+  const warmupTimer = setTimeout(() => {
+    void ensureLoaded(true);
+  }, 1500);
+  context.subscriptions.push({ dispose: () => clearTimeout(warmupTimer) });
 
   context.subscriptions.push(treeView.onDidChangeSelection(async (event) => {
     const selected = event.selection[0];
@@ -19323,15 +19375,6 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     await showFunctionDetailsPanel(selected.functionData, { preserveFocus: true });
   }));
-  let searchEntries = flattenFunctions(currentData.db);
-
-  let detailsPanel: vscode.WebviewPanel | undefined;
-  let currentPanelFunction: CviFunction | undefined;
-  let currentDetailsStateKey: string | undefined;
-  let pendingDetailsRender = false;
-  let choicePickerPanel: vscode.WebviewPanel | undefined;
-  let currentChoicePickerRequest: { targetIndex: number; defaultTargetIndex: number; values: string[]; applyDefaultIfEmpty: boolean; multiSelect?: boolean; valueSeparator?: string; emptyValue?: string } | undefined;
-  const packEditorPanels = new Map<string, vscode.WebviewPanel>();
 
   const refreshSearchData = (): void => {
     searchEntries = flattenFunctions(treeProvider.getDatabase());
@@ -19516,7 +19559,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
 
   const reloadAllData = async (): Promise<void> => {
+    if (waitForPackSeed) {
+      await waitForPackSeed;
+    }
     currentData = loadExtensionData(context);
+    hasLoadedData = true;
     treeProvider.setDatabase(currentData.db);
     refreshSearchData();
     updateViewMessage(treeView, treeProvider);
@@ -19975,6 +20022,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.reloadPacks', refreshView));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.openVisualEditor', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Open visual library pack editor');
     if (!pack) {
       return;
@@ -20092,6 +20140,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.generateHeader', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack for header generation')
       ?? await vscode.window.showQuickPick(
         currentData.packs.map((candidate) => ({
@@ -20119,6 +20168,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.importPrototypes', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack that will receive imported prototypes');
     if (!pack) {
       return;
@@ -20139,6 +20189,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.importSymbols', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack that will receive imported symbols');
     if (!pack) {
       return;
@@ -20157,6 +20208,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.exportContent', async () => {
+    await ensureLoaded(true);
     const pack = await vscode.window.showQuickPick(
       currentData.packs.map((candidate) => ({
         label: candidate.name,
@@ -20183,6 +20235,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.addContent', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack that will receive added content');
     if (!pack) {
       return;
@@ -20198,6 +20251,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.deleteContent', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack that will have content removed');
     if (!pack) {
       return;
@@ -20213,6 +20267,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.addLanguageStarter', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack that will receive language packs, snippets, or DLL helpers');
     if (!pack) {
       return;
@@ -20228,6 +20283,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.importSnippetFile', async () => {
+    await ensureLoaded(true);
     const pack = await chooseWritablePack(currentData.packs, 'Choose a pack that will receive the imported snippet');
     if (!pack) {
       return;
@@ -20250,6 +20306,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.managePacks', async () => {
+    await ensureLoaded(true);
     const packChoice = await vscode.window.showQuickPick(
       currentData.packs.map((pack) => ({
         label: pack.name,
@@ -20410,6 +20467,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.findFunction', async () => {
+    await ensureLoaded(true);
     const quickPick = vscode.window.createQuickPick<FunctionQuickPickItem>();
     quickPick.title = 'Find Symbol';
     quickPick.placeholder = 'Type a function name, library, category, header, signature, or parameter name';
@@ -20515,6 +20573,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('labwindowsCvi.library.showFunctionDetailsByName', async (name?: string, fallback?: CviFunction) => {
+    await ensureLoaded(true);
     const wanted = String(name ?? '').trim().toLowerCase();
     const matched = wanted ? searchEntries.find((entry) => entry.fn.name.toLowerCase() === wanted)?.fn : undefined;
     const resolved = matched ?? fallback;

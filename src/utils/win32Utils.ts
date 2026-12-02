@@ -3,31 +3,54 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
+const pathExecutableCache = new Map<string, { pathEnv: string; result: string | undefined }>();
+
 /**
- * Searches the Windows system PATH for an executable using where.exe.
- * Spawns where.exe directly without invoking a command shell (cmd.exe / powershell.exe).
- * Normalizes found paths with path.win32 and validates physical existence on disk.
+ * Searches the Windows system PATH for an executable without spawning a subprocess.
+ * Resolves extensions using PATHEXT when no extension is provided, normalizes with path.win32,
+ * and validates existence on disk.
  */
 export function findExecutableOnPath(executableName: string): string | undefined {
-  try {
-    const result = cp.spawnSync('where.exe', [executableName], {
-      windowsHide: true,
-      encoding: 'utf8',
-      timeout: 3000
-    });
-    if (result.status === 0 && result.stdout) {
-      const lines = result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      for (const line of lines) {
-        const normalized = path.win32.normalize(line);
-        if (fs.existsSync(normalized)) {
-          return normalized;
+  const pathEnv = process.env.PATH ?? process.env.Path ?? '';
+  const cacheKey = executableName.toLowerCase();
+  const cached = pathExecutableCache.get(cacheKey);
+  if (cached && cached.pathEnv === pathEnv && (!cached.result || fs.existsSync(cached.result))) {
+    return cached.result;
+  }
+
+  const hasExt = path.win32.extname(executableName).length > 0;
+  const pathExts = hasExt
+    ? ['']
+    : (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+        .split(';')
+        .map((ext) => ext.trim())
+        .filter(Boolean);
+
+  let found: string | undefined;
+  const entries = pathEnv.split(path.win32.delimiter);
+  for (const rawDir of entries) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, '$1');
+    if (!dir) {
+      continue;
+    }
+    for (const ext of pathExts) {
+      const candidate = path.win32.normalize(path.win32.join(dir, `${executableName}${ext}`));
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          found = candidate;
+          break;
         }
+      } catch {
+        // Ignore inaccessible PATH entries
       }
     }
-  } catch {
-    // Return undefined on failure or execution timeout
+    if (found) {
+      break;
+    }
   }
-  return undefined;
+
+  pathExecutableCache.set(cacheKey, { pathEnv, result: found });
+  return found;
 }
 
 /**

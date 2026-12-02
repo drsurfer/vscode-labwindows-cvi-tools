@@ -10,12 +10,14 @@ import {
   CVI_2017_PROFILE,
   CVI_2019_PROFILE,
   CVI_2020_PROFILE,
+  CVI_2026_PROFILE,
   notifyUnrecognizedCviVersionOnce,
   resetUnrecognizedCviVersionNotifications,
   resolveCviVersionProfile
 } from '../../model/cviVersionProfile';
 import { CviParser } from '../../model/cviParser';
 import { CviInstallationService } from '../../services/cviInstallationService';
+import { ensureBundledCviLibraryPack } from '../../services/cviLibraryPackService';
 import { CviBuildService } from '../../services/cviBuildService';
 import { resolveUirTemplateVersion } from '../../services/cviTemplateService';
 import { MockOutputChannel } from '../mockVscode';
@@ -248,6 +250,65 @@ describe('CVI Version Profile & Multi-Version Compatibility Unit Tests', () => {
       assert.ok(noneRes.args.includes('-debuglevel=1'), `Expected -debuglevel=1, got: ${noneRes.args.join(' ')}`);
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('resolveCviVersionProfile resolves CVI 2026 (2600) cleanly without unrecognized-version warnings', () => {
+    resetUnrecognizedCviVersionNotifications();
+    const resByPrj = resolveCviVersionProfile({ formatVersion: 2600 });
+    assert.strictEqual(resByPrj.recognized, true);
+    assert.strictEqual(resByPrj.profile, CVI_2026_PROFILE);
+    assert.strictEqual(resByPrj.numericVersion, 2600);
+    assert.strictEqual(resByPrj.profile.supportsEncodingFlag, true);
+    assert.strictEqual(resByPrj.profile.supportsDecoratePathNames, true);
+    assert.strictEqual(resByPrj.profile.supportsAsciiInIdentifiers, true);
+    assert.strictEqual(resByPrj.profile.supportsNoBuiltinFunctions, true);
+    assert.strictEqual(resByPrj.profile.supportsLinkProjectFlag, true);
+    assert.strictEqual(resByPrj.profile.requiresDefaultOpenMpDefine, false);
+
+    const resByInst = resolveCviVersionProfile({
+      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2026', label: 'CVI2026' }
+    });
+    assert.strictEqual(resByInst.recognized, true);
+    assert.strictEqual(resByInst.profile, CVI_2026_PROFILE);
+    assert.strictEqual(resByInst.numericVersion, 2600);
+    assert.strictEqual(notifyUnrecognizedCviVersionOnce('C:\\Proj\\Test2026.cws', resByPrj), false);
+    assert.strictEqual(resolveUirTemplateVersion('auto', 'C:\\Program Files (x86)\\National Instruments\\CVI2026'), 'cvi2020');
+  });
+
+  test('CviInstallationService caches described installations and ensureBundledCviLibraryPack writes fast seed stamp', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_startup_cache_'));
+    const installDir = path.join(tempRoot, 'CVI2026');
+    const storageDir = path.join(tempRoot, 'globalStorage');
+    const repoRoot = path.resolve(__dirname, '../../..');
+
+    fs.mkdirSync(path.join(installDir, 'bin', 'clang', '3.3'), { recursive: true });
+    fs.writeFileSync(path.join(installDir, 'bin', 'clang', '3.3', 'clang.exe'), '');
+
+    try {
+      const out = new MockOutputChannel('Test') as any;
+      const service = new CviInstallationService(out);
+      const first = service.describe(installDir, 'scan');
+      const second = service.describe(installDir, 'scan');
+      assert.strictEqual(first, second, 'Cached describe() must return the memoized installation object within TTL');
+
+      service.invalidateCache();
+      const third = service.describe(installDir, 'scan');
+      assert.notStrictEqual(first, third, 'invalidateCache() must force fresh discovery');
+
+      const fakeCtx = {
+        extensionUri: mockVscode.Uri.file(repoRoot),
+        globalStorageUri: mockVscode.Uri.file(storageDir)
+      } as any;
+      ensureBundledCviLibraryPack(fakeCtx, out);
+      const stampPath = path.join(storageDir, 'packs', '.pack-seed.stamp');
+      assert.ok(fs.existsSync(stampPath), 'Seed stamp must be created after seeding bundled packs');
+
+      const linesBeforeSecondRun = out.lines.length;
+      ensureBundledCviLibraryPack(fakeCtx, out);
+      assert.strictEqual(out.lines.length, linesBeforeSecondRun, 'Stamped second run must hit fast-path with zero pack re-seeding or logging');
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
     }
   });
 });

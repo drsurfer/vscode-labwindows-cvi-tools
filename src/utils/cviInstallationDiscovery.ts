@@ -155,6 +155,37 @@ function findWindowsSdkLibPath(is64: boolean): string | undefined {
   return undefined;
 }
 
+const DISCOVERY_TOOL_CACHE_TTL_MS = 15_000;
+let cachedEnvironmentTools:
+  | {
+      expiresAt: number;
+      rcExe: string | undefined;
+      sdkHeaderPath: string | undefined;
+      windowsSdkLibPath32: string | undefined;
+      windowsSdkLibPath64: string | undefined;
+    }
+  | undefined;
+
+function getEnvironmentToolchainPaths(): {
+  rcExe: string | undefined;
+  sdkHeaderPath: string | undefined;
+  windowsSdkLibPath32: string | undefined;
+  windowsSdkLibPath64: string | undefined;
+} {
+  const now = Date.now();
+  if (cachedEnvironmentTools && now < cachedEnvironmentTools.expiresAt) {
+    return cachedEnvironmentTools;
+  }
+  cachedEnvironmentTools = {
+    expiresAt: now + DISCOVERY_TOOL_CACHE_TTL_MS,
+    rcExe: findRcExe(),
+    sdkHeaderPath: findSdkHeaderPath(),
+    windowsSdkLibPath32: findWindowsSdkLibPath(false),
+    windowsSdkLibPath64: findWindowsSdkLibPath(true)
+  };
+  return cachedEnvironmentTools;
+}
+
 export function describeCviInstallation(root: string, source: CviInstallation['source']): CviInstallation {
   let normalizedRoot = path.win32.normalize(root);
   try {
@@ -166,6 +197,7 @@ export function describeCviInstallation(root: string, source: CviInstallation['s
   const versionMatch = label.match(/cvi(\d+)/i) ?? normalizedRoot.match(/cvi(\d+)/i);
   const version = versionMatch ? versionMatch[1] : undefined;
   const clangExe = findClang(normalizedRoot);
+  const envTools = getEnvironmentToolchainPaths();
 
   return {
     root: normalizedRoot,
@@ -176,10 +208,10 @@ export function describeCviInstallation(root: string, source: CviInstallation['s
     clangCcExe: clangExe ?? findExecutable(normalizedRoot, ['clang.exe', 'clang-cl.exe', 'clang-cc.exe'], true),
     clangExe,
     cvilinkExe: findExecutable(normalizedRoot, ['cvilink.exe']),
-    rcExe: findRcExe(),
-    sdkHeaderPath: findSdkHeaderPath(),
-    windowsSdkLibPath32: findWindowsSdkLibPath(false),
-    windowsSdkLibPath64: findWindowsSdkLibPath(true),
+    rcExe: envTools.rcExe,
+    sdkHeaderPath: envTools.sdkHeaderPath,
+    windowsSdkLibPath32: envTools.windowsSdkLibPath32,
+    windowsSdkLibPath64: envTools.windowsSdkLibPath64,
     source
   };
 }

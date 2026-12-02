@@ -144,7 +144,7 @@ export class CviDebugLauncherService {
 
     const breakOnRuntimeErrors = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.breakOnRuntimeErrors', true);
     if (breakOnRuntimeErrors) {
-      this.output.appendLine('[CVI Debug] Configured break interception for CVI runtime and library errors.');
+      this.traceOutput.appendLine('[CVI Debug] Configured break interception for CVI runtime and library errors.');
       if (is64) {
         const hookOffset = 247;
         const msgExpr = '(char*)$rdx';
@@ -246,8 +246,8 @@ export class CviDebugLauncherService {
       setupCommands
     };
 
-    this.output.appendLine(`[CVI Debug] Prepared VS Code native debugging session (GDB) for ${executablePath}...`);
-    this.output.appendLine(`  Debugger : ${gdbPath}`);
+    this.traceOutput.appendLine(`[CVI Debug] Prepared VS Code native debugging session (GDB) for ${executablePath}...`);
+    this.traceOutput.appendLine(`  Debugger : ${gdbPath}`);
     return debugConfig;
   }
 
