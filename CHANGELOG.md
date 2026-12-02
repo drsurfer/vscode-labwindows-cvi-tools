@@ -2,6 +2,14 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.69] - 2026-12-02
+
+### Added & Improved
+- **Third-Party License Compliance (`licenses/`, `THIRD_PARTY_NOTICES.md`, `README.md`)**:
+  - Added `licenses/` containing verbatim official license texts for all bundled toolchain components under `bin/toolchain/`: `Apache-2.0.txt` (Ninja `1.13.2`), `GPL-3.0.txt` (GNU GDB `18.1`, GNU Binutils `objcopy.exe` `2.47`, and GPL support libraries), `LGPL-3.0.txt`, `LGPL-2.1.txt`, `GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt`, `PSF-2.0-Python-3.9.txt`, `BSD-3-Clause.txt`, `BSD-2-Clause.txt`, `MIT.txt`, `X11-ncurses.txt`, `Zlib.txt`, and `0BSD.txt`.
+  - Added `THIRD_PARTY_NOTICES.md` with an inventory of all bundled binaries and runtime DLLs plus Section 6 GPLv3 Corresponding Source provenance and written-offer details.
+  - Updated `README.md` (`## License`) to link `THIRD_PARTY_NOTICES.md` and `licenses/` while keeping root `LICENSE` strictly pure MIT.
+
 ## [0.0.68] - 2026-12-02
 
 ### Added & Improved

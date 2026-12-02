@@ -81,3 +81,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 - Copyright (c) 2026 DrSurfer
 - Portions Copyright (c) 2026 JC Tools
+
+### Third-Party Bundled Tools
+
+This extension bundles prebuilt standalone toolchain binaries under `bin/toolchain/` (`ninja.exe`, `gdb.exe`, `objcopy.exe`, Python 3.9, and WinLibs MinGW-w64 runtime DLLs), each governed by its own open-source license (**Apache-2.0**, **GPLv3+**, **LGPL**, **PSF-2.0**, and permissive licenses). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [licenses/](licenses/) directory for full license texts and source-availability notices.
