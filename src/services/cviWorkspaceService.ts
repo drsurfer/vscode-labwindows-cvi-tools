@@ -11,7 +11,7 @@ import { getConfiguredCviEncoding, readCviTextFile, writeCviTextFile } from '../
 
 const LAST_WORKSPACE_KEY = 'labwindowsCvi.lastWorkspace';
 const RECENT_ITEMS_KEY = 'labwindowsCvi.recentItems';
-const CVI_WORKSPACE_SUFFIX = ' (workspace LabWindows)';
+const LEGACY_CVI_WORKSPACE_SUFFIX = ' (workspace LabWindows)';
 
 export interface CviLaunchConfigurationEntry {
   name: string;
@@ -98,7 +98,7 @@ export function buildCompanionCodeWorkspaceDocument(
   launchConfigLabel?: string
 ): CompanionCodeWorkspaceDoc {
   const workspaceDir = path.dirname(cwsPath);
-  const label = `${workspace.name}${CVI_WORKSPACE_SUFFIX}`;
+  const label = workspace.name;
 
   let existing: Record<string, any> = {};
   if (existingRawJson) {
@@ -416,12 +416,12 @@ export class CviWorkspaceService implements vscode.Disposable {
       return undefined;
     }
     const base = path.basename(wsFile.fsPath, '.code-workspace');
-    if (base.endsWith(CVI_WORKSPACE_SUFFIX)) {
-      const cwsName = base.slice(0, -CVI_WORKSPACE_SUFFIX.length);
-      const candidate = path.join(path.dirname(wsFile.fsPath), `${cwsName}.cws`);
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
+    const cwsName = base.endsWith(LEGACY_CVI_WORKSPACE_SUFFIX)
+      ? base.slice(0, -LEGACY_CVI_WORKSPACE_SUFFIX.length)
+      : base;
+    const candidate = path.join(path.dirname(wsFile.fsPath), `${cwsName}.cws`);
+    if (fs.existsSync(candidate)) {
+      return candidate;
     }
     return undefined;
   }
@@ -783,10 +783,9 @@ export class CviWorkspaceService implements vscode.Disposable {
 
   private async registerNativeWorkspace(filePath: string, workspace: CviWorkspace): Promise<void> {
     const workspaceDir = path.dirname(filePath);
-    const label = `${workspace.name}${CVI_WORKSPACE_SUFFIX}`;
 
     // 1. Sync companion .code-workspace file cleanly (without mutating open single-folder windows into Untitled Workspaces)
-    const codeWorkspacePath = path.join(workspaceDir, `${label}.code-workspace`);
+    const codeWorkspacePath = path.join(workspaceDir, `${workspace.name}.code-workspace`);
     try {
       const existingRaw = fs.existsSync(codeWorkspacePath) ? fs.readFileSync(codeWorkspacePath, 'utf8') : undefined;
       const doc = buildCompanionCodeWorkspaceDocument(

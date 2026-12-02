@@ -300,7 +300,7 @@ describe('CviParser Unit Tests', () => {
     });
 
     const doc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson, 'Debug64');
-    assert.strictEqual(doc.folders[0].name, 'Suite (workspace LabWindows)');
+    assert.strictEqual(doc.folders[0].name, 'Suite');
     assert.strictEqual(doc.folders[0].path, '.');
     assert.ok(doc.folders.some((f) => f.path === '../SharedLib'), 'External sibling .prj directory must be included');
     assert.ok(doc.folders.some((f) => f.path === '../Docs'), 'Existing user folder must be preserved');

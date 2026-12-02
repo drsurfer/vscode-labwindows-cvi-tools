@@ -2,6 +2,22 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.67] - 2026-12-02
+
+### Improved & Changed
+- **Sidebar & Toolbar Polish (`package.json`, `extension.ts`, `QuickActionsView`)**:
+  - Updated the Activity Bar title to `LabWindows/CVI Tools` and renamed the first sidebar card from `CVI Workspace` to `Workspace`.
+  - Removed the dynamic build-mode (`D32`/`R32`/`D64`/`R64`) and target-type (`EXE`/`DLL`/`LIB`) icons from the `Workspace` card title bar and finalized the 9 toolbar actions in exact order: `LW/CVI Tools Home`, `Open Workspace or Project...`, `Open Recent Workspace or Project...`, `Target Settings...`, `Build Options...`, `Build / Rebuild / Clean`, `Run`, `Debug` (`$(bug)`), and `Refresh Workspace`.
+  - Changed `labwindowsCvi.run` (`▶`) and its Status Bar entry to **Run only** (executes the active configuration `.exe` without building; disabled for DLL/LIB targets). Added Status Bar dimming/disabling when a target is not an EXE or Debug is selected in a Release/non-EXE configuration.
+  - Updated the **Actions** sidebar (`Run` category) to place **`Run`** first (with the active `.exe` name, enabled only when the target is an Executable and exists on disk) and **`Debug`** second (with the relative `.exe` name, disabled via lock icon for `DLL`/`LIB` targets or Release configurations).
+  - Removed redundant `LabWindows/CVI:` / `CVI:` prefixes from command titles and Status Bar tooltips while organizing commands cleanly under `"category": "LabWindows/CVI"`.
+- **Home Panel (`src/views/homePanel.ts`)**:
+  - Reviewed and integrated manual CSS/HTML improvements, fixed `.nav-button` vertical sizing and header spacing, and updated the `Build + Run` action button to `Run` (disabled when the active target is not an Executable).
+- **Dynamic IntelliSense (`CviCppToolsService`)**:
+  - `c_cpp_properties.json` and configuration sync now adapt dynamically to the active architecture (`windows-clang-x64` vs `windows-clang-x86`), project `Enable C99 Extensions` flag (`c99` vs `c89`), Debug/Release/bitness `#define`s, and omit `cppStandard` unless the workspace contains C++ sources.
+- **Simplified Workspace Naming (`CviWorkspaceService`)**:
+  - Companion workspaces are now saved as `<name>.code-workspace` instead of `<name> (workspace LabWindows).code-workspace` (while retaining backwards-compatible `.cws` resolution for existing files).
+
 ## [0.0.66] - 2026-12-01
 
 ### Fixed & Improved

@@ -79,7 +79,7 @@ export class HomePanel implements vscode.Disposable {
 
     this.panel = vscode.window.createWebviewPanel(
       'labwindowsCvi.home',
-      'LabWindows/CVI Home',
+      'LW/CVI Tools Home',
       { viewColumn: vscode.ViewColumn.One, preserveFocus: options?.preserveFocus ?? false },
       {
         enableScripts: true,
@@ -297,20 +297,19 @@ function renderHtml(state: HomeState): string {
 
   const workspaceActions = hasWorkspace ? `
         <div class="actions">
-          <button data-command="labwindowsCvi.openWorkspace">Open another workspace</button>
-          <button class="secondary" data-command="labwindowsCvi.createWorkspaceProject">Create</button>
+          <button data-command="labwindowsCvi.openWorkspace">Open workspace</button>
+          <button class="secondary" data-command="labwindowsCvi.createWorkspaceProject">New...</button>
         </div>` : '';
 
+  const isExeTarget = state.targetType === 'Executable';
   const projectActions = hasProject ? `
         <div class="actions project-actions">
-          <button data-command="labwindowsCvi.chooseBuildAction">Build / rebuild / clean</button>
-          <button class="secondary" data-command="labwindowsCvi.run">Build + run</button>
+          <button data-command="labwindowsCvi.chooseBuildAction">Build / Rebuild / Clean</button>
+          <button class="secondary ${isExeTarget ? '' : 'disabled'}" ${isExeTarget ? 'data-command="labwindowsCvi.run"' : 'disabled title="Run is available only for Executable targets"'}>Run</button>
           <button class="secondary" data-command="labwindowsCvi.chooseRunAction">Run options</button>
           <button class="secondary" data-command="labwindowsCvi.selectBuildMode">Build mode</button>
-          <button class="secondary" data-command="labwindowsCvi.selectTargetType">Target type</button>
           <button class="secondary" data-command="labwindowsCvi.editTargetSettings">Target settings</button>
           <button class="secondary" data-command="labwindowsCvi.editBuildOptions">Build options</button>
-          <button class="secondary" data-command="labwindowsCvi.createNewFile">Create file</button>
         </div>` : '';
 
   return `<!DOCTYPE html>
@@ -436,14 +435,15 @@ function renderHtml(state: HomeState): string {
       align-items: center;
       justify-content: center;
       width: 60px;
-      height: 54px;
+      min-height: 54px;
+      height: auto;
       border-radius: 6px;
       border: none;
       background: transparent;
       color: var(--vscode-foreground);
       cursor: pointer;
       transition: background 0.15s, color 0.15s;
-      padding: 0;
+      padding: 6px 2px;
     }
     .nav-button:hover:not(.disabled) {
       background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08));
@@ -466,6 +466,10 @@ function renderHtml(state: HomeState): string {
       font-size: 11px;
       margin-top: 4px;
       font-weight: 500;
+      line-height: 1.15;
+    }
+    .nav-button span + span {
+      margin-top: 1px;
     }
 
     /* --- SCROLLABLE MAIN CONTENT AREA --- */
@@ -591,6 +595,7 @@ function renderHtml(state: HomeState): string {
     .tools-grid { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
     .card { border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2)); background: var(--vscode-sideBar-background); padding: 17px; border-radius: 8px; min-width: 0; }
     .card-header { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; }
+    .card-header > span { margin-left: auto; color: var(--vscode-descriptionForeground); font-size: 12px; }
     .tile-icon { display: grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 9px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-size: 11px; font-weight: 800; letter-spacing: .3px; }
     .title-stack { min-width: 0; }
     .title-stack strong { display: block; font-size: 15px; overflow-wrap: anywhere; }
@@ -738,6 +743,7 @@ function renderHtml(state: HomeState): string {
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
+        <span>Target</span>
         <span>Settings</span>
       </button>
     </nav>
@@ -766,30 +772,18 @@ function renderHtml(state: HomeState): string {
           </div>
           <div class="hero-description">
             <h2>Modern CVI Development in Visual Studio Code</h2>
-            <p>Manage LabWindows/CVI workspaces and projects, native builds, run integrated GDB / MSVC debug sessions, and explore CVI library APIs seamlessly.</p>
+            <p>Manage LabWindows/CVI workspaces and projects, native builds, integrated debug and more...</p>
           </div>
         </div>
 
         <!-- WORKSPACE AND PROJECT OVERVIEW -->
         <section class="section">
           <div class="section-heading">
-            <h2>Workspace and active project</h2>
-            <span>${escapeHtml(projectCountLabel)}</span>
+            <h2>Active Project</h2>
+            
           </div>
           ${emptyState}
           <div class="overview-grid">
-            <article class="card">
-              <div class="card-header">
-                <div class="tile-icon">WS</div>
-                <div class="title-stack">
-                  <small>Workspace</small>
-                  <strong>${workspaceName}</strong>
-                </div>
-              </div>
-              <div class="path">${workspacePath}</div>
-              ${workspaceActions}
-            </article>
-
             <article class="card">
               <div class="card-header">
                 <div class="tile-icon">PRJ</div>
@@ -801,6 +795,19 @@ function renderHtml(state: HomeState): string {
               <div class="path">${projectPath}</div>
               <span class="tag">${mode}</span><span class="tag">${targetType}</span>
               ${projectActions}
+            </article>
+            
+            <article class="card">
+              <div class="card-header">
+                <div class="tile-icon">CWS</div>
+                <div class="title-stack">
+                  <small>Workspace</small>
+                  <strong>${workspaceName}</strong>
+                </div>
+                <span>${escapeHtml(projectCountLabel)}</span>
+              </div>
+              <div class="path">${workspacePath}</div>
+              ${workspaceActions}
             </article>
           </div>
         </section>

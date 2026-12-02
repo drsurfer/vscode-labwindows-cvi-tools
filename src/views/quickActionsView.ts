@@ -1,9 +1,13 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
+import { CviParser } from '../model/cviParser';
 import { CviBuildMode, modeDescription } from '../model/types';
 import { CviBuildService } from '../services/cviBuildService';
 import { CviProjectSettingsService } from '../services/cviProjectSettingsService';
 import { CviWorkspaceService } from '../services/cviWorkspaceService';
+import { normalizeRuntimePath } from '../utils/pathUtils';
 
 interface QuickActionsSummary {
   workspaceName: string;
@@ -196,8 +200,64 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
 
     // Children of "Run" category
     if (element.id === 'category_run') {
+      const isExe = summary.targetType === 'Executable';
+      const isDebugging = Boolean(vscode.debug.activeDebugSession);
+      const effectiveScope = summary.customConfig || summary.buildMode;
+      const prjExistsOnDisk = fs.existsSync(summary.projectPath);
+      const parsedTarget = prjExistsOnDisk
+        ? new CviParser().getTargetPath(summary.projectPath, effectiveScope)
+        : undefined;
+      const fallbackExe = path.win32.join(path.win32.dirname(summary.projectPath), `${summary.projectName}.exe`);
+      const resolvedTargetPath = parsedTarget
+        ? normalizeRuntimePath(parsedTarget)
+        : fallbackExe;
+      const exeName = isExe ? path.win32.basename(resolvedTargetPath) : summary.projectName;
+      const exeExists = isExe && fs.existsSync(resolvedTargetPath);
+      const isDebugConfig = prjExistsOnDisk
+        ? resolveBuildConfigFlags(summary.projectPath, summary.buildMode, summary.customConfig).isDebug
+        : summary.buildMode === 'debug' || summary.buildMode === 'debug64';
+
+      const runNode: QuickActionNode = isExe && exeExists && !isDebugging
+        ? action('Run', 'labwindowsCvi.run', 'play', exeName, `Run ${exeName}`)
+        : {
+            label: 'Run',
+            description: isDebugging
+              ? `${exeName} (debugging)`
+              : !isExe
+                ? `(Disabled: ${summary.targetType})`
+                : `${exeName} (not built)`,
+            icon: 'lock',
+            collapsibleState: vscode.TreeItemCollapsibleState.None,
+            contextValue: 'cviQuickActionDisabled',
+            tooltip: isDebugging
+              ? 'Debugging session already active'
+              : !isExe
+                ? `Run is only available for Executable targets (${summary.projectName} is ${summary.targetType})`
+                : `Executable not found (${exeName}). Build first before running.`
+          };
+
+      const debugNode: QuickActionNode = isExe && isDebugConfig && !isDebugging
+        ? action('Debug', 'labwindowsCvi.debugWithVsCode', 'bug', exeName, `Debug ${exeName} with GDB`)
+        : {
+            label: 'Debug',
+            description: isDebugging
+              ? `${exeName} (debugging)`
+              : !isExe
+                ? `(Disabled: ${summary.targetType})`
+                : `${exeName} (Release)`,
+            icon: 'lock',
+            collapsibleState: vscode.TreeItemCollapsibleState.None,
+            contextValue: 'cviQuickActionDisabled',
+            tooltip: isDebugging
+              ? 'Debugging session already active'
+              : !isExe
+                ? `Debug is disabled for ${summary.targetType} targets`
+                : `Switch to a Debug configuration to debug ${exeName}`
+          };
+
       return [
-        action(`Debug ${summary.projectName}`, 'labwindowsCvi.debugWithVsCode', 'debug', undefined, `Build and debug ${summary.projectName} with native VS Code debugger (GDB)`),
+        runNode,
+        debugNode,
         action('Command line', 'labwindowsCvi.quickActions.editCommandLine', 'terminal', summary.commandLine, 'Click to edit runtime command-line arguments'),
         action('Working directory', 'labwindowsCvi.quickActions.editWorkingDirectory', 'folder', summary.workingDirectory, 'Click to edit runtime working directory'),
         action('Environment', 'labwindowsCvi.quickActions.editEnvironment', 'symbol-key', summary.environment, 'Click to edit runtime environment options')

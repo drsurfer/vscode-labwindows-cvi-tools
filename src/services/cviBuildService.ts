@@ -1104,17 +1104,21 @@ export class CviBuildService {
     await this.runWithoutBuild(ref);
   }
 
-  async runWithoutBuild(projectRef?: CviWorkspaceProjectRef): Promise<void> {
+  async runWithoutBuild(projectRef?: CviWorkspaceProjectRef, options?: { requireExeOnly?: boolean }): Promise<void> {
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
       vscode.window.showErrorMessage('No existing CVI project is available to run.');
       return;
     }
     const project = this.workspaces.getProject(ref);
+    if (options?.requireExeOnly && project?.targetType !== 'Executable') {
+      vscode.window.showWarningMessage(`Run is available only for Executable targets (${ref.name} is ${project?.targetType || 'not an Executable'}).`);
+      return;
+    }
     const run = this.projectSettings.getSettings(ref).run;
     const effective = this.resolveProjectEffectiveBuildConfig(ref, ref);
     const targetPath = this.parser.getTargetPath(ref.absolutePath, effective.customName || effective.mode);
-    const useExternalHost = project?.targetType === 'Dynamic Link Library' && run.externalProcessPath.trim().length > 0;
+    const useExternalHost = !options?.requireExeOnly && project?.targetType === 'Dynamic Link Library' && run.externalProcessPath.trim().length > 0;
     const rawExecutablePath = useExternalHost ? run.externalProcessPath.trim() : targetPath;
     if (!rawExecutablePath) {
       vscode.window.showErrorMessage(`The output target for ${ref.name} could not be resolved from the CVI project.`);
@@ -1133,7 +1137,7 @@ export class CviBuildService {
         vscode.window.showErrorMessage(`The external executable configured for DLL debugging does not exist: ${executablePath}`);
         this.output.appendLine(`[CVI] DLL external executable not found: ${executablePath}`);
       } else {
-        vscode.window.showErrorMessage(`The executable does not exist: ${executablePath}. Use Build and Run to create the target before launching it.`);
+        vscode.window.showErrorMessage(`The executable does not exist: ${executablePath}. Build the target before running it.`);
         this.output.appendLine(`[CVI] Executable not found: ${executablePath}`);
       }
       return;

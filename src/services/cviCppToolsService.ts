@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviParser } from '../model/cviParser';
+import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviInstallation, CviWorkspace } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
 
@@ -490,6 +491,51 @@ export class CviCppToolsService implements vscode.Disposable {
     return !!installation && isPathInside(candidate, installation.root);
   }
 
+  private resolveActiveIntelliSenseContext(workspace: CviWorkspace): {
+    intelliSenseMode: 'windows-clang-x64' | 'windows-clang-x86';
+    cStandard: 'c99' | 'c89';
+    hasCppSources: boolean;
+    defines: string[];
+  } {
+    const cfg = vscode.workspace.getConfiguration('labwindowsCvi');
+    const buildMode = cfg.get<string>('buildMode', 'debug');
+    const customConfig = cfg.get<string>('customBuildConfiguration', '').trim();
+    const configScope = customConfig || buildMode;
+    const activeRef = workspace.projects.find((p) => p.index === workspace.activeProjectIndex) ?? workspace.projects[0];
+    const flags = activeRef?.exists && fs.existsSync(activeRef.absolutePath)
+      ? resolveBuildConfigFlags(activeRef.absolutePath, buildMode, customConfig)
+      : { isDebug: buildMode === 'debug' || buildMode === 'debug64', is64: buildMode === 'debug64' || buildMode === 'release64' };
+
+    const projectDefines: string[] = [];
+    let enableC99 = true;
+    let hasCppSources = false;
+    for (const projectRef of workspace.projects) {
+      if (!projectRef.exists) {
+        continue;
+      }
+      try {
+        const buildOpts = this.parser.getNativeBuildOptions(projectRef.absolutePath, workspace.path, configScope);
+        projectDefines.push(...parseCompilerDefines(buildOpts.compilerDefines));
+        if (!buildOpts.enableC99) {
+          enableC99 = false;
+        }
+      } catch { /* ignore project parse failure */ }
+      try {
+        const parsedProject = this.parser.parseProject(projectRef.absolutePath);
+        if (parsedProject.files.some((file) => isCppFile(file.absolutePath))) {
+          hasCppSources = true;
+        }
+      } catch { /* ignore project parse failure */ }
+    }
+
+    return {
+      intelliSenseMode: flags.is64 ? 'windows-clang-x64' : 'windows-clang-x86',
+      cStandard: enableC99 ? 'c99' : 'c89',
+      hasCppSources,
+      defines: unique([...defaultDefines(flags.is64, flags.isDebug), ...projectDefines])
+    };
+  }
+
   private provideConfigurations(uris: vscode.Uri[]): SourceFileConfigurationItem[] {
     const workspace = this.currentWorkspace;
     if (!workspace) {
@@ -500,13 +546,14 @@ export class CviCppToolsService implements vscode.Disposable {
       return [];
     }
     const paths = this.getProviderPaths(workspace, installation);
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
     return uris.filter((uri) => this.canProvideConfiguration(uri)).map((uri) => ({
       uri,
       configuration: {
         includePath: paths.includePath,
-        defines: defaultDefines(),
-        intelliSenseMode: 'windows-clang-x86',
-        standard: isCppFile(uri.fsPath) ? 'c++17' : 'c11',
+        defines: activeCtx.defines,
+        intelliSenseMode: activeCtx.intelliSenseMode,
+        standard: isCppFile(uri.fsPath) ? 'c++17' : activeCtx.cStandard,
         ...(paths.compilerPath ? { compilerPath: paths.compilerPath } : {})
       }
     }));
@@ -685,31 +732,19 @@ export class CviCppToolsService implements vscode.Disposable {
       ...additional.map(existingPath)
     ].filter((value): value is string => !!value).map(toForwardSlashes));
 
-    const projectDefines: string[] = [];
-    let enableC99 = true;
-    for (const projectRef of workspace.projects) {
-      if (projectRef.exists) {
-        try {
-          const buildOpts = this.parser.getNativeBuildOptions(projectRef.absolutePath, workspace.path, 'debug');
-          projectDefines.push(...parseCompilerDefines(buildOpts.compilerDefines));
-          if (!buildOpts.enableC99) {
-            enableC99 = false;
-          }
-        } catch { /* ignore project parse failure */ }
-      }
-    }
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
 
     const configuration: CppToolsConfiguration = {
       name: MANAGED_CONFIGURATION_NAME,
-      intelliSenseMode: 'windows-clang-x86',
-      cStandard: enableC99 ? 'c99' : 'c11',
-      cppStandard: 'c++17',
+      intelliSenseMode: activeCtx.intelliSenseMode,
+      cStandard: activeCtx.cStandard,
+      ...(activeCtx.hasCppSources ? { cppStandard: 'c++17' } : {}),
       includePath,
       browse: {
         path: browsePath,
         limitSymbolsToIncludedHeaders: false
       },
-      defines: unique([...defaultDefines(), ...projectDefines])
+      defines: activeCtx.defines
     };
 
     const compilerPath = this.resolveCompilerPath(installation);
@@ -748,11 +783,15 @@ function findMsvcCompatibilityIncludeDirectories(): string[] {
   return unique(directories.map(toForwardSlashes));
 }
 
-function defaultDefines(): string[] {
+function defaultDefines(is64Bit = false, isDebug = true): string[] {
   return [
     '_WINDOWS',
     '_WIN32',
     'WIN32',
+    ...(is64Bit
+      ? ['_WIN64', 'WIN64', '_M_X64', '_M_AMD64', '_NI_mswin64_', '_NI_x64_']
+      : ['_NI_mswin32_']),
+    ...(isDebug ? ['_CVI_DEBUG_'] : ['NDEBUG']),
     '_CRT_SECURE_NO_WARNINGS'
   ];
 }

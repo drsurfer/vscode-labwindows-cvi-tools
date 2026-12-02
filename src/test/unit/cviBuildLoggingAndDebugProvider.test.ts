@@ -1,10 +1,15 @@
 import { test, describe, beforeEach } from 'node:test';
 import * as assert from 'node:assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import '../setup';
 import { mockVscode } from '../setup';
 import { formatConfigurationLabel, formatCviDiagnosticConcise } from '../../services/cviBuildService';
 import { CviDebugConfigurationProvider } from '../../providers/cviDebugConfigurationProvider';
 import { CviResourceTrackerService } from '../../services/cviResourceTrackerService';
+import { CviCppToolsService } from '../../services/cviCppToolsService';
+import { CviParser } from '../../model/cviParser';
 
 describe('CVI Build Logging & Debug Provider Unit Tests', () => {
   describe('formatConfigurationLabel', () => {
@@ -141,6 +146,124 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       // Verify backwards compatibility with 1-channel constructor
       const trackerSingle = new CviResourceTrackerService(mockMainOutput);
       assert.ok(trackerSingle);
+    });
+  });
+
+  describe('CviCppToolsService Dynamic Configuration', () => {
+    test('adapts intelliSenseMode, cStandard, defines, and omits cppStandard for C-only workspaces', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-cpptools-dyn-'));
+      const cviRoot = path.join(tmpDir, 'cvi');
+      fs.mkdirSync(path.join(cviRoot, 'include'), { recursive: true });
+      const prjPath = path.join(tmpDir, 'TestApp.prj');
+      const cwsPath = path.join(tmpDir, 'TestApp.cws');
+      const mainC = path.join(tmpDir, 'main.c');
+      fs.writeFileSync(mainC, 'int main(void) { return 0; }\n', 'utf8');
+      fs.writeFileSync(
+        prjPath,
+        [
+          '[Project Header]',
+          'Version = 2000',
+          '[Default Build Config Debug]',
+          'Is 64-Bit = False',
+          'Enable C99 Extensions = False',
+          'Compiler Defines = "/DMY_TEST_MACRO=1"',
+          '[Default Build Config Release64]',
+          'Is 64-Bit = True',
+          'Enable C99 Extensions = True',
+          'Compiler Defines = "/DMY_TEST_MACRO=2"',
+          '[File 0001]',
+          `Path = "${mainC.replace(/\\/g, '\\\\')}"`
+        ].join('\n'),
+        'utf8'
+      );
+      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\n', 'utf8');
+
+      const mockInstallations: any = {
+        getActiveInstallation: () => ({
+          root: cviRoot,
+          label: 'CVI 2020',
+          version: '2020',
+          includeDirs: [path.join(cviRoot, 'include')],
+          clangExe: undefined,
+          compileExe: undefined
+        })
+      };
+      const mockOutput: any = { appendLine: () => {}, show: () => {} };
+      const svc = new CviCppToolsService(mockInstallations, new CviParser(), mockOutput);
+      const workspace: any = {
+        name: 'TestApp',
+        path: cwsPath,
+        activeProjectIndex: 1,
+        projects: [{ index: 1, name: 'TestApp', relativePath: 'TestApp.prj', absolutePath: prjPath, exists: true }]
+      };
+
+      const origGetConfiguration = mockVscode.workspace.getConfiguration;
+      const origGetWorkspaceFolder = (mockVscode.workspace as any).getWorkspaceFolder;
+      let mockBuildMode = 'debug';
+      let mockCustomConfig = '';
+      (mockVscode.workspace as any).getConfiguration = () => ({
+        get: <T>(key: string, defaultValue?: T): T => {
+          if (key === 'buildMode') return mockBuildMode as unknown as T;
+          if (key === 'customBuildConfiguration') return mockCustomConfig as unknown as T;
+          if (key === 'intelliSenseCompilerPath') return '' as unknown as T;
+          if (key === 'additionalIncludePaths') return [] as unknown as T;
+          return defaultValue as T;
+        }
+      });
+      (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: tmpDir } });
+
+      try {
+        // 1. x86 Debug + C99 disabled -> windows-clang-x86, c89, no cppStandard
+        mockBuildMode = 'debug';
+        mockCustomConfig = '';
+        const jsonPath = await svc.sync(workspace, false);
+        assert.ok(jsonPath);
+        let written = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        assert.strictEqual(written.configurations[0].intelliSenseMode, 'windows-clang-x86');
+        assert.strictEqual(written.configurations[0].cStandard, 'c89');
+        assert.strictEqual('cppStandard' in written.configurations[0], false, 'cppStandard should be omitted for C-only projects');
+        assert.ok(written.configurations[0].defines.includes('_CVI_DEBUG_'));
+        assert.ok(written.configurations[0].defines.includes('_NI_mswin32_'));
+        assert.ok(!written.configurations[0].defines.includes('_WIN64'));
+        assert.ok(written.configurations[0].defines.includes('MY_TEST_MACRO=1'));
+
+        // 2. x64 Release + C99 enabled + C++ file added -> windows-clang-x64, c99, cppStandard present
+        const helperCpp = path.join(tmpDir, 'helper.cpp');
+        fs.writeFileSync(helperCpp, 'int cppHelper() { return 1; }\n', 'utf8');
+        fs.writeFileSync(
+          prjPath,
+          [
+            '[Project Header]',
+            'Version = 2000',
+            '[Default Build Config Debug]',
+            'Is 64-Bit = False',
+            'Enable C99 Extensions = False',
+            'Compiler Defines = "/DMY_TEST_MACRO=1"',
+            '[Default Build Config Release64]',
+            'Is 64-Bit = True',
+            'Enable C99 Extensions = True',
+            'Compiler Defines = "/DMY_TEST_MACRO=2"',
+            '[File 0001]',
+            `Path = "${mainC.replace(/\\/g, '\\\\')}"`,
+            '[File 0002]',
+            `Path = "${helperCpp.replace(/\\/g, '\\\\')}"`
+          ].join('\n'),
+          'utf8'
+        );
+        mockBuildMode = 'release64';
+        await svc.sync(workspace, false);
+        written = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        assert.strictEqual(written.configurations[0].intelliSenseMode, 'windows-clang-x64');
+        assert.strictEqual(written.configurations[0].cStandard, 'c99');
+        assert.strictEqual(written.configurations[0].cppStandard, 'c++17');
+        assert.ok(written.configurations[0].defines.includes('NDEBUG'));
+        assert.ok(written.configurations[0].defines.includes('_WIN64'));
+      } finally {
+        mockVscode.workspace.getConfiguration = origGetConfiguration;
+        (mockVscode.workspace as any).getWorkspaceFolder = origGetWorkspaceFolder;
+        svc.dispose();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
   });
 });

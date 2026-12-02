@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviParser } from './model/cviParser';
+import { resolveBuildConfigFlags } from './model/cviBuildOptionsModel';
 import { CviTreeProvider, CviTreeNode, FileNode, FolderNode, ProjectNode } from './providers/cviTreeProvider';
 import { CviFileSymbolsProvider } from './providers/cviFileSymbolsProvider';
 import { CviBuildService } from './services/cviBuildService';
@@ -221,14 +222,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   const statusBarItems = [
-    createStatusBarAction('$(home)', 'LabWindows/CVI home', 'labwindowsCvi.openHome', 99),
-    createStatusBarAction('$(folder-opened)', 'Open a CVI workspace or project', 'labwindowsCvi.openWorkspace', 98),
-    createStatusBarAction('$(tools)', 'Build / rebuild / clean the active CVI project', 'labwindowsCvi.chooseBuildAction', 97),
-    createStatusBarAction('$(play)', 'Build and run the active CVI target', 'labwindowsCvi.run', 96),
-    createStatusBarAction('$(debug)', 'Build and debug active CVI project in VS Code (GDB)', 'labwindowsCvi.debugWithVsCode', 95.5),
-    createStatusBarAction('$(list-selection)', 'Advanced CVI run options', 'labwindowsCvi.chooseRunAction', 95),
-    createStatusBarAction('D32', 'Select the LabWindows/CVI build mode', 'labwindowsCvi.selectBuildMode', 94),
-    createStatusBarAction('EXE', 'Select the LabWindows/CVI target type', 'labwindowsCvi.selectTargetType', 93)
+    createStatusBarAction('$(home)', 'LW/CVI Tools Home', 'labwindowsCvi.openHome', 99),
+    createStatusBarAction('$(folder-opened)', 'Open Workspace or Project', 'labwindowsCvi.openWorkspace', 98),
+    createStatusBarAction('$(tools)', 'Build / Rebuild / Clean', 'labwindowsCvi.chooseBuildAction', 97),
+    createStatusBarAction('$(play)', 'Run the active target', 'labwindowsCvi.run', 96),
+    createStatusBarAction('$(bug)', 'Debug active project (GDB)', 'labwindowsCvi.debugWithVsCode', 95.5),
+    createStatusBarAction('$(list-selection)', 'Run Options', 'labwindowsCvi.chooseRunAction', 95),
+    createStatusBarAction('D32', 'Select configuration', 'labwindowsCvi.selectBuildMode', 94),
+    createStatusBarAction('EXE', 'Select target type', 'labwindowsCvi.selectTargetType', 93)
   ];
 
   const updateResourceTrackingVisibility = (): void => {
@@ -239,11 +240,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     resourceTreeProvider.refresh();
   };
 
+  const isActiveDebugBuildConfig = (): boolean => {
+    const activeRef = workspaces.activeProjectRef;
+    const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+    if (customConfig && activeRef?.exists && fs.existsSync(activeRef.absolutePath)) {
+      return resolveBuildConfigFlags(activeRef.absolutePath, builds.buildMode, customConfig).isDebug;
+    }
+    return builds.buildMode === 'debug' || builds.buildMode === 'debug64';
+  };
+
   const updateToolbarContexts = (): void => {
     const activeRef = workspaces.activeProjectRef;
     const targetType = activeRef?.exists ? workspaces.getProject(activeRef)?.targetType : undefined;
     const targetKey = targetType === 'Dynamic Link Library' ? 'dll' : targetType === 'Static Library' ? 'lib' : targetType === 'Executable' ? 'exe' : 'none';
-    const isDebugConfig = builds.buildMode === 'debug' || builds.buildMode === 'debug64';
+    const isDebugConfig = isActiveDebugBuildConfig();
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.isDebugConfig', isDebugConfig);
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.activeProjectExists', Boolean(activeRef?.exists));
     void vscode.commands.executeCommand('setContext', 'labwindowsCvi.buildMode', builds.buildMode);
@@ -252,28 +262,53 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   const updateStatusBar = (): void => {
-    const targetType = workspaces.activeProject?.targetType;
+    const activeRef = workspaces.activeProjectRef;
+    const targetType = activeRef?.exists ? workspaces.getProject(activeRef)?.targetType : undefined;
     const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
     const baseModeText = builds.buildMode === 'debug64' ? 'D64' : builds.buildMode === 'release64' ? 'R64' : builds.buildMode === 'release' ? 'R32' : 'D32';
     const modeText = customConfig ? (customConfig.length > 7 ? customConfig.slice(0, 6) + '…' : customConfig) : baseModeText;
     const targetText = targetType === 'Dynamic Link Library' ? 'DLL' : targetType === 'Static Library' ? 'LIB' : targetType === 'Executable' ? 'EXE' : '---';
+    const isExeTarget = targetType === 'Executable';
+    const isDebugConfig = isActiveDebugBuildConfig();
 
     if (builds.isBuilding || discreteBuilds.isBuilding) {
       statusBarItems[2].text = '$(sync~spin) Building…';
-      statusBarItems[2].tooltip = 'LabWindows/CVI build in progress. Click to view build trace.';
+      statusBarItems[2].tooltip = 'Build in progress. Click to view build trace.';
       statusBarItems[2].command = 'labwindowsCvi.showFullBuildTrace';
     } else {
       statusBarItems[2].text = '$(tools)';
-      statusBarItems[2].tooltip = 'Build / rebuild / clean the active CVI project';
+      statusBarItems[2].tooltip = 'Build / Rebuild / Clean';
       statusBarItems[2].command = 'labwindowsCvi.chooseBuildAction';
+    }
+
+    if (isExeTarget) {
+      statusBarItems[3].command = 'labwindowsCvi.run';
+      statusBarItems[3].color = undefined;
+      statusBarItems[3].tooltip = 'Run the active target';
+    } else {
+      statusBarItems[3].command = undefined;
+      statusBarItems[3].color = new vscode.ThemeColor('disabledForeground');
+      statusBarItems[3].tooltip = 'Run the active target (Disabled: requires an Executable target)';
+    }
+
+    if (isExeTarget && isDebugConfig) {
+      statusBarItems[4].command = 'labwindowsCvi.debugWithVsCode';
+      statusBarItems[4].color = undefined;
+      statusBarItems[4].tooltip = 'Debug active project (GDB)';
+    } else {
+      statusBarItems[4].command = undefined;
+      statusBarItems[4].color = new vscode.ThemeColor('disabledForeground');
+      statusBarItems[4].tooltip = !isExeTarget
+        ? 'Debug active project (Disabled: requires an Executable target)'
+        : 'Debug active project (Disabled in Release configurations)';
     }
 
     statusBarItems[6].text = modeText;
     statusBarItems[6].tooltip = customConfig
-      ? `LabWindows/CVI custom build configuration: ${customConfig} (base: ${baseModeText}). Click to change.`
-      : `LabWindows/CVI build mode: ${modeText}. Click to change.`;
+      ? `Custom build configuration: ${customConfig} (base: ${baseModeText}). Click to change.`
+      : `Build mode: ${modeText}. Click to change.`;
     statusBarItems[7].text = targetText;
-    statusBarItems[7].tooltip = `LabWindows/CVI target type: ${targetText}. Click to change.`;
+    statusBarItems[7].tooltip = `Target type: ${targetText}. Click to change.`;
     const show = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showPersistentStatusBarActions', true);
     for (const item of statusBarItems) {
       if (show) item.show(); else item.hide();
@@ -342,6 +377,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     discreteBuilds.onDidChangeBuilding(() => {
       updateStatusBar();
+      quickActions.update();
+      home.update();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('labwindowsCvi')) {
@@ -353,6 +390,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         workspaces.synchronizeLibrariesForWorkspace();
         workspaces.refresh();
         void workspaces.syncNativeLaunchConfiguration();
+        cppTools.requestSync(workspaces.currentWorkspace);
       }
       if (event.affectsConfiguration('labwindowsCvi.activeInstallation') || event.affectsConfiguration('labwindowsCvi.autoConfigureCppTools') || event.affectsConfiguration('labwindowsCvi.autoAddCviFolderToWorkspace') || event.affectsConfiguration('labwindowsCvi.useCppToolsConfigurationProvider') || event.affectsConfiguration('labwindowsCvi.intelliSenseCompilerPath') || event.affectsConfiguration('labwindowsCvi.additionalIncludePaths')) {
         void cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace).finally(() => {
@@ -388,13 +426,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     register('labwindowsCvi.batchBuild', (node?: ProjectNode) => builds.batchBuildModal(node?.ref)),
     register('labwindowsCvi.showBuildProblems', () => builds.showBuildProblems()),
     register('labwindowsCvi.showFullBuildTrace', () => builds.showFullBuildTrace()),
-    register('labwindowsCvi.run', () => builds.buildAndRun()),
+    register('labwindowsCvi.run', () => builds.runWithoutBuild(undefined, { requireExeOnly: true })),
     register('labwindowsCvi.chooseRunAction', () => builds.chooseRunAction()),
     register('labwindowsCvi.runWithoutBuild', () => builds.runWithoutBuild()),
     register('labwindowsCvi.debugWithVsCode', (node?: ProjectNode) => {
-      const isDebug = builds.buildMode === 'debug' || builds.buildMode === 'debug64';
-      if (!isDebug) {
+      if (!isActiveDebugBuildConfig()) {
         vscode.window.showWarningMessage('Run and Debug is disabled in Release configurations. Switch build mode to Debug or Debug64 to debug.');
+        return false;
+      }
+      const targetRef = node?.ref ?? workspaces.activeProjectRef;
+      const targetType = targetRef?.exists ? workspaces.getProject(targetRef)?.targetType : undefined;
+      if (targetType && targetType !== 'Executable') {
+        vscode.window.showWarningMessage(`Debug is disabled for ${targetType} targets. Select an Executable project to debug.`);
         return false;
       }
       return builds.debugWithVsCode(node?.ref);

@@ -1,5 +1,8 @@
 import { test, describe } from 'node:test';
 import * as assert from 'node:assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import '../setup';
 import * as vscode from 'vscode';
 import { QuickActionsView } from '../../views/quickActionsView';
@@ -129,12 +132,107 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
     // Run children
     const runChildren = view.getChildren(rootChildren[1]);
     const runLabels = runChildren.map((c) => c.label);
-    assert.strictEqual(runLabels[0], 'Debug ProjectA', 'Run should dynamically display Debug <projectName>');
+    assert.strictEqual(runLabels[0], 'Run', 'First item under Run must be Run');
+    assert.strictEqual(runLabels[1], 'Debug', 'Second item under Run must be Debug');
     assert.ok(runLabels.includes('Command line'));
     assert.ok(runLabels.includes('Working directory'));
     assert.ok(runLabels.includes('Environment'));
 
     view.dispose();
+  });
+
+  test('QuickActionsView Run and Debug reflect .exe presence, target type, and Debug vs Release', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-quick-run-'));
+    const exePrjPath = path.join(tmpDir, 'MyApp.prj');
+    const exeOutPath = path.join(tmpDir, 'MyApp_dbg.exe');
+    fs.writeFileSync(
+      exePrjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Create Executable]',
+        'Executable File_Debug Rel Path = "MyApp_dbg.exe"',
+        'Executable File_Release Rel Path = "MyApp_rel.exe"'
+      ].join('\n'),
+      'utf8'
+    );
+
+    const ws: CviWorkspace = {
+      name: 'RunSuite',
+      path: path.join(tmpDir, 'RunSuite.cws'),
+      activeProjectIndex: 0,
+      projects: [{ index: 0, name: 'MyApp', relativePath: 'MyApp.prj', absolutePath: exePrjPath, exists: true }]
+    };
+
+    let targetType = 'Executable';
+    let buildMode = 'debug';
+    const mockWorkspaces: any = {
+      currentWorkspace: ws,
+      activeProjectRef: ws.projects[0],
+      getProject: () => ({ name: 'MyApp', path: exePrjPath, targetType, folders: [], files: [] }),
+      onDidChange: () => ({ dispose: () => {} })
+    };
+    const mockBuilds: any = {
+      get buildMode() { return buildMode; },
+      isBuilding: false,
+      onDidChangeBuilding: () => ({ dispose: () => {} })
+    };
+    const mockProjectSettings: any = {
+      getSettings: () => ({
+        preBuildActions: [],
+        customBuildActions: [],
+        postBuildActions: [],
+        dependencies: [],
+        run: { arguments: '', workingDirectory: '', environmentOptions: '', externalProcessPath: '' }
+      })
+    };
+
+    const view = new QuickActionsView(mockWorkspaces, mockBuilds, mockProjectSettings);
+    try {
+      // 1. EXE Debug when .exe does NOT exist yet -> Run locked, Debug enabled
+      let runChildren = view.getChildren(view.getChildren()[1]);
+      assert.strictEqual(runChildren[0].label, 'Run');
+      assert.strictEqual(runChildren[0].icon, 'lock');
+      assert.strictEqual(runChildren[0].command, undefined);
+      assert.ok(runChildren[0].description?.includes('MyApp_dbg.exe'));
+
+      assert.strictEqual(runChildren[1].label, 'Debug');
+      assert.strictEqual(runChildren[1].icon, 'bug');
+      assert.strictEqual(runChildren[1].description, 'MyApp_dbg.exe');
+      assert.strictEqual(runChildren[1].command?.command, 'labwindowsCvi.debugWithVsCode');
+
+      // 2. EXE Debug when .exe DOES exist -> both Run and Debug enabled
+      fs.writeFileSync(exeOutPath, 'MZ', 'utf8');
+      runChildren = view.getChildren(view.getChildren()[1]);
+      assert.strictEqual(runChildren[0].label, 'Run');
+      assert.strictEqual(runChildren[0].icon, 'play');
+      assert.strictEqual(runChildren[0].description, 'MyApp_dbg.exe');
+      assert.strictEqual(runChildren[0].command?.command, 'labwindowsCvi.run');
+
+      // 3. Release mode -> Debug locked, Run shows release exe
+      buildMode = 'release';
+      fs.writeFileSync(path.join(tmpDir, 'MyApp_rel.exe'), 'MZ', 'utf8');
+      runChildren = view.getChildren(view.getChildren()[1]);
+      assert.strictEqual(runChildren[0].icon, 'play');
+      assert.strictEqual(runChildren[0].description, 'MyApp_rel.exe');
+      assert.strictEqual(runChildren[1].icon, 'lock');
+      assert.strictEqual(runChildren[1].command, undefined);
+
+      // 4. Static Library / DLL -> both Run and Debug disabled with lock icon
+      targetType = 'Static Library';
+      buildMode = 'debug';
+      runChildren = view.getChildren(view.getChildren()[1]);
+      assert.strictEqual(runChildren[0].icon, 'lock');
+      assert.strictEqual(runChildren[0].command, undefined);
+      assert.ok(runChildren[0].description?.includes('Static Library'));
+      assert.strictEqual(runChildren[1].icon, 'lock');
+      assert.strictEqual(runChildren[1].command, undefined);
+      assert.ok(runChildren[1].description?.includes('Static Library'));
+    } finally {
+      view.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   test('QuickActionsView disables Project only when workspace has a single project', () => {

@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.66",
+  "version": "0.0.67",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -39,7 +39,7 @@
       "activitybar": [
         {
           "id": "labwindowsCvi",
-          "title": "LabWindows/CVI",
+          "title": "LabWindows/CVI Tools",
           "icon": "media/cvi-tools.svg"
         }
       ]
@@ -48,8 +48,8 @@
       "labwindowsCvi": [
         {
           "id": "labwindowsCvi.workspaceExplorer",
-          "name": "CVI Workspace",
-          "contextualTitle": "LabWindows/CVI",
+          "name": "Workspace",
+          "contextualTitle": "Workspace",
           "icon": "media/cvi-tools.svg",
           "showCollapseAll": true
         },
@@ -102,106 +102,128 @@
     "commands": [
       {
         "command": "labwindowsCvi.openHome",
-        "title": "LabWindows/CVI: Open Home",
+        "title": "LW/CVI Tools Home",
+        "category": "LabWindows/CVI",
         "icon": "$(home)"
       },
       {
         "command": "labwindowsCvi.openWorkspace",
-        "title": "LabWindows/CVI: Open Workspace or Project",
+        "title": "Open Workspace or Project...",
+        "category": "LabWindows/CVI",
         "icon": "$(folder-opened)"
       },
       {
         "command": "labwindowsCvi.createWorkspaceProject",
-        "title": "LabWindows/CVI: Create Workspace and Project"
+        "title": "Create Workspace and Project",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.refresh",
-        "title": "LabWindows/CVI: Refresh Workspace",
+        "title": "Refresh Workspace",
+        "category": "LabWindows/CVI",
         "icon": "$(refresh)"
       },
       {
         "command": "labwindowsCvi.configureInstallation",
-        "title": "LabWindows/CVI: Select Installation",
+        "title": "Select Installation",
+        "category": "LabWindows/CVI",
         "icon": "$(settings-gear)"
       },
       {
         "command": "labwindowsCvi.syncCppTools",
-        "title": "LabWindows/CVI: Synchronize C/C++ IntelliSense Configuration",
+        "title": "Synchronize C/C++ IntelliSense Configuration",
+        "category": "LabWindows/CVI",
         "icon": "$(symbol-namespace)"
       },
       {
         "command": "labwindowsCvi.diagnoseCppTools",
-        "title": "LabWindows/CVI: Diagnose C/C++ IntelliSense Configuration",
+        "title": "Diagnose C/C++ IntelliSense Configuration",
+        "category": "LabWindows/CVI",
         "icon": "$(pulse)"
       },
       {
         "command": "labwindowsCvi.repairCppToolsProvider",
-        "title": "LabWindows/CVI: Repair C/C++ IntelliSense Provider Selection",
+        "title": "Repair C/C++ IntelliSense Provider Selection",
+        "category": "LabWindows/CVI",
         "icon": "$(wrench)"
       },
       {
         "command": "labwindowsCvi.repairNativeWorkspaceCompatibility",
-        "title": "LabWindows/CVI: Repair Native Workspace Compatibility",
+        "title": "Repair Native Workspace Compatibility",
         "icon": "$(shield)",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.addWorkspaceFolderForIntelliSense",
-        "title": "LabWindows/CVI: Add CVI Folder to VS Code Workspace for IntelliSense"
+        "title": "Add CVI Folder to VS Code Workspace for IntelliSense",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.selectBuildMode",
-        "title": "LabWindows/CVI: Select Configuration",
+        "title": "Select Configuration",
+        "category": "LabWindows/CVI",
         "icon": "$(symbol-enum)"
       },
       {
         "command": "labwindowsCvi.build",
-        "title": "LabWindows/CVI: Build Active Project",
+        "title": "Build Active Project",
+        "category": "LabWindows/CVI",
         "icon": "$(tools)"
       },
       {
         "command": "labwindowsCvi.rebuild",
-        "title": "LabWindows/CVI: Rebuild Active Project"
+        "title": "Rebuild Active Project",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.buildProjectOnly",
-        "title": "LabWindows/CVI: Build Active Project Only (No Dependencies)"
+        "title": "Build Active Project Only (No Dependencies)",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.rebuildProjectOnly",
-        "title": "LabWindows/CVI: Rebuild Active Project Only (No Dependencies)"
+        "title": "Rebuild Active Project Only (No Dependencies)",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.cleanProjectOnly",
-        "title": "LabWindows/CVI: Clean Active Project Only (No Dependencies)"
+        "title": "Clean Active Project Only (No Dependencies)",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.cancelBuild",
-        "title": "LabWindows/CVI: Cancel Build",
+        "title": "Cancel Build",
+        "category": "LabWindows/CVI",
         "icon": "$(stop-circle)"
       },
       {
         "command": "labwindowsCvi.toggleBuildEngine",
-        "title": "LabWindows/CVI: Toggle Build Engine (Ninja / Compile.exe)",
+        "title": "Toggle Build Engine (Ninja / Compile.exe)",
+        "category": "LabWindows/CVI",
         "icon": "$(zap)"
       },
       {
         "command": "labwindowsCvi.checkPrerequisites",
-        "title": "LabWindows/CVI: Check Prerequisites & Environment Analysis",
+        "title": "Check Prerequisites & Environment Analysis",
+        "category": "LabWindows/CVI",
         "icon": "$(checklist)"
       },
       {
         "command": "labwindowsCvi.installNinja",
-        "title": "LabWindows/CVI: Install Ninja Build System"
+        "title": "Install Ninja Build System",
+        "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.run",
-        "title": "LabWindows/CVI: Build and Run Active Target",
-        "icon": "$(play)"
+        "title": "Run",
+        "category": "LabWindows/CVI",
+        "icon": "$(play)",
+        "enablement": "labwindowsCvi.activeProjectExists && !inDebugMode && labwindowsCvi.targetType == exe"
       },
       {
         "command": "labwindowsCvi.batchBuild",
-        "title": "LabWindows/CVI: Batch Build",
+        "title": "Batch Build",
+        "category": "LabWindows/CVI",
         "icon": "$(tasklist)"
       },
       {
@@ -365,9 +387,10 @@
       },
       {
         "command": "labwindowsCvi.debugWithVsCode",
-        "title": "LabWindows/CVI: Debug with VS Code (Native GDB)",
+        "title": "Debug",
         "category": "LabWindows/CVI",
-        "icon": "$(debug)"
+        "icon": "$(bug)",
+        "enablement": "labwindowsCvi.activeProjectExists && !inDebugMode && labwindowsCvi.targetType == exe && labwindowsCvi.isDebugConfig"
       },
       {
         "command": "labwindowsCvi.showDebugOutputWindow",
@@ -480,18 +503,18 @@
       },
       {
         "command": "labwindowsCvi.insertSnippet",
-        "title": "CVI: Insert snippet",
+        "title": "Insert snippet",
         "category": "LabWindows/CVI",
         "icon": "$(symbol-snippet)"
       },
       {
         "command": "labwindowsCvi.saveSelectionAsSnippet",
-        "title": "CVI: Save selection as snippet...",
+        "title": "Save selection as snippet...",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.manageSnippets",
-        "title": "CVI: Manage snippets...",
+        "title": "Manage snippets...",
         "category": "LabWindows/CVI"
       },
       {
@@ -501,23 +524,24 @@
       },
       {
         "command": "labwindowsCvi.importFileTemplate",
-        "title": "LabWindows/CVI: Import Creation Template From File...",
+        "title": "Import Creation Template From File...",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.manageFileTemplates",
-        "title": "LabWindows/CVI: Manage Creation Templates...",
+        "title": "Manage Creation Templates...",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.chooseBuildAction",
-        "title": "LabWindows/CVI: Build / Rebuild / Clean Active Project",
+        "title": "Build / Rebuild / Clean",
         "icon": "$(tools)",
-        "category": "LabWindows/CVI"
+        "category": "LabWindows/CVI",
+        "enablement": "!inDebugMode"
       },
       {
         "command": "labwindowsCvi.clean",
-        "title": "LabWindows/CVI: Clean Active Project",
+        "title": "Clean Active Project",
         "icon": "$(trash)",
         "category": "LabWindows/CVI"
       },
@@ -542,7 +566,7 @@
       {
         "command": "labwindowsCvi.editBuildOptions",
         "title": "Build Options...",
-        "icon": "$(tools)",
+        "icon": "$(sliders)",
         "category": "LabWindows/CVI"
       },
       {
@@ -564,13 +588,13 @@
       },
       {
         "command": "labwindowsCvi.chooseRunAction",
-        "title": "LabWindows/CVI: Run Options...",
+        "title": "Run Options...",
         "icon": "$(list-selection)",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.runWithoutBuild",
-        "title": "LabWindows/CVI: Run Active Target Without Build",
+        "title": "Run Active Target Without Build",
         "category": "LabWindows/CVI"
       },
       {
@@ -701,13 +725,13 @@
       },
       {
         "command": "labwindowsCvi.showBuildProblems",
-        "title": "LabWindows/CVI: Show Build Problems",
+        "title": "Show Build Problems",
         "category": "LabWindows/CVI",
         "icon": "$(warning)"
       },
       {
         "command": "labwindowsCvi.showFullBuildTrace",
-        "title": "LabWindows/CVI: Show Full Build Trace",
+        "title": "Show Full Build Trace",
         "category": "LabWindows/CVI",
         "icon": "$(output)"
       },
@@ -809,25 +833,25 @@
       },
       {
         "command": "labwindowsCvi.refreshResourceTracking",
-        "title": "LabWindows/CVI: Refresh Resource Tracking",
+        "title": "Refresh Resource Tracking",
         "icon": "$(refresh)",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.clearResourceTracking",
-        "title": "LabWindows/CVI: Clear Resource Tracking",
+        "title": "Clear Resource Tracking",
         "icon": "$(clear-all)",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.exportResourceReport",
-        "title": "LabWindows/CVI: Export Resource Tracking Report",
+        "title": "Export Resource Tracking Report",
         "icon": "$(save)",
         "category": "LabWindows/CVI"
       },
       {
         "command": "labwindowsCvi.manageConfigurations",
-        "title": "LabWindows/CVI: Manage Configurations...",
+        "title": "Manage Configurations...",
         "icon": "$(tools)",
         "category": "LabWindows/CVI"
       },
@@ -863,7 +887,8 @@
       },
       {
         "command": "labwindowsCvi.openRecent",
-        "title": "LabWindows/CVI: Open Recent Workspace or Project...",
+        "title": "Open Recent Workspace or Project...",
+        "category": "LabWindows/CVI",
         "icon": "$(history)"
       },
       {
@@ -945,57 +970,32 @@
           "group": "navigation@2"
         },
         {
-          "command": "labwindowsCvi.chooseBuildAction",
-          "when": "view == labwindowsCvi.workspaceExplorer && !inDebugMode",
+          "command": "labwindowsCvi.openRecent",
+          "when": "view == labwindowsCvi.workspaceExplorer",
           "group": "navigation@3"
         },
         {
-          "command": "labwindowsCvi.run",
-          "when": "view == labwindowsCvi.workspaceExplorer && !inDebugMode",
+          "command": "labwindowsCvi.editTargetSettings",
+          "when": "view == labwindowsCvi.workspaceExplorer",
           "group": "navigation@4"
         },
         {
-          "command": "labwindowsCvi.chooseRunAction",
+          "command": "labwindowsCvi.editBuildOptions",
           "when": "view == labwindowsCvi.workspaceExplorer",
           "group": "navigation@5"
         },
         {
-          "command": "labwindowsCvi.selectBuildModeD32",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.buildMode == debug",
+          "command": "labwindowsCvi.chooseBuildAction",
+          "when": "view == labwindowsCvi.workspaceExplorer",
           "group": "navigation@6"
         },
         {
-          "command": "labwindowsCvi.selectBuildModeR32",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.buildMode == release",
-          "group": "navigation@6"
-        },
-        {
-          "command": "labwindowsCvi.selectBuildModeD64",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.buildMode == debug64",
-          "group": "navigation@6"
-        },
-        {
-          "command": "labwindowsCvi.selectBuildModeR64",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.buildMode == release64",
-          "group": "navigation@6"
-        },
-        {
-          "command": "labwindowsCvi.selectTargetTypeEXE",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.targetType == exe",
+          "command": "labwindowsCvi.run",
+          "when": "view == labwindowsCvi.workspaceExplorer",
           "group": "navigation@7"
         },
         {
-          "command": "labwindowsCvi.selectTargetTypeDLL",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.targetType == dll",
-          "group": "navigation@7"
-        },
-        {
-          "command": "labwindowsCvi.selectTargetTypeLIB",
-          "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.targetType == lib",
-          "group": "navigation@7"
-        },
-        {
-          "command": "labwindowsCvi.editTargetSettings",
+          "command": "labwindowsCvi.debugWithVsCode",
           "when": "view == labwindowsCvi.workspaceExplorer",
           "group": "navigation@8"
         },
@@ -1115,19 +1115,14 @@
           "group": "navigation@2"
         },
         {
-          "command": "labwindowsCvi.openRecent",
-          "when": "view == labwindowsCvi.workspaceExplorer",
-          "group": "navigation@2.5"
-        },
-        {
           "command": "labwindowsCvi.toggleShowFullFilePathsOn",
           "when": "view == labwindowsCvi.workspaceExplorer && labwindowsCvi.showFullFilePaths",
-          "group": "navigation@10"
+          "group": "1_options"
         },
         {
           "command": "labwindowsCvi.toggleShowFullFilePaths",
           "when": "view == labwindowsCvi.workspaceExplorer && !labwindowsCvi.showFullFilePaths",
-          "group": "navigation@10"
+          "group": "1_options"
         }
       ],
       "view/item/context": [
