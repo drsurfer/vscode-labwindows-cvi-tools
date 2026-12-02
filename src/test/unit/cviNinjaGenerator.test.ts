@@ -1707,5 +1707,110 @@ describe('CviNinjaGenerator Unit Tests', () => {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     });
+
+    test('generates CVI 2015 Ninja, CC_options.txt (-fno-complex), link_options.txt and all 4 configs macros + SP1 (1501/1701)', () => {
+      const test2015PrjPath = path.resolve(__dirname, '../../../ni/test_2015/test2015.prj');
+      const test2015CwsPath = path.resolve(__dirname, '../../../ni/test_2015/test2015.cws');
+      assert.ok(fs.existsSync(test2015PrjPath) && fs.existsSync(test2015CwsPath), 'ni/test_2015 fixture must exist');
+
+      const project = parser.parseProject(test2015PrjPath);
+      const workspace = parser.parseWorkspace(test2015CwsPath);
+      assert.strictEqual(project.formatVersion, 1500);
+      assert.strictEqual(workspace.formatVersion, 1500);
+
+      const dummyInstallation: CviInstallation = {
+        root: 'C:\\Program Files (x86)\\National Instruments\\CVI2015',
+        label: 'CVI2015',
+        version: '2015',
+        clangExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2015\\bin\\clang\\3.3\\clang.exe',
+        clangCcExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2015\\bin\\clang\\3.3\\clang.exe',
+        rcExe: 'rc.exe',
+        cvilinkExe: 'C:\\Program Files (x86)\\National Instruments\\CVI2015\\bin\\cvilink.exe',
+        source: 'scan'
+      };
+      const projectRef: CviWorkspaceProjectRef = {
+        index: 1,
+        name: 'test2015',
+        relativePath: 'test2015.prj',
+        absolutePath: test2015PrjPath,
+        exists: true
+      };
+
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2015_ninja_test_'));
+      try {
+        const modes = [
+          { mode: 'debug' as const, label: 'Debug', is64Bit: false, isRelease: false },
+          { mode: 'release' as const, label: 'Release', is64Bit: false, isRelease: true },
+          { mode: 'debug64' as const, label: 'Debug64', is64Bit: true, isRelease: false },
+          { mode: 'release64' as const, label: 'Release64', is64Bit: true, isRelease: true }
+        ];
+
+        for (const cfg of modes) {
+          const outDir = path.join(tempDir, cfg.label);
+          const buildOptions = parser.getNativeBuildOptions(test2015PrjPath, test2015CwsPath, cfg.mode);
+          const targetSettings = parser.getNativeTargetSettings(test2015PrjPath, cfg.mode);
+          const { ninjaFile } = generator.generate({
+            projectRef,
+            project,
+            installation: dummyInstallation,
+            buildMode: cfg.mode,
+            effectiveConfig: {
+              mode: cfg.mode,
+              displayLabel: cfg.label,
+              is64Bit: cfg.is64Bit,
+              isRelease: cfg.isRelease
+            },
+            outputDir: outDir,
+            finalTargetPath: path.join(outDir, 'test2015.exe'),
+            buildOptions,
+            targetSettings,
+            isUtf8: true // Must still be ignored on CVI 2015
+          });
+
+          const ninjaContent = fs.readFileSync(ninjaFile, 'utf8');
+          const ccOptions = fs.readFileSync(path.join(outDir, 'CC_options.txt'), 'utf8');
+          const linkOptions = fs.readFileSync(path.join(outDir, 'link_options.txt'), 'utf8');
+
+          assert.ok(ninjaContent.includes('# Profile: LabWindows/CVI 2015'), `${cfg.label}: unexpected profile`);
+          assert.ok(ninjaContent.includes('-D_CVI_="1500"'), `${cfg.label}: missing _CVI_="1500"`);
+          assert.ok(ninjaContent.includes('-D_OPENMP="200505"'), `${cfg.label}: CVI 2015 must emit _OPENMP="200505"`);
+          assert.ok(!ninjaContent.includes('-cvi-file-encoding=ansi'), `${cfg.label}: must omit -cvi-file-encoding=ansi`);
+          assert.ok(!ninjaContent.includes('-fcvi-decorate-path-names'), `${cfg.label}: must omit -fcvi-decorate-path-names`);
+          assert.ok(!ninjaContent.includes('-DCVI_UTF8="1"'), `${cfg.label}: must omit CVI_UTF8`);
+
+          assert.ok(ccOptions.includes('-fno-complex'), `${cfg.label}: CVI 2015 CC_options.txt must include -fno-complex`);
+          assert.ok(!ccOptions.includes('-fascii-in-identifiers'), `${cfg.label}: must omit -fascii-in-identifiers`);
+          assert.ok(!ccOptions.includes('-cvi-no-builtin-functions'), `${cfg.label}: must omit -cvi-no-builtin-functions`);
+          if (cfg.isRelease) {
+            assert.ok(ccOptions.includes('-O2'), `${cfg.label}: Release must include -O2`);
+            assert.ok(ninjaContent.includes('-DNDEBUG="1"'), `${cfg.label}: Release must define NDEBUG="1"`);
+          } else {
+            assert.ok(ccOptions.includes('-cvi-debugging=standard'), `${cfg.label}: Debug must include -cvi-debugging=standard`);
+            assert.ok(ninjaContent.includes('-D_CVI_DEBUG_="1"'), `${cfg.label}: Debug must define _CVI_DEBUG_="1"`);
+          }
+
+          assert.ok(!linkOptions.includes('-project:'), `${cfg.label}: CVI 2015 link_options.txt must omit -project:`);
+          assert.ok(linkOptions.includes('-loadextmod'), `${cfg.label}: test2015.prj sets Using LoadExternalModule = True`);
+          assert.ok(linkOptions.includes(cfg.is64Bit ? '-arch:x64' : '-arch:x86'));
+        }
+
+        // Verify SP1 version macros (1501 for 2015 SP1, 1701 for 2017 SP1) even when directory lacks SP1 suffix
+        assert.strictEqual(resolveCviVersionMacro(dummyInstallation, 1501), '1501');
+        assert.strictEqual(resolveCviVersionMacro(undefined, 1500), '1500');
+        assert.strictEqual(resolveCviVersionMacro(undefined, 1501), '1501');
+        assert.strictEqual(resolveCviVersionMacro(undefined, 1701), '1701');
+        assert.strictEqual(
+          resolveCviVersionMacro({
+            root: 'C:\\Program Files (x86)\\National Instruments\\CVI2017',
+            label: 'CVI2017',
+            version: '2017',
+            source: 'scan'
+          }, 1701),
+          '1701'
+        );
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 });

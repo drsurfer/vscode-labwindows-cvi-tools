@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { CviInstallation } from './types';
 
-export type CviVersionId = '2017' | '2019' | '2020';
+export type CviVersionId = '2015' | '2017' | '2019' | '2020';
 
 export interface CviVersionProfile {
   readonly id: CviVersionId;
@@ -13,7 +13,23 @@ export interface CviVersionProfile {
   readonly supportsNoBuiltinFunctions: boolean;
   readonly supportsLinkProjectFlag: boolean;
   readonly supportsPrjEncodingKey: boolean;
+  readonly requiresNoComplexFlag: boolean;
+  readonly requiresDefaultOpenMpDefine: boolean;
 }
+
+export const CVI_2015_PROFILE: CviVersionProfile = Object.freeze({
+  id: '2015',
+  numericVersion: 1500,
+  displayName: 'LabWindows/CVI 2015',
+  supportsEncodingFlag: false,
+  supportsDecoratePathNames: false,
+  supportsAsciiInIdentifiers: false,
+  supportsNoBuiltinFunctions: false,
+  supportsLinkProjectFlag: false,
+  supportsPrjEncodingKey: false,
+  requiresNoComplexFlag: true,
+  requiresDefaultOpenMpDefine: true
+});
 
 export const CVI_2017_PROFILE: CviVersionProfile = Object.freeze({
   id: '2017',
@@ -24,7 +40,9 @@ export const CVI_2017_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: false,
   supportsLinkProjectFlag: false,
-  supportsPrjEncodingKey: false
+  supportsPrjEncodingKey: false,
+  requiresNoComplexFlag: false,
+  requiresDefaultOpenMpDefine: false
 });
 
 export const CVI_2019_PROFILE: CviVersionProfile = Object.freeze({
@@ -36,7 +54,9 @@ export const CVI_2019_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
-  supportsPrjEncodingKey: false
+  supportsPrjEncodingKey: false,
+  requiresNoComplexFlag: false,
+  requiresDefaultOpenMpDefine: false
 });
 
 export const CVI_2020_PROFILE: CviVersionProfile = Object.freeze({
@@ -48,7 +68,9 @@ export const CVI_2020_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: true,
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
-  supportsPrjEncodingKey: true
+  supportsPrjEncodingKey: true,
+  requiresNoComplexFlag: false,
+  requiresDefaultOpenMpDefine: false
 });
 
 export interface CviVersionResolution {
@@ -67,34 +89,45 @@ export interface CviVersionResolveInput {
 const notifiedUnrecognizedVersions = new Set<string>();
 
 /**
- * Extracts a numeric CVI version code (e.g. 1700, 1900, 2000) from an installation descriptor or path.
+ * Extracts a numeric CVI version code (e.g. 1500, 1501, 1700, 1701, 1900, 2000) from an installation descriptor or path.
  */
 export function extractNumericVersionFromText(text: string | undefined): number | undefined {
   if (!text) {
     return undefined;
   }
 
-  // Year-based CVI naming: CVI2017 -> 1700, CVI 2020 -> 2000, etc.
-  const yearMatch = text.match(/(?:cvi\s*|\b)(20(?:1[3-9]|2\d))\b/i);
+  // Explicit 4-digit internal CVI version code (e.g. "1501", "1701")
+  const explicitCodeMatch = text.match(/\b(1500|1501|1700|1701|1900|2000)\b/);
+  if (explicitCodeMatch) {
+    return parseInt(explicitCodeMatch[1], 10);
+  }
+
+  // Major.minor version string (e.g. "15.0.1", "17.0.1", "20.0.0", "19.0", "9.1")
+  const semverMatch = text.match(/\b(\d{1,2})\.(\d)(?:\.(\d))?\b/);
+  const semverNum = semverMatch
+    ? parseInt(semverMatch[1], 10) * 100 + parseInt(semverMatch[2], 10) * 10 + (semverMatch[3] ? parseInt(semverMatch[3], 10) : 0)
+    : undefined;
+
+  // Year-based CVI naming: CVI2015 -> 1500, CVI 2015 SP1 -> 1501, CVI2017 -> 1700, CVI 2017 SP1 -> 1701
+  const yearMatch = text.match(/(?:cvi\s*|\b)(20(?:1[3-9]|2\d))(?:\s*sp\s*1)?\b/i);
   if (yearMatch) {
     const year = parseInt(yearMatch[1], 10);
-    return (year - 2000) * 100;
+    const spOffset = /\bsp\s*1\b/i.test(yearMatch[0]) ? 1 : 0;
+    const yearNum = (year - 2000) * 100 + spOffset;
+    if (semverNum !== undefined && Math.floor(semverNum / 100) === Math.floor(yearNum / 100) && semverNum > yearNum) {
+      return semverNum;
+    }
+    return yearNum;
   }
 
-  // Major.minor version string (e.g. "17.0", "20.0.0", "19.0", "9.1")
-  const semverMatch = text.match(/\b(\d{1,2})\.(\d)(?:\.(\d))?\b/);
-  if (semverMatch) {
-    const major = parseInt(semverMatch[1], 10);
-    const minor = parseInt(semverMatch[2], 10);
-    const patch = semverMatch[3] ? parseInt(semverMatch[3], 10) : 0;
-    return major * 100 + minor * 10 + patch;
-  }
-
-  return undefined;
+  return semverNum;
 }
 
 function profileForNumericVersion(version: number | undefined): CviVersionProfile | undefined {
-  if (version === 1700) {
+  if (version === 1500 || version === 1501) {
+    return CVI_2015_PROFILE;
+  }
+  if (version === 1700 || version === 1701) {
     return CVI_2017_PROFILE;
   }
   if (version === 1900) {
@@ -107,8 +140,8 @@ function profileForNumericVersion(version: number | undefined): CviVersionProfil
 }
 
 /**
- * Resolves the CVI version profile (2017, 2019, or 2020), falling back to CVI 2020 when
- * an unrecognized version is encountered.
+ * Resolves the CVI version profile (2015, 2017, 2019, or 2020, including 2015/2017 SP1 1501/1701),
+ * falling back to CVI 2020 when an unrecognized version is encountered.
  */
 export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVersionResolution {
   let detectedNumeric: number | undefined;
@@ -125,6 +158,19 @@ export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVer
     }
   }
 
+  // Preserve SP1 code from .cws/.prj (e.g. 1501 or 1701) when folder only carries base year (e.g. CVI2015/CVI2017)
+  if (
+    detectedNumeric !== undefined &&
+    input?.formatVersion !== undefined &&
+    Number.isFinite(input.formatVersion) &&
+    profileForNumericVersion(input.formatVersion) &&
+    Math.floor(input.formatVersion / 100) === Math.floor(detectedNumeric / 100) &&
+    input.formatVersion > detectedNumeric
+  ) {
+    detectedNumeric = input.formatVersion;
+    detectedVersion = String(input.formatVersion);
+  }
+
   if (detectedNumeric === undefined && input?.formatVersion !== undefined && Number.isFinite(input.formatVersion)) {
     const fmtProfile = profileForNumericVersion(input.formatVersion);
     if (fmtProfile) {
@@ -132,7 +178,7 @@ export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVer
       detectedVersion = String(input.formatVersion);
     } else if (input?.cviDir) {
       // Legacy workspace/project headers (e.g. Version = 1200 written by older tools) can still
-      // point CVI Dir explicitly to a supported CVI installation such as CVI2020/CVI2019/CVI2017.
+      // point CVI Dir explicitly to a supported CVI installation such as CVI2020/CVI2019/CVI2017/CVI2015.
       const dirNum = extractNumericVersionFromText(input.cviDir);
       if (profileForNumericVersion(dirNum)) {
         detectedNumeric = dirNum;
@@ -169,7 +215,7 @@ export function resolveCviVersionProfile(input?: CviVersionResolveInput): CviVer
       profile: matchedProfile,
       recognized: true,
       detectedVersion,
-      numericVersion: matchedProfile.numericVersion
+      numericVersion: detectedNumeric
     };
   }
 

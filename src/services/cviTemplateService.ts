@@ -116,6 +116,7 @@ export function resolveUirTemplateVersion(preference: string, installationRoot?:
     normalizedPreference === 'cvi2017-2019' ||
     normalizedPreference === 'cvi2017' ||
     normalizedPreference === 'cvi2019' ||
+    normalizedPreference === 'cvi2015' ||
     normalizedPreference === 'cvi2012'
   ) {
     return 'cvi2017-2019';

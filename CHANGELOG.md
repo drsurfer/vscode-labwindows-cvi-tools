@@ -2,6 +2,16 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.68] - 2026-12-02
+
+### Added & Improved
+- **LabWindows/CVI 2015 (`1500`/`1501`) & CVI 2017 SP1 (`1701`) Support (`cviVersionProfile.ts`, `cviNinjaGenerator.ts`, `cviTemplateService.ts`, `package.json`)**:
+  - Added explicit `CVI_2015_PROFILE` (`1500`) alongside full recognition of NI Service Pack 1 codes **`1501`** (CVI 2015 SP1 -> `LabWindows/CVI 2015` profile) and **`1701`** (CVI 2017 SP1 -> `LabWindows/CVI 2017` profile), including `SP1` / `15.0.1` / `17.0.1` version parsing and SP1 `_CVI_` macro preservation when `.cws`/`.prj` `Version` is `1501` or `1701` under a `CVI2015`/`CVI2017` directory.
+  - Updated `CviNinjaGenerator` and `resolveCviVersionMacro` to generate CVI 2015-accurate compiler and linker switches across all 4 standard configurations (`Debug`, `Release`, `Debug64`, `Release64`): emits `-fno-complex` in `CC_options.txt`, `-D_OPENMP="200505"` and `-D_CVI_="1500"` (or `"1501"` / `"1701"`), and omits 2019/2020-only switches (`-cvi-no-builtin-functions`, `-project:`, `-cvi-file-encoding=ansi`, `-fcvi-decorate-path-names`, `-fascii-in-identifiers`, `-DCVI_UTF8="1"`).
+  - Updated `resolveUirTemplateVersion` and extension settings descriptions (`labwindowsCvi.projectFormatVersion`, `labwindowsCvi.uirTemplateVersion`, `labwindowsCvi.autoOpenCodeWorkspace`), and added comprehensive unit tests against the genuine `ni/test_2015` fixture (`Debug`, `Release`, `Debug64`, `Release64`).
+- **UI Icon Adjustments (`package.json`, `QuickActionsView`)**:
+  - Preserved refined `Build Options` (`$(settings)`) and `Actions` Build icon/tooltip adjustments.
+
 ## [0.0.67] - 2026-12-02
 
 ### Improved & Changed

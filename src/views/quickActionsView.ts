@@ -175,15 +175,15 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
       return [
         action('Configuration', 'labwindowsCvi.selectBuildMode', 'settings-gear', configLabel, 'Click to switch configuration (Debug, Release, x64, custom)'),
         action('Target type', 'labwindowsCvi.selectTargetType', 'symbol-enum', summary.targetType, 'Click to switch CVI target type (Executable, DLL, Static Library)'),
-        action('Build options…', 'labwindowsCvi.editBuildOptions', 'tools', undefined, 'Click to configure compiler flags, warnings, defines, and stack sizes'),
-        action('Target Settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, DLL exports, icons, manifests, version info'),
+        action('Build options…', 'labwindowsCvi.editBuildOptions', 'settings', undefined, 'Click to configure compiler flags, warnings, defines, and stack sizes'),
+        action('Target settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, DLL exports, icons, manifests, version info'),
         compileFileNode,
-        buildAction('Build', 'labwindowsCvi.build', this.builds.isBuilding ? 'sync~spin' : 'zap', this.builds.isBuilding ? 'building…' : undefined, 'Build active project respecting dependency graph'),
-        buildAction('Rebuild', 'labwindowsCvi.rebuild', 'sync', undefined, 'Clean and rebuild active project respecting dependency graph'),
+        buildAction('Build', 'labwindowsCvi.build', this.builds.isBuilding ? 'sync~spin' : 'build', this.builds.isBuilding ? 'building…' : undefined, 'Build active project'),
+        buildAction('Rebuild', 'labwindowsCvi.rebuild', 'sync', undefined, 'Clean and rebuild active project'),
         buildAction('Clean', 'labwindowsCvi.clean', 'trash', undefined, 'Clean active project and its dependencies'),
         projectOnlyNode,
-        action('Cancel build', 'labwindowsCvi.cancelBuild', 'stop-circle', this.builds.isBuilding ? '(Running)' : undefined, 'Cancel currently running build task/process'),
-        buildAction('Batch build', 'labwindowsCvi.batchBuild', 'tasklist', undefined, 'Build or rebuild multiple configurations sequentially'),
+        action('Cancel build', 'labwindowsCvi.cancelBuild', 'stop-circle', this.builds.isBuilding ? '(Running)' : undefined, 'Cancel currently running build process'),
+        buildAction('Batch build', 'labwindowsCvi.batchBuild', 'tasklist', undefined, 'Build or rebuild multiple configurations'),
         action('Build Steps', 'labwindowsCvi.editTargetSettings', 'list-ordered', summary.buildSteps, 'Click to configure pre-build, custom, and post-build actions', ['build']),
         action('Project Dependencies', 'labwindowsCvi.editTargetSettings', 'references', summary.dependencies, 'Click to configure project dependencies', ['dependencies'])
       ];
@@ -192,7 +192,7 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
     // Children of "Project only" sub-menu
     if (element.id === 'group_project_only') {
       return [
-        buildAction('Build Project', 'labwindowsCvi.buildProjectOnly', 'zap', undefined, 'Build active project only (ignoring dependencies)'),
+        buildAction('Build Project', 'labwindowsCvi.buildProjectOnly', 'build', undefined, 'Build active project only (ignoring dependencies)'),
         buildAction('Rebuild Project', 'labwindowsCvi.rebuildProjectOnly', 'sync', undefined, 'Rebuild active project only (ignoring dependencies)'),
         buildAction('Clean Project', 'labwindowsCvi.cleanProjectOnly', 'trash', undefined, 'Clean active project only (ignoring dependencies)')
       ];

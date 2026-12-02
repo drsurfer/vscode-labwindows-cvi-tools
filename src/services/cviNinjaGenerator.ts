@@ -421,6 +421,10 @@ export class CviNinjaGenerator {
     flags.push(`-D_TARGET_FILE_VERSION_="\\"${fileVer}\\""`);
     flags.push(`-D_TARGET_PRODUCT_VERSION_="\\"${prodVer}\\""`);
 
+    if (versionProfile.requiresDefaultOpenMpDefine || buildOptions.enableOpenMP) {
+      flags.push('-D_OPENMP="200505"');
+    }
+
     // Configuration Name (e.g. "Debug", "Debug64", "Release", "Release64", or customName)
     let configName: string;
     if (effectiveConfig.customName) {
@@ -573,6 +577,10 @@ export class CviNinjaGenerator {
 
     if (versionProfile.supportsNoBuiltinFunctions) {
       opts.push('-cvi-no-builtin-functions');
+    }
+
+    if (versionProfile.requiresNoComplexFlag) {
+      opts.push('-fno-complex');
     }
 
     // Optimization level
@@ -1291,28 +1299,26 @@ export function dedupeCompilerOptions(options: string[]): string[] {
 
 /**
  * Resolves the numeric version string for the _CVI_ predefined macro based on the CVI installation.
- * For year-based versions (CVI 2013-2020+), maps Year Y -> (Y - 2000) * 100 (e.g. 2020 -> "2000", 2019 -> "1900").
- * For major.minor versions, maps major * 100 + minor * 10 (e.g. 20.0 -> "2000", 9.1 -> "910").
+ * For year-based versions (CVI 2013-2020+), maps Year Y -> (Y - 2000) * 100 (e.g. 2020 -> "2000", 2019 -> "1900", 2015 -> "1500").
+ * Preserves SP1 codes (1501 for 2015 SP1, 1701 for 2017 SP1) from installation metadata or project formatVersion.
  */
 export function resolveCviVersionMacro(installation?: CviInstallation, formatVersion?: number): string {
-  const recognizedFormat = formatVersion === 1700 || formatVersion === 1900 || formatVersion === 2000;
+  const recognizedFormat =
+    formatVersion === 1500 ||
+    formatVersion === 1501 ||
+    formatVersion === 1700 ||
+    formatVersion === 1701 ||
+    formatVersion === 1900 ||
+    formatVersion === 2000;
   if (!installation) {
     if (recognizedFormat) {
       return String(formatVersion);
     }
     return '2000';
   }
-  const rootStr = `${installation.label ?? ''} ${installation.version ?? ''} ${installation.root ?? ''}`;
+  const rootStr = `${installation.version ?? ''} ${installation.label ?? ''} ${installation.root ?? ''}`;
 
-  // Match 4-digit year e.g. "CVI2020", "2020", "CVI2019", "CVI2017"
-  const yearMatch = rootStr.match(/(?:cvi\s*|version\s*)?(20\d\d)\b/i);
-  if (yearMatch) {
-    const year = parseInt(yearMatch[1], 10);
-    const major = year - 2000;
-    return String(major * 100);
-  }
-
-  // Match major.minor format e.g. "20.0", "19.0", "9.1", "3.0.1"
+  let instNumeric: number | undefined;
   const verMatch = rootStr.match(/\b(\d+)\.(\d+)(?:\.(\d+))?\b/);
   if (verMatch) {
     let major = parseInt(verMatch[1], 10);
@@ -1321,7 +1327,30 @@ export function resolveCviVersionMacro(installation?: CviInstallation, formatVer
     if (major >= 2000) {
       major -= 2000;
     }
-    return String(major * 100 + minor * 10 + tiny);
+    instNumeric = major * 100 + minor * 10 + tiny;
+  }
+
+  // Match 4-digit year e.g. "CVI2020", "CVI 2015 SP1", "CVI2015"
+  const yearMatch = rootStr.match(/(?:cvi\s*|version\s*)?(20\d\d)(?:\s*sp\s*1)?\b/i);
+  if (yearMatch) {
+    const year = parseInt(yearMatch[1], 10);
+    const spOffset = /\bsp\s*1\b/i.test(yearMatch[0]) ? 1 : 0;
+    const yearNumeric = (year - 2000) * 100 + spOffset;
+    if (instNumeric === undefined || Math.floor(instNumeric / 100) !== Math.floor(yearNumeric / 100) || yearNumeric > instNumeric) {
+      instNumeric = yearNumeric;
+    }
+  }
+
+  if (instNumeric !== undefined) {
+    if (
+      recognizedFormat &&
+      formatVersion !== undefined &&
+      Math.floor(formatVersion / 100) === Math.floor(instNumeric / 100) &&
+      formatVersion > instNumeric
+    ) {
+      return String(formatVersion);
+    }
+    return String(instNumeric);
   }
 
   if (recognizedFormat) {

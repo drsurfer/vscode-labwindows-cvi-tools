@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.67",
+  "version": "0.0.68",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -566,7 +566,7 @@
       {
         "command": "labwindowsCvi.editBuildOptions",
         "title": "Build Options...",
-        "icon": "$(sliders)",
+        "icon": "$(settings)",
         "category": "LabWindows/CVI"
       },
       {
@@ -2005,7 +2005,7 @@
           "type": "number",
           "default": 2000,
           "minimum": 1,
-          "description": "Version value used when generating new .cws and .prj files (e.g. 2000 for CVI 2020, 1900 for CVI 2019, 1700 for CVI 2017)."
+          "description": "Version value used when generating new .cws and .prj files (e.g. 2000 for CVI 2020, 1900 for CVI 2019, 1700/1701 for CVI 2017 / SP1, 1500/1501 for CVI 2015 / SP1)."
         },
         "labwindowsCvi.autoLoadWorkspace": {
           "type": "boolean",
@@ -2020,7 +2020,7 @@
         "labwindowsCvi.autoOpenCodeWorkspace": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically generate and open the companion '<name> (workspace LabWindows).code-workspace' file when loading a .cws from a plain folder, preventing 'Save Workspace' prompts on close."
+          "description": "Automatically generate and open the companion '<name>.code-workspace' file when loading a .cws from a plain folder, preventing 'Save Workspace' prompts on close."
         },
         "labwindowsCvi.autoConfigureCppTools": {
           "type": "boolean",
@@ -2040,7 +2040,7 @@
             "cvi2020"
           ],
           "default": "auto",
-          "description": "Blank .uir binary template used when creating CVI panels. auto selects CVI 2020 for a CVI2020 installation and uses the CVI 2017-2019 (uI23) template for CVI 2017/2019 installations."
+          "description": "Blank .uir binary template used when creating CVI panels. auto selects CVI 2020 for a CVI2020 installation and uses the CVI 2017-2019 (uI23) template for CVI 2015/2017/2019 installations."
         },
         "labwindowsCvi.useCppToolsConfigurationProvider": {
           "type": "boolean",
