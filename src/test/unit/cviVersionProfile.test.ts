@@ -26,11 +26,19 @@ describe('CVI Version Profile & Multi-Version Compatibility Unit Tests', () => {
     assert.strictEqual(res2015ByPrj.recognized, true);
     assert.strictEqual(res2015ByPrj.profile, CVI_2015_PROFILE);
     assert.strictEqual(res2015ByPrj.numericVersion, 1500);
-    assert.strictEqual(res2015ByPrj.profile.requiresNoComplexFlag, true);
+    assert.strictEqual(res2015ByPrj.profile.displayName, 'LabWindows/CVI 2015 SP1');
+    assert.strictEqual(res2015ByPrj.profile.numericVersion, 1501);
     assert.strictEqual(res2015ByPrj.profile.requiresDefaultOpenMpDefine, true);
     assert.strictEqual(res2015ByPrj.profile.supportsNoBuiltinFunctions, false);
     assert.strictEqual(res2015ByPrj.profile.supportsLinkProjectFlag, false);
     assert.strictEqual(res2015ByPrj.profile.supportsEncodingFlag, false);
+
+    const res2015ByInst = resolveCviVersionProfile({
+      installation: { root: 'C:\\Program Files (x86)\\National Instruments\\CVI2015', label: 'CVI2015' }
+    });
+    assert.strictEqual(res2015ByInst.recognized, true);
+    assert.strictEqual(res2015ByInst.profile, CVI_2015_PROFILE);
+    assert.strictEqual(res2015ByInst.numericVersion, 1501);
 
     const res2015Sp1ByPrj = resolveCviVersionProfile({ formatVersion: 1501 });
     assert.strictEqual(res2015Sp1ByPrj.recognized, true);
@@ -56,7 +64,6 @@ describe('CVI Version Profile & Multi-Version Compatibility Unit Tests', () => {
     const res2017ByPrj = resolveCviVersionProfile({ formatVersion: 1700 });
     assert.strictEqual(res2017ByPrj.recognized, true);
     assert.strictEqual(res2017ByPrj.profile, CVI_2017_PROFILE);
-    assert.strictEqual(res2017ByPrj.profile.requiresNoComplexFlag, false);
     assert.strictEqual(res2017ByPrj.profile.requiresDefaultOpenMpDefine, false);
     assert.strictEqual(res2017ByPrj.profile.supportsEncodingFlag, false);
     assert.strictEqual(res2017ByPrj.profile.supportsNoBuiltinFunctions, false);

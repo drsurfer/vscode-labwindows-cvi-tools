@@ -1028,7 +1028,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2020', label: 'CVI2020', source: 'scan' }), '2000');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2019', label: 'CVI2019', source: 'scan' }), '1900');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2017', label: 'CVI2017', source: 'scan' }), '1700');
-      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2015', label: 'CVI2015', source: 'scan' }), '1500');
+      assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2015', label: 'CVI2015', source: 'scan' }), '1501');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI2013', label: 'CVI2013', source: 'scan' }), '1300');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI91', version: '9.1', label: 'CVI91', source: 'scan' }), '910');
       assert.strictEqual(resolveCviVersionMacro({ root: 'C:\\CVI301', version: '3.0.1', label: 'CVI301', source: 'scan' }), '301');
@@ -1708,15 +1708,15 @@ describe('CviNinjaGenerator Unit Tests', () => {
       }
     });
 
-    test('generates CVI 2015 Ninja, CC_options.txt (-fno-complex), link_options.txt and all 4 configs macros + SP1 (1501/1701)', () => {
-      const test2015PrjPath = path.resolve(__dirname, '../../../ni/test_2015/test2015.prj');
-      const test2015CwsPath = path.resolve(__dirname, '../../../ni/test_2015/test2015.cws');
-      assert.ok(fs.existsSync(test2015PrjPath) && fs.existsSync(test2015CwsPath), 'ni/test_2015 fixture must exist');
+    test('generates CVI 2015 SP1 Ninja, CC_options.txt (without -fno-complex), link_options.txt, all 4 configs macros, and clang probe', () => {
+      const test2015PrjPath = path.resolve(__dirname, '../../../ni/test_2015/Test2015SP1.prj');
+      const test2015CwsPath = path.resolve(__dirname, '../../../ni/test_2015/Test2015SP1.cws');
+      assert.ok(fs.existsSync(test2015PrjPath) && fs.existsSync(test2015CwsPath), 'ni/test_2015 Test2015SP1 fixture must exist');
 
       const project = parser.parseProject(test2015PrjPath);
       const workspace = parser.parseWorkspace(test2015CwsPath);
-      assert.strictEqual(project.formatVersion, 1500);
-      assert.strictEqual(workspace.formatVersion, 1500);
+      assert.strictEqual(project.formatVersion, 1501);
+      assert.strictEqual(workspace.formatVersion, 1501);
 
       const dummyInstallation: CviInstallation = {
         root: 'C:\\Program Files (x86)\\National Instruments\\CVI2015',
@@ -1730,13 +1730,13 @@ describe('CviNinjaGenerator Unit Tests', () => {
       };
       const projectRef: CviWorkspaceProjectRef = {
         index: 1,
-        name: 'test2015',
-        relativePath: 'test2015.prj',
+        name: 'Test2015SP1',
+        relativePath: 'Test2015SP1.prj',
         absolutePath: test2015PrjPath,
         exists: true
       };
 
-      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2015_ninja_test_'));
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2015sp1_ninja_test_'));
       try {
         const modes = [
           { mode: 'debug' as const, label: 'Debug', is64Bit: false, isRelease: false },
@@ -1761,24 +1761,24 @@ describe('CviNinjaGenerator Unit Tests', () => {
               isRelease: cfg.isRelease
             },
             outputDir: outDir,
-            finalTargetPath: path.join(outDir, 'test2015.exe'),
+            finalTargetPath: path.join(outDir, 'Test2015SP1.exe'),
             buildOptions,
             targetSettings,
-            isUtf8: true // Must still be ignored on CVI 2015
+            isUtf8: true // Must still be ignored on CVI 2015 SP1
           });
 
           const ninjaContent = fs.readFileSync(ninjaFile, 'utf8');
           const ccOptions = fs.readFileSync(path.join(outDir, 'CC_options.txt'), 'utf8');
           const linkOptions = fs.readFileSync(path.join(outDir, 'link_options.txt'), 'utf8');
 
-          assert.ok(ninjaContent.includes('# Profile: LabWindows/CVI 2015'), `${cfg.label}: unexpected profile`);
-          assert.ok(ninjaContent.includes('-D_CVI_="1500"'), `${cfg.label}: missing _CVI_="1500"`);
-          assert.ok(ninjaContent.includes('-D_OPENMP="200505"'), `${cfg.label}: CVI 2015 must emit _OPENMP="200505"`);
+          assert.ok(ninjaContent.includes('# Profile: LabWindows/CVI 2015 SP1'), `${cfg.label}: unexpected profile`);
+          assert.ok(ninjaContent.includes('-D_CVI_="1501"'), `${cfg.label}: missing _CVI_="1501"`);
+          assert.ok(ninjaContent.includes('-D_OPENMP="200505"'), `${cfg.label}: CVI 2015 SP1 must emit _OPENMP="200505"`);
           assert.ok(!ninjaContent.includes('-cvi-file-encoding=ansi'), `${cfg.label}: must omit -cvi-file-encoding=ansi`);
           assert.ok(!ninjaContent.includes('-fcvi-decorate-path-names'), `${cfg.label}: must omit -fcvi-decorate-path-names`);
           assert.ok(!ninjaContent.includes('-DCVI_UTF8="1"'), `${cfg.label}: must omit CVI_UTF8`);
 
-          assert.ok(ccOptions.includes('-fno-complex'), `${cfg.label}: CVI 2015 CC_options.txt must include -fno-complex`);
+          assert.ok(!ccOptions.includes('-fno-complex'), `${cfg.label}: CVI 2015 SP1 CC_options.txt must omit -fno-complex`);
           assert.ok(!ccOptions.includes('-fascii-in-identifiers'), `${cfg.label}: must omit -fascii-in-identifiers`);
           assert.ok(!ccOptions.includes('-cvi-no-builtin-functions'), `${cfg.label}: must omit -cvi-no-builtin-functions`);
           if (cfg.isRelease) {
@@ -1789,13 +1789,14 @@ describe('CviNinjaGenerator Unit Tests', () => {
             assert.ok(ninjaContent.includes('-D_CVI_DEBUG_="1"'), `${cfg.label}: Debug must define _CVI_DEBUG_="1"`);
           }
 
-          assert.ok(!linkOptions.includes('-project:'), `${cfg.label}: CVI 2015 link_options.txt must omit -project:`);
-          assert.ok(linkOptions.includes('-loadextmod'), `${cfg.label}: test2015.prj sets Using LoadExternalModule = True`);
+          assert.ok(!linkOptions.includes('-project:'), `${cfg.label}: CVI 2015 SP1 link_options.txt must omit -project:`);
+          assert.ok(linkOptions.includes('-loadextmod'), `${cfg.label}: Test2015SP1.prj sets Using LoadExternalModule = True`);
           assert.ok(linkOptions.includes(cfg.is64Bit ? '-arch:x64' : '-arch:x86'));
         }
 
-        // Verify SP1 version macros (1501 for 2015 SP1, 1701 for 2017 SP1) even when directory lacks SP1 suffix
+        // Verify CVI2015 toolchain folder defaults _CVI_ to 1501 (SP1) while preserving 1701 SP1
         assert.strictEqual(resolveCviVersionMacro(dummyInstallation, 1501), '1501');
+        assert.strictEqual(resolveCviVersionMacro(dummyInstallation, 1700), '1501');
         assert.strictEqual(resolveCviVersionMacro(undefined, 1500), '1500');
         assert.strictEqual(resolveCviVersionMacro(undefined, 1501), '1501');
         assert.strictEqual(resolveCviVersionMacro(undefined, 1701), '1701');
@@ -1808,6 +1809,17 @@ describe('CviNinjaGenerator Unit Tests', () => {
           }, 1701),
           '1701'
         );
+
+        // Verify real host Clang -cc1 --help probe when CVI2020 is installed on disk
+        const hostClang2020 = 'C:\\Program Files (x86)\\National Instruments\\CVI2020\\bin\\clang\\3.3\\clang.exe';
+        if (fs.existsSync(hostClang2020)) {
+          const { probeClangCc1Flags } = require('../../services/cviNinjaGenerator');
+          const probed = probeClangCc1Flags(hostClang2020) as Set<string> | undefined;
+          assert.ok(probed && probed.size > 0, 'probeClangCc1Flags must parse real clang.exe -cc1 --help flags');
+          assert.ok(probed.has('-cvi-no-builtin-functions'));
+          assert.ok(probed.has('-cvi-file-encoding'));
+          assert.strictEqual(probed.has('-fno-complex'), false);
+        }
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }

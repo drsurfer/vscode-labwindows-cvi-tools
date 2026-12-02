@@ -43,7 +43,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const buildDiagnostics = vscode.languages.createDiagnosticCollection('labwindowsCviBuild');
   const parser = new CviParser();
   const installations = new CviInstallationService(output);
-  const cppTools = new CviCppToolsService(installations, parser, output);
+  const cppTools = new CviCppToolsService(installations, parser, output, buildTraceOutput);
   const templates = new CviTemplateService(context, installations, output);
   const workspaces = new CviWorkspaceService(context, parser, installations, templates, output);
   const projectSettings = new CviProjectSettingsService(workspaces, parser, output);

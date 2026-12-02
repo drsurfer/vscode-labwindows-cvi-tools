@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import '../setup';
+import { mockVscode } from '../setup';
 import * as vscode from 'vscode';
 import { QuickActionsView } from '../../views/quickActionsView';
 import { CviWorkspace, CviWorkspaceProjectRef, CviProject } from '../../model/types';
@@ -363,6 +364,42 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
     } finally {
       (vscode.window as any).activeTextEditor = origEditor;
       (vscode.window as any).onDidChangeActiveTextEditor = origOnChange;
+    }
+  });
+
+  test('scanCFunctions anchors variable declarations past leading comment blocks (ni/test_new/test.c panelHandle -> line 26)', () => {
+    const origSymbolKind = (mockVscode as any).SymbolKind;
+    (mockVscode as any).SymbolKind = origSymbolKind ?? { Constant: 13, Variable: 12, Function: 11, Method: 5, Constructor: 8 };
+    try {
+      const { scanCFunctions } = require('../../services/cviSymbolService');
+      const testCPath = path.resolve(__dirname, '../../../ni/test_new/test.c');
+      assert.ok(fs.existsSync(testCPath), 'ni/test_new/test.c fixture must exist');
+
+      const source = fs.readFileSync(testCPath, 'utf8');
+      const symbols = scanCFunctions(source, testCPath);
+      const panelHandleSym = symbols.find((s: any) => s.name === 'panelHandle');
+      assert.ok(panelHandleSym, 'panelHandle variable symbol must be discovered');
+      assert.strictEqual(panelHandleSym.line, 25, 'panelHandle is on line 26 (0-based 25), not inside comment banner line 17');
+      assert.strictEqual(panelHandleSym.character, 11, 'panelHandle character offset must point at identifier');
+
+      // Verify substring-in-keyword and comma-separated variable positioning with preceding comments
+      const edgeSource = [
+        '// leading comment 1',
+        '// leading comment 2',
+        '/* block comment',
+        '   spanning lines */',
+        '',
+        'static int i = 0, cnt = 1;'
+      ].join('\n');
+      const edgeSymbols = scanCFunctions(edgeSource, 'edge.c');
+      const symI = edgeSymbols.find((s: any) => s.name === 'i');
+      const symCnt = edgeSymbols.find((s: any) => s.name === 'cnt');
+      assert.strictEqual(symI?.line, 5);
+      assert.strictEqual(symI?.character, 11, 'i must resolve to variable identifier, not "static"/"int"');
+      assert.strictEqual(symCnt?.line, 5);
+      assert.strictEqual(symCnt?.character, 18);
+    } finally {
+      (mockVscode as any).SymbolKind = origSymbolKind;
     }
   });
 });

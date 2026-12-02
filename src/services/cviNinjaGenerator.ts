@@ -1,3 +1,4 @@
+import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } from '../model/types';
@@ -529,6 +530,7 @@ export class CviNinjaGenerator {
     const stackAlign = is64 ? '16' : '8';
     const isRelease = effectiveConfig.isRelease;
     const buildOptions = this.getEffectiveBuildOptions(options);
+    const clangExe = installation.clangExe ?? path.join(installation.root, 'bin', 'clang', '3.3', 'clang.exe');
 
     const opts: string[] = [
       `-triple ${triple}`,
@@ -542,7 +544,7 @@ export class CviNinjaGenerator {
       '-Werror=gnu',
       '-Werror=pointer-arith',
       '-Werror=invalid-return',
-      ...(versionProfile.supportsAsciiInIdentifiers ? ['-fascii-in-identifiers'] : []),
+      ...(supportsCc1Flag(clangExe, '-fascii-in-identifiers', versionProfile.supportsAsciiInIdentifiers) ? ['-fascii-in-identifiers'] : []),
       '-mdisable-fp-elim',
       '-Wuninitialized',
       '-Wreturn-type',
@@ -575,12 +577,8 @@ export class CviNinjaGenerator {
       }
     }
 
-    if (versionProfile.supportsNoBuiltinFunctions) {
+    if (supportsCc1Flag(clangExe, '-cvi-no-builtin-functions', versionProfile.supportsNoBuiltinFunctions)) {
       opts.push('-cvi-no-builtin-functions');
-    }
-
-    if (versionProfile.requiresNoComplexFlag) {
-      opts.push('-fno-complex');
     }
 
     // Optimization level
@@ -890,8 +888,8 @@ export class CviNinjaGenerator {
       cviDir: project.cviDir
     }).profile;
     const compileVersionFlags = [
-      versionProfile.supportsEncodingFlag ? '-cvi-file-encoding=ansi' : undefined,
-      versionProfile.supportsDecoratePathNames ? '-fcvi-decorate-path-names' : undefined
+      supportsCc1Flag(clangExe, '-cvi-file-encoding', versionProfile.supportsEncodingFlag) ? '-cvi-file-encoding=ansi' : undefined,
+      supportsCc1Flag(clangExe, '-fcvi-decorate-path-names', versionProfile.supportsDecoratePathNames) ? '-fcvi-decorate-path-names' : undefined
     ].filter((flag): flag is string => Boolean(flag));
     const compileFlagsSegment = compileVersionFlags.length > 0 ? `${compileVersionFlags.join(' ')} ` : '';
 
@@ -1076,8 +1074,8 @@ export class CviNinjaGenerator {
     }).profile;
 
     const compileVersionFlags = [
-      versionProfile.supportsEncodingFlag ? '-cvi-file-encoding=ansi' : undefined,
-      versionProfile.supportsDecoratePathNames ? '-fcvi-decorate-path-names' : undefined
+      supportsCc1Flag(clangExe, '-cvi-file-encoding', versionProfile.supportsEncodingFlag) ? '-cvi-file-encoding=ansi' : undefined,
+      supportsCc1Flag(clangExe, '-fcvi-decorate-path-names', versionProfile.supportsDecoratePathNames) ? '-fcvi-decorate-path-names' : undefined
     ].filter((flag): flag is string => Boolean(flag));
 
     const predefinedFlags = this.generatePredefinedMacros(options).map((f) => f.replace(/\$\$/g, '$'));
@@ -1297,10 +1295,65 @@ export function dedupeCompilerOptions(options: string[]): string[] {
   return result;
 }
 
+const clangCc1FlagCache = new Map<string, Set<string>>();
+
+/**
+ * Queries `clang.exe -cc1 --help` (cached by binary path + mtime) so version-sensitive
+ * switches are emitted only when actually accepted by the active compiler executable.
+ */
+export function probeClangCc1Flags(clangExe: string | undefined): Set<string> | undefined {
+  if (!clangExe || !fs.existsSync(clangExe)) {
+    return undefined;
+  }
+  let mtimeMs = 0;
+  try {
+    mtimeMs = fs.statSync(clangExe).mtimeMs;
+  } catch {
+    return undefined;
+  }
+  const cacheKey = `${path.normalize(clangExe).toLowerCase()}::${mtimeMs}`;
+  const cached = clangCc1FlagCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  try {
+    const res = cp.spawnSync(clangExe, ['-cc1', '--help'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000,
+      maxBuffer: 2 * 1024 * 1024
+    });
+    const helpOutput = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+    if (!helpOutput.trim() || res.error) {
+      return undefined;
+    }
+    const flags = new Set<string>();
+    const matches = helpOutput.match(/(?:^|\s)(-[A-Za-z0-9_-]+)/gm) ?? [];
+    for (const token of matches) {
+      flags.add(token.trim());
+    }
+    if (flags.size === 0) {
+      return undefined;
+    }
+    clangCc1FlagCache.set(cacheKey, flags);
+    return flags;
+  } catch {
+    return undefined;
+  }
+}
+
+function supportsCc1Flag(clangExe: string | undefined, flagToken: string, profileDefault: boolean): boolean {
+  if (!profileDefault) {
+    return false;
+  }
+  const supportedFlags = probeClangCc1Flags(clangExe);
+  return supportedFlags ? supportedFlags.has(flagToken) : true;
+}
+
 /**
  * Resolves the numeric version string for the _CVI_ predefined macro based on the CVI installation.
- * For year-based versions (CVI 2013-2020+), maps Year Y -> (Y - 2000) * 100 (e.g. 2020 -> "2000", 2019 -> "1900", 2015 -> "1500").
- * Preserves SP1 codes (1501 for 2015 SP1, 1701 for 2017 SP1) from installation metadata or project formatVersion.
+ * For year-based versions (CVI 2015 SP1 - 2020+), maps 2015 -> "1501" (SP1 standard), 2017 -> "1700", 2019 -> "1900", 2020 -> "2000".
+ * Preserves SP1 codes (1501 / 1701) from installation metadata or project formatVersion.
  */
 export function resolveCviVersionMacro(installation?: CviInstallation, formatVersion?: number): string {
   const recognizedFormat =
@@ -1330,13 +1383,13 @@ export function resolveCviVersionMacro(installation?: CviInstallation, formatVer
     instNumeric = major * 100 + minor * 10 + tiny;
   }
 
-  // Match 4-digit year e.g. "CVI2020", "CVI 2015 SP1", "CVI2015"
+  // Match 4-digit year e.g. "CVI2020", "CVI2015" (SP1 default 1501), "CVI 2017 SP1"
   const yearMatch = rootStr.match(/(?:cvi\s*|version\s*)?(20\d\d)(?:\s*sp\s*1)?\b/i);
   if (yearMatch) {
     const year = parseInt(yearMatch[1], 10);
-    const spOffset = /\bsp\s*1\b/i.test(yearMatch[0]) ? 1 : 0;
+    const spOffset = year === 2015 || /\bsp\s*1\b/i.test(yearMatch[0]) ? 1 : 0;
     const yearNumeric = (year - 2000) * 100 + spOffset;
-    if (instNumeric === undefined || Math.floor(instNumeric / 100) !== Math.floor(yearNumeric / 100) || yearNumeric > instNumeric) {
+    if (instNumeric === undefined || Math.floor(instNumeric / 100) !== Math.floor(yearNumeric / 100)) {
       instNumeric = yearNumeric;
     }
   }

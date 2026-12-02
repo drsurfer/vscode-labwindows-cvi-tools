@@ -97,7 +97,8 @@ export class CviCppToolsService implements vscode.Disposable {
   constructor(
     private readonly installations: CviInstallationService,
     private readonly parser: CviParser,
-    private readonly output: vscode.OutputChannel
+    private readonly output: vscode.OutputChannel,
+    private readonly traceOutput: vscode.OutputChannel = output
   ) {}
 
   dispose(): void {
@@ -115,7 +116,7 @@ export class CviCppToolsService implements vscode.Disposable {
     // remain selected globally by cpptools and affect unrelated C/C++ folders.
     // The extension now relies on the managed c_cpp_properties.json entry only.
     if (!this.providerRegistered) {
-      this.output.appendLine('[CVI] Dynamic C/C++ IntelliSense provider registration is disabled. Using managed c_cpp_properties.json.');
+      this.traceOutput.appendLine('[CVI] Dynamic C/C++ IntelliSense provider registration is disabled. Using managed c_cpp_properties.json.');
     }
   }
 
@@ -180,14 +181,14 @@ export class CviCppToolsService implements vscode.Disposable {
     const previous = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : undefined;
     if (previous !== rendered) {
       fs.writeFileSync(configPath, rendered, 'utf8');
-      this.output.appendLine(`[CVI] Synchronized C/C++ IntelliSense configuration: ${configPath}`);
+      this.traceOutput.appendLine(`[CVI] Synchronized C/C++ IntelliSense configuration: ${configPath}`);
     }
 
     this.notifyProviderChanged();
 
     const owningFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspace.path));
     if (!owningFolder) {
-      this.output.appendLine(`[CVI] IntelliSense configuration was written outside the currently opened VS Code folders: ${configPath}`);
+      this.traceOutput.appendLine(`[CVI] IntelliSense configuration was written outside the currently opened VS Code folders: ${configPath}`);
       if (notify) {
         const action = await vscode.window.showWarningMessage(
           `The CVI workspace is outside the folders currently opened in VS Code. The dynamic provider is available, but adding ${root} as a VS Code folder also activates the generated .vscode/c_cpp_properties.json file.`,
@@ -224,19 +225,19 @@ export class CviCppToolsService implements vscode.Disposable {
 
     const currentFolders = vscode.workspace.workspaceFolders ?? [];
     if (!vscode.workspace.workspaceFile && currentFolders.length > 0) {
-      this.output.appendLine(`[CVI] Skipping automatic multi-root folder mutation for ${root} to keep single-folder mode clean (use .code-workspace for multi-folder layouts).`);
+      this.traceOutput.appendLine(`[CVI] Skipping automatic multi-root folder mutation for ${root} to keep single-folder mode clean (use .code-workspace for multi-folder layouts).`);
       return false;
     }
     const added = vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, { uri: rootUri, name: path.basename(root) });
     if (!added) {
-      this.output.appendLine(`[CVI] VS Code could not add ${root} to the standard Explorer automatically.`);
+      this.traceOutput.appendLine(`[CVI] VS Code could not add ${root} to the standard Explorer automatically.`);
       if (notify) {
         vscode.window.showWarningMessage(`VS Code could not add ${root} to the current workspace automatically. Open this directory manually.`);
       }
       return false;
     }
 
-    this.output.appendLine(`[CVI] Added the CVI folder to the standard VS Code Explorer: ${root}`);
+    this.traceOutput.appendLine(`[CVI] Added the CVI folder to the standard VS Code Explorer: ${root}`);
     if (notify) {
       vscode.window.showInformationMessage(`Added ${root} to the standard VS Code Explorer.`);
     }
@@ -313,7 +314,7 @@ export class CviCppToolsService implements vscode.Disposable {
     }
     const changed = clearedScopes.length > 0 || removedFromFiles > 0;
     if (changed) {
-      this.output.appendLine(`[CVI] Automatically removed stale dynamic IntelliSense provider references${clearedScopes.length ? ` from ${clearedScopes.join(', ')}` : ''}${removedFromFiles ? ` and ${removedFromFiles} managed c_cpp_properties.json file(s)` : ''}.`);
+      this.traceOutput.appendLine(`[CVI] Automatically removed stale dynamic IntelliSense provider references${clearedScopes.length ? ` from ${clearedScopes.join(', ')}` : ''}${removedFromFiles ? ` and ${removedFromFiles} managed c_cpp_properties.json file(s)` : ''}.`);
     }
     return changed;
   }
@@ -637,7 +638,7 @@ export class CviCppToolsService implements vscode.Disposable {
           directories.push(path.dirname(file.absolutePath));
         }
       } catch (error) {
-        this.output.appendLine(`[CVI] Cannot collect IntelliSense paths from ${projectRef.absolutePath}: ${error instanceof Error ? error.message : String(error)}`);
+        this.traceOutput.appendLine(`[CVI] Cannot collect IntelliSense paths from ${projectRef.absolutePath}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     return unique(directories.filter((entry) => fs.existsSync(entry)).map(trueCasePath).map(toForwardSlashes));
@@ -649,7 +650,7 @@ export class CviCppToolsService implements vscode.Disposable {
       if (fs.existsSync(override)) {
         return toForwardSlashes(path.normalize(override));
       }
-      this.output.appendLine(`[CVI] Configured IntelliSense compiler path does not exist: ${override}`);
+      this.traceOutput.appendLine(`[CVI] Configured IntelliSense compiler path does not exist: ${override}`);
     }
     if (installation.clangExe && fs.existsSync(installation.clangExe)) {
       return toForwardSlashes(installation.clangExe);

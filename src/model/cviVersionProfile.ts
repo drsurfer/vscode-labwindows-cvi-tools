@@ -13,21 +13,19 @@ export interface CviVersionProfile {
   readonly supportsNoBuiltinFunctions: boolean;
   readonly supportsLinkProjectFlag: boolean;
   readonly supportsPrjEncodingKey: boolean;
-  readonly requiresNoComplexFlag: boolean;
   readonly requiresDefaultOpenMpDefine: boolean;
 }
 
 export const CVI_2015_PROFILE: CviVersionProfile = Object.freeze({
   id: '2015',
-  numericVersion: 1500,
-  displayName: 'LabWindows/CVI 2015',
+  numericVersion: 1501,
+  displayName: 'LabWindows/CVI 2015 SP1',
   supportsEncodingFlag: false,
   supportsDecoratePathNames: false,
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: false,
   supportsLinkProjectFlag: false,
   supportsPrjEncodingKey: false,
-  requiresNoComplexFlag: true,
   requiresDefaultOpenMpDefine: true
 });
 
@@ -41,7 +39,6 @@ export const CVI_2017_PROFILE: CviVersionProfile = Object.freeze({
   supportsNoBuiltinFunctions: false,
   supportsLinkProjectFlag: false,
   supportsPrjEncodingKey: false,
-  requiresNoComplexFlag: false,
   requiresDefaultOpenMpDefine: false
 });
 
@@ -55,7 +52,6 @@ export const CVI_2019_PROFILE: CviVersionProfile = Object.freeze({
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
   supportsPrjEncodingKey: false,
-  requiresNoComplexFlag: false,
   requiresDefaultOpenMpDefine: false
 });
 
@@ -69,7 +65,6 @@ export const CVI_2020_PROFILE: CviVersionProfile = Object.freeze({
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
   supportsPrjEncodingKey: true,
-  requiresNoComplexFlag: false,
   requiresDefaultOpenMpDefine: false
 });
 
@@ -108,13 +103,13 @@ export function extractNumericVersionFromText(text: string | undefined): number 
     ? parseInt(semverMatch[1], 10) * 100 + parseInt(semverMatch[2], 10) * 10 + (semverMatch[3] ? parseInt(semverMatch[3], 10) : 0)
     : undefined;
 
-  // Year-based CVI naming: CVI2015 -> 1500, CVI 2015 SP1 -> 1501, CVI2017 -> 1700, CVI 2017 SP1 -> 1701
+  // Year-based CVI naming: CVI2015 -> 1501 (SP1 standard), CVI2017 -> 1700, CVI 2017 SP1 -> 1701
   const yearMatch = text.match(/(?:cvi\s*|\b)(20(?:1[3-9]|2\d))(?:\s*sp\s*1)?\b/i);
   if (yearMatch) {
     const year = parseInt(yearMatch[1], 10);
-    const spOffset = /\bsp\s*1\b/i.test(yearMatch[0]) ? 1 : 0;
+    const spOffset = year === 2015 || /\bsp\s*1\b/i.test(yearMatch[0]) ? 1 : 0;
     const yearNum = (year - 2000) * 100 + spOffset;
-    if (semverNum !== undefined && Math.floor(semverNum / 100) === Math.floor(yearNum / 100) && semverNum > yearNum) {
+    if (semverNum !== undefined && Math.floor(semverNum / 100) === Math.floor(yearNum / 100)) {
       return semverNum;
     }
     return yearNum;

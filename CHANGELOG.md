@@ -2,6 +2,17 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.70] - 2026-12-02
+
+### Fixed & Improved
+- **CVI 2015 SP1 (`1501`) Alignment & Clang `-cc1` Probing (`cviVersionProfile.ts`, `cviNinjaGenerator.ts`)**:
+  - Updated `CVI_2015_PROFILE` to `LabWindows/CVI 2015 SP1` (`1501`) matching real CVI 2015 SP1 builds (`ni/test_2015/Test2015SP1.prj`), removing `-fno-complex` (which CVI 2015 SP1 / 2017 / 2020 Clang `-cc1` rejects with `unknown argument`), emitting `-D_CVI_="1501"` and `-D_OPENMP="200505"`, while retaining backwards recognition for `Version = 1500`.
+  - Added cached `probeClangCc1Flags` (`clang.exe -cc1 --help` via `spawnSync`, keyed by path + `mtimeMs`) so optional `-cc1` compiler flags are emitted only when supported by the active Clang executable on disk.
+- **IntelliSense Sync Logs in Build Trace (`cviCppToolsService.ts`, `extension.ts`)**:
+  - Routed background `c_cpp_properties.json` sync/config-switch logs (`[CVI] Synchronized C/C++ IntelliSense configuration: ...` and related automatic notifications) to **`LabWindows/CVI Build Trace`**, keeping the primary `LabWindows/CVI` output channel clean.
+- **Outline Variable Line Offset (`cviSymbolService.ts`)**:
+  - Fixed `scanCFunctions` variable declaration offset calculation so declarations preceded by masked comment blocks or blank lines (such as `panelHandle` at line 26 of `ni/test_new/test.c`) anchor strictly to their actual identifier line/column rather than jumping to earlier comment banners.
+
 ## [0.0.69] - 2026-12-02
 
 ### Added & Improved

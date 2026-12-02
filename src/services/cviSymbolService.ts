@@ -277,9 +277,10 @@ export function scanCFunctions(source: string, filePath: string): CviSourceSymbo
   const varDeclPattern = /(^|\n)\s*((?:(?:static|extern|const|volatile)\s+)*(?:(?:unsigned|signed)\s+)?(?:struct\s+\w+|enum\s+\w+|union\s+\w+|void|char|short|int|long|float|double|[A-Za-z_]\w*)\s+((?:[*&]\s*)*\b([A-Za-z_]\w*)\b\s*(?:\[[^\]]*\])*\s*(?:=\s*[^;,]+)?(?:\s*,\s*(?:[*&]\s*)*\b([A-Za-z_]\w*)\b\s*(?:\[[^\]]*\])*\s*(?:=\s*[^;,]+)?)*)\s*;)/gm;
   let varMatch: RegExpExecArray | null;
   while ((varMatch = varDeclPattern.exec(masked)) !== null) {
-    const offset = varMatch.index;
-    if (isOffsetInsideRanges(offset, functionBodyRanges)) continue;
-    const fullDecl = varMatch[2].trim();
+    const rawDecl = varMatch[2];
+    const declStart = varMatch.index + varMatch[0].indexOf(rawDecl);
+    if (isOffsetInsideRanges(declStart, functionBodyRanges)) continue;
+    const fullDecl = rawDecl.trim();
     if (/^(?:typedef|return|goto|break|continue|#)\b/.test(fullDecl)) continue;
     if (fullDecl.includes('(')) continue;
 
@@ -311,6 +312,10 @@ export function scanCFunctions(source: string, filePath: string): CviSourceSymbo
     }
     if (current.trim()) parts.push(current.trim());
 
+    let searchCursor = rawDecl.indexOf(rest);
+    if (searchCursor < 0) {
+      searchCursor = 0;
+    }
     for (const part of parts) {
       const assignIndex = part.indexOf('=');
       const namePart = (assignIndex >= 0 ? part.slice(0, assignIndex) : part).trim();
@@ -318,8 +323,14 @@ export function scanCFunctions(source: string, filePath: string): CviSourceSymbo
       const idMatch = nameNoArray.match(/([A-Za-z_]\w*)$/);
       if (idMatch) {
         const varName = idMatch[1];
-        const nameIndexInDecl = fullDecl.indexOf(varName);
-        const absOffset = offset + (nameIndexInDecl >= 0 ? nameIndexInDecl : 0);
+        const partInDecl = rawDecl.indexOf(part, searchCursor);
+        const searchStart = partInDecl >= 0 ? partInDecl : searchCursor;
+        const wordRe = new RegExp(`\\b${escapeRegExp(varName)}\\b`, 'g');
+        wordRe.lastIndex = searchStart;
+        const wordMatch = wordRe.exec(rawDecl);
+        const absOffset = declStart + (wordMatch ? wordMatch.index : searchStart);
+        searchCursor = (partInDecl >= 0 ? partInDecl : searchStart) + part.length;
+
         const before = source.slice(0, absOffset);
         const line = before.split('\n').length - 1;
         const lineStart = before.lastIndexOf('\n') + 1;
@@ -351,7 +362,9 @@ export function scanCFunctions(source: string, filePath: string): CviSourceSymbo
     if (controlOrStatementPrefixes.test(prefix) || ['if', 'for', 'while', 'switch', 'return', 'sizeof', 'catch'].includes(name)) {
       continue;
     }
-    const nameOffset = match.index + match[0].lastIndexOf(qualifiedName);
+    const prefixStartInMatch = match[0].indexOf(prefix, match[1].length);
+    const nameInMatch = match[0].indexOf(match[3], Math.max(match[1].length, prefixStartInMatch + prefix.length));
+    const nameOffset = match.index + (nameInMatch >= 0 ? nameInMatch : match[0].lastIndexOf(qualifiedName));
     if (isOffsetInsideRanges(nameOffset, functionBodyRanges)) {
       continue;
     }
@@ -850,6 +863,10 @@ function isPathInside(candidate: string, parent: string): boolean {
 
 function safeMtime(filePath: string): number {
   try { return fs.statSync(filePath).mtimeMs; } catch { return 0; }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function isSourceOrHeader(filePath: string): boolean {

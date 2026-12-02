@@ -188,8 +188,11 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
           compileExe: undefined
         })
       };
-      const mockOutput: any = { appendLine: () => {}, show: () => {} };
-      const svc = new CviCppToolsService(mockInstallations, new CviParser(), mockOutput);
+      const mainLines: string[] = [];
+      const traceLines: string[] = [];
+      const mockOutput: any = { appendLine: (l: string) => mainLines.push(l), show: () => {} };
+      const mockTraceOutput: any = { appendLine: (l: string) => traceLines.push(l), show: () => {} };
+      const svc = new CviCppToolsService(mockInstallations, new CviParser(), mockOutput, mockTraceOutput);
       const workspace: any = {
         name: 'TestApp',
         path: cwsPath,
@@ -258,6 +261,8 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         assert.strictEqual(written.configurations[0].cppStandard, 'c++17');
         assert.ok(written.configurations[0].defines.includes('NDEBUG'));
         assert.ok(written.configurations[0].defines.includes('_WIN64'));
+        assert.ok(traceLines.some((l) => l.includes('Synchronized C/C++ IntelliSense configuration')), 'IntelliSense sync message must go to Build Trace channel');
+        assert.strictEqual(mainLines.length, 0, 'IntelliSense sync must not pollute main LabWindows/CVI output channel');
       } finally {
         mockVscode.workspace.getConfiguration = origGetConfiguration;
         (mockVscode.workspace as any).getWorkspaceFolder = origGetWorkspaceFolder;
