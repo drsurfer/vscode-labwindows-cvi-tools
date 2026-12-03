@@ -2,6 +2,19 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.73] - 2026-12-03
+
+### Fixed & Added
+- **Shared CVI & NI SDK Header Paths for IntelliSense (`cviCppToolsService.ts`)**:
+  - Included `National Instruments\Shared\CVI\Include` (exact and recursive `/**`), `Shared\CVI\toolslib\custctrl` / `custsupp`, `Shared\CVI\instr`, `ProgramData\National Instruments\<CVI|label>\include|instr`, NI `sdkHeaderPath`, and IVI/VISA include paths in both managed `.vscode/c_cpp_properties.json` configurations and the custom `cppTools` configuration provider.
+- **VS Code Crash Fix on Add / Create Project in Open Workspace (`cviWorkspaceService.ts`)**:
+  - Updated `registerNativeWorkspace()` to avoid overwriting an already-open `.code-workspace` file via `fs.writeFileSync` while `syncNativeLaunchConfiguration()` updates workspace configuration in VS Code, preventing file-watcher / workspace-reload crashes when adding or creating projects inside an active `.code-workspace`.
+- **Single-Root Companion `.code-workspace` & Pending Trust Fix (`cviWorkspaceService.ts`, `package.json`)**:
+  - Kept generated companion `.code-workspace` files single-root (`.`) by default so external sibling `.prj` folders referenced inside a `.cws` no longer cause VS Code to re-prompt for Workspace Trust on already-trusted folders; added opt-in setting `labwindowsCvi.includeExternalProjectFoldersInWorkspace` (default `false`).
+  - Queued `labwindowsCvi.pendingTrustOpen` before invoking `workbench.trust.manage` from `ensureWorkspaceTrusted()` so granting trust cleanly resumes opening the target `.cws`/`.prj`.
+- **Drag-and-Drop Project Reordering (`cviTreeProvider.ts`, `cviWorkspaceService.ts`, `cviParser.ts`)**:
+  - Enabled dragging and dropping `ProjectNode` items onto another `ProjectNode` or onto the `WorkspaceNode` in the Workspace Explorer to reorder projects inside `.cws` files, remapping `[Workspace Header]` entries, folder/project collapse flags, `Active Project`, per-project sections, and `[Build Dependencies xxxx]` indices cleanly.
+
 ## [0.0.72] - 2026-12-03
 
 ### Fixed & Improved

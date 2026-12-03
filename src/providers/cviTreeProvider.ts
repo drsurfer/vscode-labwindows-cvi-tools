@@ -31,7 +31,13 @@ interface FolderDragPayload {
   folderPath: string;
 }
 
-type DragPayload = FilesDragPayload | FolderDragPayload;
+interface ProjectDragPayload {
+  kind: 'project';
+  projectPath: string;
+  projectIndex: number;
+}
+
+type DragPayload = FilesDragPayload | FolderDragPayload | ProjectDragPayload;
 
 export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vscode.TreeDragAndDropController<CviTreeNode> {
   private static readonly dragMimeType = 'application/vnd.code.tree.labwindows-cvi.workspaceexplorer';
@@ -79,6 +85,18 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
         kind: 'folder',
         projectPath: folderNode.ref.absolutePath,
         folderPath: folderNode.folderPath
+      };
+      dataTransfer.set(CviTreeProvider.dragMimeType, new vscode.DataTransferItem(JSON.stringify(payload)));
+      return;
+    }
+
+    const projectNode = source.find((node): node is ProjectNode => node.kind === 'project');
+    const workspace = this.workspaces.currentWorkspace;
+    if (projectNode && workspace && workspace.projects.length > 1 && path.extname(workspace.path).toLowerCase() === '.cws') {
+      const payload: ProjectDragPayload = {
+        kind: 'project',
+        projectPath: projectNode.ref.absolutePath,
+        projectIndex: projectNode.ref.index
       };
       dataTransfer.set(CviTreeProvider.dragMimeType, new vscode.DataTransferItem(JSON.stringify(payload)));
     }
@@ -147,6 +165,20 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
       }
       const targetFolder = target.kind === 'folder' ? target.folderPath : undefined;
       await this.workspaces.moveFolderBefore(targetRef, payload.folderPath, targetFolder);
+      return;
+    }
+
+    if (payload.kind === 'project') {
+      if (!target) {
+        return;
+      }
+      if (target.kind === 'project') {
+        await this.workspaces.moveProjectBefore(payload.projectIndex, target.ref.index);
+        return;
+      }
+      if (target.kind === 'workspace') {
+        await this.workspaces.moveProjectBefore(payload.projectIndex, undefined);
+      }
     }
   }
 
@@ -159,6 +191,9 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
         }
         if (parsed?.kind === 'folder' && typeof parsed.folderPath === 'string' && typeof parsed.projectPath === 'string') {
           return parsed as FolderDragPayload;
+        }
+        if (parsed?.kind === 'project' && typeof parsed.projectIndex === 'number' && typeof parsed.projectPath === 'string') {
+          return parsed as ProjectDragPayload;
         }
       } catch {
         return undefined;

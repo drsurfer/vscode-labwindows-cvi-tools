@@ -7,6 +7,7 @@ import '../setup';
 import { mockVscode } from '../setup';
 import * as vscode from 'vscode';
 import { QuickActionsView } from '../../views/quickActionsView';
+import { CviTreeProvider } from '../../providers/cviTreeProvider';
 import { CviWorkspace, CviWorkspaceProjectRef, CviProject } from '../../model/types';
 
 describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
@@ -401,5 +402,52 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
     } finally {
       (mockVscode as any).SymbolKind = origSymbolKind;
     }
+  });
+
+  test('CviTreeProvider supports dragging and dropping ProjectNodes to reorder workspace projects', async () => {
+    const movedCalls: Array<{ sourceIndex: number; targetIndex: number | undefined }> = [];
+    const workspace: CviWorkspace = {
+      name: 'Suite',
+      path: 'C:\\Work\\Suite.cws',
+      activeProjectIndex: 1,
+      projects: [
+        { index: 1, name: 'Alpha', relativePath: 'Alpha.prj', absolutePath: 'C:\\Work\\Alpha.prj', exists: true },
+        { index: 2, name: 'Beta', relativePath: 'Beta.prj', absolutePath: 'C:\\Work\\Beta.prj', exists: true },
+        { index: 3, name: 'Gamma', relativePath: 'Gamma.prj', absolutePath: 'C:\\Work\\Gamma.prj', exists: true }
+      ]
+    };
+    const fakeWorkspaces: any = {
+      currentWorkspace: workspace,
+      onDidChange: () => ({ dispose() {} }),
+      moveProjectBefore: async (sourceIndex: number, targetIndex: number | undefined) => {
+        movedCalls.push({ sourceIndex, targetIndex });
+      }
+    };
+    const provider = new CviTreeProvider(fakeWorkspaces);
+
+    const store = new Map<string, any>();
+    const fakeTransfer: any = {
+      set: (mime: string, item: any) => store.set(mime, item),
+      get: (mime: string) => store.get(mime)
+    };
+    const cancelToken: any = { isCancellationRequested: false };
+
+    const gammaNode: any = { kind: 'project', ref: workspace.projects[2] };
+    const alphaNode: any = { kind: 'project', ref: workspace.projects[0] };
+    const rootNode: any = { kind: 'workspace' };
+
+    provider.handleDrag([gammaNode], fakeTransfer, cancelToken);
+    assert.strictEqual(store.size, 1, 'Dragging a ProjectNode in a multi-project .cws must set transfer data');
+
+    // Drop Gamma(3) onto Alpha(1) -> moveProjectBefore(3, 1)
+    await provider.handleDrop(alphaNode, fakeTransfer, cancelToken);
+    // Drag Alpha(1) and drop onto WorkspaceNode -> moveProjectBefore(1, undefined)
+    provider.handleDrag([alphaNode], fakeTransfer, cancelToken);
+    await provider.handleDrop(rootNode, fakeTransfer, cancelToken);
+
+    assert.deepStrictEqual(movedCalls, [
+      { sourceIndex: 3, targetIndex: 1 },
+      { sourceIndex: 1, targetIndex: undefined }
+    ]);
   });
 });

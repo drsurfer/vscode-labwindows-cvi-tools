@@ -302,22 +302,32 @@ describe('CviParser Unit Tests', () => {
       extensions: { recommendations: ['ms-vscode.hexeditor'] }
     });
 
-    const doc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson, 'Debug64');
-    assert.strictEqual(doc.folders[0].name, 'Suite');
-    assert.strictEqual(doc.folders[0].path, '.');
-    assert.ok(doc.folders.some((f) => f.path === '../SharedLib'), 'External sibling .prj directory must be included');
-    assert.ok(doc.folders.some((f) => f.path === '../Docs'), 'Existing user folder must be preserved');
-    assert.strictEqual(doc.settings['editor.tabSize'], 4);
-    assert.strictEqual(doc.settings['files.encoding'], 'windows1252');
-    assert.strictEqual(doc.settings['debug.showInStatusBar'], 'never');
-    assert.strictEqual(doc.settings['labwindowsCvi.workspaceFile'], 'Suite.cws');
-    assert.strictEqual(doc.launch.version, '0.2.0');
-    assert.strictEqual(doc.launch.configurations.length, 2, 'Managed CVI config should replace stale CVI entry while preserving user configs');
-    assert.deepStrictEqual(doc.launch.configurations[0], { name: 'Debug App (Debug64)', type: 'cvi', request: 'launch' });
-    assert.deepStrictEqual(doc.launch.configurations[1], { name: 'Custom Script', type: 'node', request: 'launch' });
-    assert.ok(doc.extensions.recommendations.includes('drsurfer.labwindows-cvi-tools'));
-    assert.ok(doc.extensions.recommendations.includes('ms-vscode.cpptools'));
-    assert.ok(doc.extensions.recommendations.includes('ms-vscode.hexeditor'));
+    const singleRootDoc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson, 'Debug64');
+    assert.strictEqual(singleRootDoc.folders[0].name, 'Suite');
+    assert.strictEqual(singleRootDoc.folders[0].path, '.');
+    assert.strictEqual(
+      singleRootDoc.folders.some((f) => f.path === '../SharedLib'),
+      false,
+      'External sibling .prj directory must be excluded by default to avoid recurring Workspace Trust prompts'
+    );
+    assert.ok(singleRootDoc.folders.some((f) => f.path === '../Docs'), 'Existing user folder must be preserved');
+
+    const multiRootDoc = buildCompanionCodeWorkspaceDocument(cwsPath, workspace, 'windows1252', existingJson, 'Debug64', true);
+    assert.strictEqual(multiRootDoc.folders[0].name, 'Suite');
+    assert.strictEqual(multiRootDoc.folders[0].path, '.');
+    assert.ok(multiRootDoc.folders.some((f) => f.path === '../SharedLib'), 'External sibling .prj directory must be included when opted in');
+    assert.ok(multiRootDoc.folders.some((f) => f.path === '../Docs'), 'Existing user folder must be preserved');
+    assert.strictEqual(singleRootDoc.settings['editor.tabSize'], 4);
+    assert.strictEqual(singleRootDoc.settings['files.encoding'], 'windows1252');
+    assert.strictEqual(singleRootDoc.settings['debug.showInStatusBar'], 'never');
+    assert.strictEqual(singleRootDoc.settings['labwindowsCvi.workspaceFile'], 'Suite.cws');
+    assert.strictEqual(singleRootDoc.launch.version, '0.2.0');
+    assert.strictEqual(singleRootDoc.launch.configurations.length, 2, 'Managed CVI config should replace stale CVI entry while preserving user configs');
+    assert.deepStrictEqual(singleRootDoc.launch.configurations[0], { name: 'Debug App (Debug64)', type: 'cvi', request: 'launch' });
+    assert.deepStrictEqual(singleRootDoc.launch.configurations[1], { name: 'Custom Script', type: 'node', request: 'launch' });
+    assert.ok(singleRootDoc.extensions.recommendations.includes('drsurfer.labwindows-cvi-tools'));
+    assert.ok(singleRootDoc.extensions.recommendations.includes('ms-vscode.cpptools'));
+    assert.ok(singleRootDoc.extensions.recommendations.includes('ms-vscode.hexeditor'));
   });
 
   test('reads and writes native .cws [Build Dependencies xxxx] and resolves build order without creating labwindows-cvi-build.json', () => {
@@ -383,6 +393,90 @@ describe('CviParser Unit Tests', () => {
         path.join(tmpDir, '.build.AppMain', 'debug'),
         'Build output directory must be isolated per project name'
       );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('moveProjectBefore and removeProjectFromWorkspace remap .cws indices, collapsed flags, active project, and dependencies', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-reorder-cws-'));
+    try {
+      const prjA = path.join(tmpDir, 'Alpha.prj');
+      const prjB = path.join(tmpDir, 'Beta.prj');
+      const prjC = path.join(tmpDir, 'Gamma.prj');
+      const cwsPath = path.join(tmpDir, 'Suite.cws');
+      for (const p of [prjA, prjB, prjC]) {
+        fs.writeFileSync(p, '[Project Header]\nVersion = 2000\nTarget Type = "Executable"\n', 'utf8');
+      }
+      fs.writeFileSync(
+        cwsPath,
+        [
+          '[Workspace Header]',
+          'Version = 2000',
+          'Number of Projects = 3',
+          'Project 0001 = "Alpha.prj"',
+          'Project 0001 Collapsed = True',
+          'Project 0002 = "Beta.prj"',
+          'Project 0002 Folder "Source Files" Collapsed = False',
+          'Project 0003 = "Gamma.prj"',
+          'Active Project = 2',
+          '',
+          '[Project Header 0001]',
+          'Tag = "A"',
+          '',
+          '[Build Dependencies 0001]',
+          'Number of Dependencies = 0',
+          '',
+          '[Project Header 0002]',
+          'Tag = "B"',
+          '',
+          '[Build Dependencies 0002]',
+          'Number of Dependencies = 1',
+          'Dependency 0001 = 1',
+          '',
+          '[Default Build Config 0002 Debug]',
+          'Generate Browse Info = True',
+          '',
+          '[Project Header 0003]',
+          'Tag = "C"',
+          '',
+          '[Build Dependencies 0003]',
+          'Number of Dependencies = 2',
+          'Dependency 0001 = 1',
+          'Dependency 0002 = 2',
+          ''
+        ].join('\r\n'),
+        'utf8'
+      );
+
+      // Move Project 3 (Gamma) before Project 1 (Alpha) -> [Gamma(1), Alpha(2), Beta(3)]
+      assert.strictEqual(parser.moveProjectBefore(cwsPath, 3, 1), true);
+      let ws = parser.parseWorkspace(cwsPath);
+      assert.deepStrictEqual(ws.projects.map((p) => p.name), ['Gamma', 'Alpha', 'Beta']);
+      assert.strictEqual(ws.activeProjectIndex, 3, 'Active Project (was Beta=2) should track moved index 3');
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 1), [2, 3], 'Gamma should now depend on Alpha(2) and Beta(3)');
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 2), [], 'Alpha should have 0 deps');
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 3), [2], 'Beta should depend on Alpha(2)');
+
+      let raw = fs.readFileSync(cwsPath, 'utf8');
+      assert.ok(raw.includes('Project 0002 Collapsed = True'), 'Alpha collapsed flag must move to 0002');
+      assert.ok(raw.includes('Project 0003 Folder "Source Files" Collapsed = False'), 'Beta folder collapsed flag must move to 0003');
+      assert.ok(raw.includes('[Default Build Config 0003 Debug]'), 'Per-project config section must move with Beta to 0003');
+
+      // Move Project 1 (Gamma) to the end (targetIndex = undefined) -> [Alpha(1), Beta(2), Gamma(3)]
+      assert.strictEqual(parser.moveProjectBefore(cwsPath, 1, undefined), true);
+      ws = parser.parseWorkspace(cwsPath);
+      assert.deepStrictEqual(ws.projects.map((p) => p.name), ['Alpha', 'Beta', 'Gamma']);
+      assert.strictEqual(ws.activeProjectIndex, 2);
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 3), [1, 2]);
+
+      // Remove Project 2 (Beta) -> [Alpha(1), Gamma(2)], Gamma dep on Beta dropped, dep on Alpha(1) kept
+      parser.removeProjectFromWorkspace(cwsPath, 2);
+      ws = parser.parseWorkspace(cwsPath);
+      assert.deepStrictEqual(ws.projects.map((p) => p.name), ['Alpha', 'Gamma']);
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 2), [1]);
+      raw = fs.readFileSync(cwsPath, 'utf8');
+      assert.strictEqual(raw.includes('0003'), false, 'No stale 0003 sections or entries should remain after removal');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

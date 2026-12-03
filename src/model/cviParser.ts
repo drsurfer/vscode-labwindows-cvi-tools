@@ -625,7 +625,11 @@ export class CviParser {
       return Number(existing.key.match(/\d{4}/)?.[0] ?? '1');
     }
 
-    const nextIndex = Number(header.get('Number of Projects') ?? '0') + 1;
+    const existingMax = header.entries()
+      .map(({ key }) => key.match(/^Project (\d{4})$/i)?.[1])
+      .filter((v): v is string => !!v)
+      .reduce((max, suffix) => Math.max(max, Number(suffix)), 0);
+    const nextIndex = Math.max(Number(header.get('Number of Projects') ?? '0') || 0, existingMax) + 1;
     header.set('Number of Projects', String(nextIndex));
     header.set(`Project ${workspaceProjectSuffix(nextIndex)}`, quote(relativePath));
     if (!header.has('Active Project')) {
@@ -647,44 +651,66 @@ export class CviParser {
       throw new Error('Invalid CVI workspace: missing [Workspace Header].');
     }
 
-    const count = Number(header.get('Number of Projects') ?? '0');
-    const entries: string[] = [];
+    const count = getWorkspaceProjectCount(header);
+    if (projectIndex < 1 || projectIndex > count) {
+      return;
+    }
+
+    const oldToNew = new Map<number, number>();
+    let nextIndex = 0;
     for (let index = 1; index <= count; index += 1) {
-      const value = header.get(`Project ${String(index).padStart(4, '0')}`);
-      if (value && index !== projectIndex) {
-        entries.push(value);
+      if (index !== projectIndex) {
+        nextIndex += 1;
+        oldToNew.set(index, nextIndex);
       }
     }
 
-    header.deleteMatching(/^\s*Project \d{4}(?:\s+.*)?\s*=/i);
-    header.set('Number of Projects', String(entries.length));
-    entries.forEach((value, index) => header.set(`Project ${String(index + 1).padStart(4, '0')}`, value));
-
-    const currentActive = Number(header.get('Active Project') ?? '1');
-    const nextActive = entries.length === 0 ? 0 : Math.min(currentActive === projectIndex ? 1 : currentActive > projectIndex ? currentActive - 1 : currentActive, entries.length);
-    header.set('Active Project', String(nextActive));
-
-    // Remove/remap references to the removed project in existing [Build Dependencies xxxx] sections
-    for (const section of document.sections) {
-      const secMatch = section.name.match(/^Build Dependencies (\d{4})$/i);
-      if (!secMatch) {
-        continue;
-      }
-      const ownerIdx = Number(secMatch[1]);
-      if (ownerIdx === projectIndex) {
-        writeBuildDependencyIndicesToSection(section, []);
-        continue;
-      }
-      const existingDeps = readBuildDependencyIndicesFromSection(section, ownerIdx, count);
-      const remapped = existingDeps
-        .filter((dep) => dep !== projectIndex)
-        .map((dep) => (dep > projectIndex ? dep - 1 : dep));
-      if (remapped.length !== existingDeps.length || remapped.some((v, i) => v !== existingDeps[i])) {
-        writeBuildDependencyIndicesToSection(section, remapped);
-      }
-    }
-
+    remapWorkspaceProjectIndices(document, header, count, oldToNew, nextIndex);
     writeText(workspacePath, document.toString());
+  }
+
+  moveProjectBefore(workspacePath: string, sourceIndex: number, targetIndex?: number): boolean {
+    if (path.extname(workspacePath).toLowerCase() !== '.cws') {
+      throw new Error('Only .cws workspaces support reordering multiple projects.');
+    }
+    const document = IniDocument.parse(readText(workspacePath));
+    const header = document.getSection('Workspace Header');
+    if (!header) {
+      throw new Error('Invalid CVI workspace: missing [Workspace Header].');
+    }
+
+    const count = getWorkspaceProjectCount(header);
+    if (count < 2 || sourceIndex < 1 || sourceIndex > count) {
+      return false;
+    }
+    if (targetIndex !== undefined && (targetIndex < 1 || targetIndex > count || targetIndex === sourceIndex)) {
+      return false;
+    }
+
+    const order = Array.from({ length: count }, (_, idx) => idx + 1).filter((idx) => idx !== sourceIndex);
+    if (targetIndex === undefined) {
+      order.push(sourceIndex);
+    } else {
+      const insertAt = order.indexOf(targetIndex);
+      if (insertAt < 0) {
+        return false;
+      }
+      order.splice(insertAt, 0, sourceIndex);
+    }
+
+    const unchanged = order.every((oldIdx, idx) => oldIdx === idx + 1);
+    if (unchanged) {
+      return false;
+    }
+
+    const oldToNew = new Map<number, number>();
+    order.forEach((oldIdx, idx) => {
+      oldToNew.set(oldIdx, idx + 1);
+    });
+
+    remapWorkspaceProjectIndices(document, header, count, oldToNew, count);
+    writeText(workspacePath, document.toString());
+    return true;
   }
 
   createWorkspaceAndProject(
@@ -951,4 +977,130 @@ function writeBuildDependencyIndicesToSection(section: IniSection, dependencyInd
   dependencyIndices.forEach((depIdx, idx) => {
     section.set(`Dependency ${workspaceProjectSuffix(idx + 1)}`, String(depIdx));
   });
+}
+
+function getWorkspaceProjectCount(header: IniSection): number {
+  const declared = Number(header.get('Number of Projects') ?? '0') || 0;
+  const maxKey = header.entries()
+    .map(({ key }) => key.match(/^Project (\d{4})$/i)?.[1])
+    .filter((suffix): suffix is string => !!suffix)
+    .reduce((max, suffix) => Math.max(max, Number(suffix)), 0);
+  return Math.max(declared, maxKey);
+}
+
+function parseWorkspaceProjectSectionName(name: string): { prefix: string; index: number; suffix: string } | undefined {
+  const fixedMatch = name.match(/^(Project Header|Build Dependencies|Build Options|Execution Target|SCC Options|DLL Debugging Support|Command Line Args)\s+(\d{4})$/i);
+  if (fixedMatch) {
+    return { prefix: fixedMatch[1], index: Number(fixedMatch[2]), suffix: '' };
+  }
+  const configMatch = name.match(/^(Default Build Config|Custom Build Config(?:\s+\d+)?)\s+(\d{4})(\s+.*)?$/i);
+  if (configMatch) {
+    return { prefix: configMatch[1], index: Number(configMatch[2]), suffix: configMatch[3] ?? '' };
+  }
+  return undefined;
+}
+
+function remapWorkspaceProjectIndices(
+  document: IniDocument,
+  header: IniSection,
+  oldCount: number,
+  oldToNew: Map<number, number>,
+  nextCount: number
+): void {
+  const nonProjectLines: string[] = [];
+  const projectLinesByOldIndex = new Map<number, string[]>();
+  let firstProjectLinePos: number | undefined;
+
+  for (const line of header.lines) {
+    const match = line.match(/^\s*Project\s+(\d{4})((?:\s+.*?)?\s*=.*)$/i);
+    if (match) {
+      if (firstProjectLinePos === undefined) {
+        firstProjectLinePos = nonProjectLines.length;
+      }
+      const oldIdx = Number(match[1]);
+      const list = projectLinesByOldIndex.get(oldIdx) ?? [];
+      list.push(match[2]);
+      projectLinesByOldIndex.set(oldIdx, list);
+    } else {
+      nonProjectLines.push(line);
+    }
+  }
+
+  const orderedPairs = Array.from(oldToNew.entries())
+    .sort((a, b) => a[1] - b[1])
+    .map(([oldIdx, newIdx]) => ({ oldIdx, newIdx }));
+
+  const rebuiltProjectLines: string[] = [];
+  for (const { oldIdx, newIdx } of orderedPairs) {
+    const suffix = workspaceProjectSuffix(newIdx);
+    for (const rest of projectLinesByOldIndex.get(oldIdx) ?? []) {
+      rebuiltProjectLines.push(`Project ${suffix}${rest}`);
+    }
+  }
+
+  const insertPos = firstProjectLinePos ?? nonProjectLines.length;
+  header.lines = [
+    ...nonProjectLines.slice(0, insertPos),
+    ...rebuiltProjectLines,
+    ...nonProjectLines.slice(insertPos)
+  ];
+  header.set('Number of Projects', String(nextCount));
+
+  const currentActive = Number(header.get('Active Project') ?? '1');
+  const nextActive = nextCount === 0 ? 0 : (oldToNew.get(currentActive) ?? 1);
+  header.set('Active Project', String(nextActive));
+
+  const beforeSections: IniSection[] = [];
+  const afterSections: IniSection[] = [];
+  const sectionsByNewIndex = new Map<number, IniSection[]>();
+  let seenProjectSection = false;
+
+  for (const section of document.sections) {
+    const parsed = parseWorkspaceProjectSectionName(section.name);
+    if (!parsed) {
+      if (seenProjectSection) {
+        afterSections.push(section);
+      } else {
+        beforeSections.push(section);
+      }
+      continue;
+    }
+
+    seenProjectSection = true;
+    const newIndex = oldToNew.get(parsed.index);
+    if (!newIndex) {
+      continue;
+    }
+
+    if (/^Build Dependencies$/i.test(parsed.prefix)) {
+      const existingDeps = readBuildDependencyIndicesFromSection(section, parsed.index, oldCount);
+      const remappedDeps = existingDeps
+        .map((dep) => oldToNew.get(dep))
+        .filter((dep): dep is number => dep !== undefined);
+      if (remappedDeps.length !== existingDeps.length || remappedDeps.some((v, i) => v !== existingDeps[i])) {
+        writeBuildDependencyIndicesToSection(section, remappedDeps);
+      }
+    }
+
+    section.name = `${parsed.prefix} ${workspaceProjectSuffix(newIndex)}${parsed.suffix}`;
+    const bucket = sectionsByNewIndex.get(newIndex) ?? [];
+    bucket.push(section);
+    sectionsByNewIndex.set(newIndex, bucket);
+  }
+
+  const reorderedProjectSections: IniSection[] = [];
+  for (const { newIdx } of orderedPairs) {
+    const bucket = sectionsByNewIndex.get(newIdx);
+    if (bucket) {
+      reorderedProjectSections.push(...bucket);
+    }
+  }
+
+  document.sections.splice(
+    0,
+    document.sections.length,
+    ...beforeSections,
+    ...reorderedProjectSections,
+    ...afterSections
+  );
 }

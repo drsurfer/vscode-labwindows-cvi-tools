@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.72",
+  "version": "0.0.73",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -2027,6 +2027,11 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically generate and open the companion '<name>.code-workspace' file when loading a .cws from a plain folder, preventing 'Save Workspace' prompts on close."
+        },
+        "labwindowsCvi.includeExternalProjectFoldersInWorkspace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include parent directories of external .prj files in the generated .code-workspace 'folders' list. Keep disabled to prevent unexpected Workspace Trust prompts on shared library directories."
         },
         "labwindowsCvi.autoConfigureCppTools": {
           "type": "boolean",

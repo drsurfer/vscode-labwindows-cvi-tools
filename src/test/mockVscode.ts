@@ -190,6 +190,9 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       }),
       all: []
     },
+    DataTransferItem: class {
+      constructor(public readonly value: any) {}
+    },
     _getOutputChannel: (name: string) => outputChannels.get(name)
   };
 }

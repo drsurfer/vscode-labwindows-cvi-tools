@@ -629,12 +629,15 @@ export class CviCppToolsService implements vscode.Disposable {
 
   private getProviderPaths(workspace: CviWorkspace, installation: CviInstallation): ProviderPaths {
     const additional = this.getAdditionalIncludePaths();
-    const key = JSON.stringify({ workspace: workspace.path, installation: installation.root, additional });
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
+    const is64 = activeCtx.intelliSenseMode === 'windows-clang-x64';
+    const key = JSON.stringify({ workspace: workspace.path, installation: installation.root, additional, is64 });
     if (this.cachedProviderPaths?.key === key) {
       return this.cachedProviderPaths.value;
     }
 
     const projectDirectories = this.collectProjectDirectories(workspace);
+    const niShared = collectNiSharedIncludeDirectories(installation, is64);
     const includeRoot = path.join(installation.root, 'include');
     const toolsLibraryRoot = path.join(installation.root, 'toolslib');
     const toolboxRoot = path.join(toolsLibraryRoot, 'toolbox');
@@ -648,6 +651,8 @@ export class CviCppToolsService implements vscode.Disposable {
       ...ansiHeaderDirectories,
       ...collectHeaderDirectories(includeRoot, 5, 600),
       ...collectHeaderDirectories(toolsLibraryRoot, 7, 900),
+      ...niShared.exact,
+      ...niShared.exact.flatMap((directory) => collectHeaderDirectories(directory, 3, 300)),
       ...windowsKitRoots.flatMap((directory) => collectHeaderDirectories(directory, 3, 300)),
       ...msvcCompatibilityRoots,
       ...additional
@@ -659,6 +664,7 @@ export class CviCppToolsService implements vscode.Disposable {
       ...ansiHeaderDirectories,
       toolsLibraryRoot,
       toolboxRoot,
+      ...niShared.exact,
       ...windowsKitRoots,
       ...msvcCompatibilityRoots,
       ...additional
@@ -755,6 +761,10 @@ export class CviCppToolsService implements vscode.Disposable {
     const projectDirectories = this.collectProjectDirectories(workspace);
     const additional = this.getAdditionalIncludePaths();
 
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
+    const is64 = activeCtx.intelliSenseMode === 'windows-clang-x64';
+    const niShared = collectNiSharedIncludeDirectories(installation, is64);
+
     const includePath = unique([
       '${workspaceFolder}/**',
       ...projectDirectories,
@@ -764,6 +774,8 @@ export class CviCppToolsService implements vscode.Disposable {
       existingPath(toolsLibraryDirectory),
       existingPath(toolsLibraryDirectory) ? `${toolsLibraryDirectory}${path.sep}**` : undefined,
       existingPath(toolboxDirectory),
+      ...niShared.exact,
+      ...niShared.recursive,
       ...windowsKitIncludeDirectories,
       ...windowsKitIncludeDirectories.map((directory) => `${directory}${path.sep}**`),
       ...msvcCompatibilityIncludeDirectories,
@@ -778,12 +790,11 @@ export class CviCppToolsService implements vscode.Disposable {
       existingPath(clangIncludeDirectory),
       existingPath(toolsLibraryDirectory),
       existingPath(toolboxDirectory),
+      ...niShared.exact,
       ...windowsKitIncludeDirectories,
       ...msvcCompatibilityIncludeDirectories,
       ...additional.map(existingPath)
     ].filter((value): value is string => !!value).map(toForwardSlashes));
-
-    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
 
     const configuration: CppToolsConfiguration = {
       name: MANAGED_CONFIGURATION_NAME,
@@ -804,6 +815,44 @@ export class CviCppToolsService implements vscode.Disposable {
     }
     return configuration;
   }
+}
+
+function collectNiSharedIncludeDirectories(
+  installation: CviInstallation,
+  is64: boolean
+): { exact: string[]; recursive: string[] } {
+  const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+  const progData = process.env.ProgramData ?? 'C:\\ProgramData';
+  const niSharedCvi = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI');
+  const label = installation.label || 'CVI2020';
+  const sdkHeaderPath = installation.sdkHeaderPath
+    ?? path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'SDKHeaderFiles', '8.1');
+
+  const candidates = unique([
+    path.join(niSharedCvi, 'Include'),
+    path.join(niSharedCvi, 'toolslib', 'custctrl'),
+    path.join(niSharedCvi, 'toolslib', 'custctrl', 'custsupp'),
+    path.join(niSharedCvi, 'instr'),
+    path.join(progData, 'National Instruments', label, 'include'),
+    path.join(progData, 'National Instruments', label, 'instr'),
+    path.join(progData, 'National Instruments', 'CVI', 'include'),
+    sdkHeaderPath,
+    'C:\\Program Files\\IVI Foundation\\IVI\\Include',
+    is64
+      ? 'C:\\Program Files\\IVI Foundation\\VISA\\win64\\include'
+      : 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\winnt\\include'
+  ].map(existingPath).filter((value): value is string => !!value));
+
+  const recursiveRoots = unique([
+    path.join(niSharedCvi, 'Include'),
+    path.join(niSharedCvi, 'instr'),
+    path.join(progData, 'National Instruments', 'CVI', 'include')
+  ].map(existingPath).filter((value): value is string => !!value));
+
+  return {
+    exact: candidates,
+    recursive: recursiveRoots.map((directory) => `${directory}${path.sep}**`)
+  };
 }
 
 function isCviProviderId(value: unknown): boolean {

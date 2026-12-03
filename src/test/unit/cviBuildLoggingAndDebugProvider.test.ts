@@ -438,5 +438,113 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });
+
+    test('CviCppToolsService includes NI Shared CVI Include and SDK header directories in IntelliSense paths', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-shared-inc-'));
+      const progFilesX86 = path.join(tmpDir, 'ProgramFilesX86');
+      const sharedCviInclude = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI', 'Include');
+      const sharedCviCustCtrl = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI', 'toolslib', 'custctrl');
+      const sdkHeaders = path.join(tmpDir, 'NI_SDK', '8.1');
+      const cviRoot = path.join(tmpDir, 'CVI2020');
+      const projectDir = path.join(tmpDir, 'Work');
+      const cwsPath = path.join(projectDir, 'App.cws');
+      const prjPath = path.join(projectDir, 'App.prj');
+
+      fs.mkdirSync(sharedCviInclude, { recursive: true });
+      fs.mkdirSync(sharedCviCustCtrl, { recursive: true });
+      fs.mkdirSync(sdkHeaders, { recursive: true });
+      fs.mkdirSync(path.join(cviRoot, 'include'), { recursive: true });
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\n', 'utf8');
+      fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2000\n', 'utf8');
+
+      const origProgFilesX86 = process.env['ProgramFiles(x86)'];
+      const origGetWorkspaceFolder = (mockVscode.workspace as any).getWorkspaceFolder;
+      const origGetConfiguration = mockVscode.workspace.getConfiguration;
+
+      process.env['ProgramFiles(x86)'] = progFilesX86;
+      (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: projectDir } });
+      mockVscode.workspace.getConfiguration = ((section?: string) => ({
+        get: (key: string, defaultValue?: any) => {
+          if (section === 'labwindowsCvi' && key === 'buildMode') return 'debug';
+          return defaultValue;
+        }
+      })) as any;
+
+      const out = { appendLine: () => {} } as any;
+      const installations: any = {
+        getActiveInstallation: () => ({ label: 'CVI2020', root: cviRoot, sdkHeaderPath: sdkHeaders })
+      };
+      const svc = new CviCppToolsService(installations, new CviParser(), out, out);
+
+      try {
+        await svc.sync({
+          path: cwsPath,
+          name: 'App',
+          activeProjectIndex: 1,
+          projects: [{ index: 1, name: 'App', relativePath: 'App.prj', absolutePath: prjPath, exists: true }]
+        }, false);
+
+        const props = JSON.parse(fs.readFileSync(path.join(projectDir, '.vscode', 'c_cpp_properties.json'), 'utf8'));
+        const includePath: string[] = props.configurations[0].includePath;
+        const browsePath: string[] = props.configurations[0].browse.path;
+        assert.ok(includePath.includes(sharedCviInclude.replace(/\\/g, '/')), 'Shared/CVI/Include must be in includePath');
+        assert.ok(includePath.includes(`${sharedCviInclude.replace(/\\/g, '/')}/**`), 'Shared/CVI/Include/** must be in includePath');
+        assert.ok(includePath.includes(sharedCviCustCtrl.replace(/\\/g, '/')), 'Shared/CVI/toolslib/custctrl must be in includePath');
+        assert.ok(includePath.includes(sdkHeaders.replace(/\\/g, '/')), 'NI SDK header path must be in includePath');
+        assert.ok(browsePath.includes(sharedCviInclude.replace(/\\/g, '/')), 'Shared/CVI/Include must be in browse.path');
+      } finally {
+        if (origProgFilesX86 === undefined) {
+          delete process.env['ProgramFiles(x86)'];
+        } else {
+          process.env['ProgramFiles(x86)'] = origProgFilesX86;
+        }
+        (mockVscode.workspace as any).getWorkspaceFolder = origGetWorkspaceFolder;
+        mockVscode.workspace.getConfiguration = origGetConfiguration;
+        svc.dispose();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    test('registerNativeWorkspace does not overwrite an already-open .code-workspace on disk when adding/updating projects', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-no-open-overwrite-'));
+      const cwsPath = path.join(tmpDir, 'App.cws');
+      const prjPath = path.join(tmpDir, 'App.prj');
+      const codeWsPath = path.join(tmpDir, 'App.code-workspace');
+      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\nNumber of Projects = 1\nActive Project = 1\nProject 0001 = "App.prj"\n', 'utf8');
+      fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2000\n', 'utf8');
+      const sentinel = '{\n  "folders": [{ "path": "." }],\n  "sentinel": "keep-open-file-untouched"\n}\n';
+      fs.writeFileSync(codeWsPath, sentinel, 'utf8');
+
+      const origIsTrusted = (mockVscode.workspace as any).isTrusted;
+      const origWorkspaceFile = (mockVscode.workspace as any).workspaceFile;
+      const origWorkspaceFolders = (mockVscode.workspace as any).workspaceFolders;
+
+      (mockVscode.workspace as any).isTrusted = true;
+      (mockVscode.workspace as any).workspaceFile = { scheme: 'file', fsPath: codeWsPath };
+      (mockVscode.workspace as any).workspaceFolders = [{ uri: { fsPath: tmpDir } }];
+
+      const fakeCtx: any = {
+        workspaceState: { get: () => undefined, update: async () => {} },
+        globalState: { get: () => [], update: async () => {} }
+      };
+      const out = { appendLine: () => {} } as any;
+      const svc = new CviWorkspaceService(fakeCtx, new CviParser(), {} as any, {} as any, out);
+
+      try {
+        await svc.load(cwsPath);
+        assert.strictEqual(
+          fs.readFileSync(codeWsPath, 'utf8'),
+          sentinel,
+          'Already-open .code-workspace file on disk must not be overwritten via fs.writeFileSync'
+        );
+      } finally {
+        svc.dispose();
+        (mockVscode.workspace as any).isTrusted = origIsTrusted;
+        (mockVscode.workspace as any).workspaceFile = origWorkspaceFile;
+        (mockVscode.workspace as any).workspaceFolders = origWorkspaceFolders;
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
   });
 });
