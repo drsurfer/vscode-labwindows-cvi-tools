@@ -2,6 +2,14 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.74] - 2026-12-03
+
+### Fixed
+- **IntelliSense MSVC / Windows Kits Removal & `_CVI_` Macro Alignment (`cviCppToolsService.ts`)**:
+  - Removed `findMsvcCompatibilityIncludeDirectories()` and `findWindowsKitIncludeDirectories()` so `.vscode/c_cpp_properties.json` and the `cppTools` provider no longer scan Visual Studio / MSVC build-numbered paths or `Windows Kits` / `Microsoft SDKs`.
+  - Updated `defaultDefines()` and `resolveActiveIntelliSenseContext()` to define `_CVI_=<version>` (resolved via `resolveCviVersionMacro()`, matching the active CVI installation / project version) alongside `_NI_mswin_=1` and `_NI_i386_` / `_NI_x64_`, activating the native `#ifndef _CVI_ // EXCLUDED BY CVI` guards in NI's `SDKHeaderFiles\8.1`.
+  - Configured IntelliSense to rely exclusively on NI `SDKHeaderFiles\8.1` (`sdkHeaderPath`) and updated `diagnose()` accordingly.
+
 ## [0.0.73] - 2026-12-03
 
 ### Fixed & Added

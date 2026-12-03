@@ -5,6 +5,7 @@ import { CviParser } from '../model/cviParser';
 import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviInstallation, CviWorkspace } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
+import { resolveCviVersionMacro } from './cviNinjaGenerator';
 
 const MANAGED_CONFIGURATION_NAME = 'LabWindows/CVI (managed)';
 const CPPTOOLS_EXTENSION_ID = 'ms-vscode.cpptools';
@@ -469,11 +470,9 @@ export class CviCppToolsService implements vscode.Disposable {
     this.output.appendLine(`[CVI] toolbox.h exists: ${fs.existsSync(toolboxHeader) ? 'yes' : 'no'} · ${toolboxHeader}`);
     this.output.appendLine(`[CVI] IntelliSense compiler: ${compilerPath ?? 'not detected; explicit include paths will be used'}`);
     const ansiHeaderCandidates = findHeaderCandidates(includeRoot, ['ansi.h', 'ansi_c.h'], 5, 600);
-    const windowsHeaderCandidates = findWindowsHeaderCandidates();
-    const exceptionHeaderCandidates = findMsvcCompatibilityIncludeDirectories().map((directory) => path.join(directory, 'excpt.h')).filter((candidate) => fs.existsSync(candidate)).map(toForwardSlashes);
+    const sdkHeaderCandidates = findNiSdkHeaderCandidates(installation);
     this.output.appendLine(`[CVI] ANSI header candidates: ${ansiHeaderCandidates.length ? ansiHeaderCandidates.join(' · ') : 'not found under the selected CVI include directory'}`);
-    this.output.appendLine(`[CVI] windows.h candidates: ${windowsHeaderCandidates.length ? windowsHeaderCandidates.join(' · ') : 'not found in detected Windows SDK directories'}`);
-    this.output.appendLine(`[CVI] excpt.h candidates: ${exceptionHeaderCandidates.length ? exceptionHeaderCandidates.join(' · ') : 'not found in detected MSVC compatibility include directories'}`);
+    this.output.appendLine(`[CVI] NI SDK windows.h candidates: ${sdkHeaderCandidates.length ? sdkHeaderCandidates.join(' · ') : 'not found under NI SDKHeaderFiles\\8.1'}`);
 
     const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath;
     if (activeFile) {
@@ -542,7 +541,7 @@ export class CviCppToolsService implements vscode.Disposable {
     return !!installation && isPathInside(candidate, installation.root);
   }
 
-  private resolveActiveIntelliSenseContext(workspace: CviWorkspace): {
+  private resolveActiveIntelliSenseContext(workspace: CviWorkspace, installation?: CviInstallation): {
     intelliSenseMode: 'windows-clang-x64' | 'windows-clang-x86';
     cStandard: 'c99' | 'c89';
     hasCppSources: boolean;
@@ -560,6 +559,7 @@ export class CviCppToolsService implements vscode.Disposable {
     const projectDefines: string[] = [];
     let enableC99 = true;
     let hasCppSources = false;
+    let activeFormatVersion = workspace.formatVersion;
     for (const projectRef of workspace.projects) {
       if (!projectRef.exists) {
         continue;
@@ -573,17 +573,22 @@ export class CviCppToolsService implements vscode.Disposable {
       } catch { /* ignore project parse failure */ }
       try {
         const parsedProject = this.parser.parseProject(projectRef.absolutePath);
+        if (projectRef.index === activeRef?.index && parsedProject.formatVersion !== undefined) {
+          activeFormatVersion = parsedProject.formatVersion;
+        }
         if (parsedProject.files.some((file) => isCppFile(file.absolutePath))) {
           hasCppSources = true;
         }
       } catch { /* ignore project parse failure */ }
     }
 
+    const cviVersion = resolveCviVersionMacro(installation, activeFormatVersion);
+
     return {
       intelliSenseMode: flags.is64 ? 'windows-clang-x64' : 'windows-clang-x86',
       cStandard: enableC99 ? 'c99' : 'c89',
       hasCppSources,
-      defines: unique([...defaultDefines(flags.is64, flags.isDebug), ...projectDefines])
+      defines: unique([...defaultDefines(flags.is64, flags.isDebug, cviVersion), ...projectDefines])
     };
   }
 
@@ -597,7 +602,7 @@ export class CviCppToolsService implements vscode.Disposable {
       return [];
     }
     const paths = this.getProviderPaths(workspace, installation);
-    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace, installation);
     return uris.filter((uri) => this.canProvideConfiguration(uri)).map((uri) => ({
       uri,
       configuration: {
@@ -629,7 +634,7 @@ export class CviCppToolsService implements vscode.Disposable {
 
   private getProviderPaths(workspace: CviWorkspace, installation: CviInstallation): ProviderPaths {
     const additional = this.getAdditionalIncludePaths();
-    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace, installation);
     const is64 = activeCtx.intelliSenseMode === 'windows-clang-x64';
     const key = JSON.stringify({ workspace: workspace.path, installation: installation.root, additional, is64 });
     if (this.cachedProviderPaths?.key === key) {
@@ -641,8 +646,6 @@ export class CviCppToolsService implements vscode.Disposable {
     const includeRoot = path.join(installation.root, 'include');
     const toolsLibraryRoot = path.join(installation.root, 'toolslib');
     const toolboxRoot = path.join(toolsLibraryRoot, 'toolbox');
-    const windowsKitRoots = findWindowsKitIncludeDirectories();
-    const msvcCompatibilityRoots = findMsvcCompatibilityIncludeDirectories();
     const ansiHeaderDirectories = findHeaderCandidates(includeRoot, ['ansi.h', 'ansi_c.h'], 5, 600).map((header) => path.dirname(header));
     const includePath = unique([
       ...projectDirectories,
@@ -653,8 +656,6 @@ export class CviCppToolsService implements vscode.Disposable {
       ...collectHeaderDirectories(toolsLibraryRoot, 7, 900),
       ...niShared.exact,
       ...niShared.exact.flatMap((directory) => collectHeaderDirectories(directory, 3, 300)),
-      ...windowsKitRoots.flatMap((directory) => collectHeaderDirectories(directory, 3, 300)),
-      ...msvcCompatibilityRoots,
       ...additional
     ].filter((entry) => fs.existsSync(entry)).map(toForwardSlashes));
     const browsePath = unique([
@@ -665,8 +666,6 @@ export class CviCppToolsService implements vscode.Disposable {
       toolsLibraryRoot,
       toolboxRoot,
       ...niShared.exact,
-      ...windowsKitRoots,
-      ...msvcCompatibilityRoots,
       ...additional
     ].filter((entry) => fs.existsSync(entry)).map(toForwardSlashes));
     const value: ProviderPaths = {
@@ -756,12 +755,10 @@ export class CviCppToolsService implements vscode.Disposable {
     const clangIncludeDirectory = path.join(includeDirectory, 'clang');
     const toolsLibraryDirectory = path.join(installation.root, 'toolslib');
     const toolboxDirectory = path.join(toolsLibraryDirectory, 'toolbox');
-    const windowsKitIncludeDirectories = findWindowsKitIncludeDirectories();
-    const msvcCompatibilityIncludeDirectories = findMsvcCompatibilityIncludeDirectories();
     const projectDirectories = this.collectProjectDirectories(workspace);
     const additional = this.getAdditionalIncludePaths();
 
-    const activeCtx = this.resolveActiveIntelliSenseContext(workspace);
+    const activeCtx = this.resolveActiveIntelliSenseContext(workspace, installation);
     const is64 = activeCtx.intelliSenseMode === 'windows-clang-x64';
     const niShared = collectNiSharedIncludeDirectories(installation, is64);
 
@@ -776,9 +773,6 @@ export class CviCppToolsService implements vscode.Disposable {
       existingPath(toolboxDirectory),
       ...niShared.exact,
       ...niShared.recursive,
-      ...windowsKitIncludeDirectories,
-      ...windowsKitIncludeDirectories.map((directory) => `${directory}${path.sep}**`),
-      ...msvcCompatibilityIncludeDirectories,
       ...additional.map(existingPath)
     ].filter((value): value is string => !!value).map(toForwardSlashes));
 
@@ -791,8 +785,6 @@ export class CviCppToolsService implements vscode.Disposable {
       existingPath(toolsLibraryDirectory),
       existingPath(toolboxDirectory),
       ...niShared.exact,
-      ...windowsKitIncludeDirectories,
-      ...msvcCompatibilityIncludeDirectories,
       ...additional.map(existingPath)
     ].filter((value): value is string => !!value).map(toForwardSlashes));
 
@@ -817,6 +809,12 @@ export class CviCppToolsService implements vscode.Disposable {
   }
 }
 
+function getNiSdkHeaderDirectory(installation?: CviInstallation): string {
+  const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+  return installation?.sdkHeaderPath
+    ?? path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'SDKHeaderFiles', '8.1');
+}
+
 function collectNiSharedIncludeDirectories(
   installation: CviInstallation,
   is64: boolean
@@ -825,8 +823,7 @@ function collectNiSharedIncludeDirectories(
   const progData = process.env.ProgramData ?? 'C:\\ProgramData';
   const niSharedCvi = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI');
   const label = installation.label || 'CVI2020';
-  const sdkHeaderPath = installation.sdkHeaderPath
-    ?? path.join(progFilesX86, 'National Instruments', 'Shared', 'MSDTRedistributables', 'SDKHeaderFiles', '8.1');
+  const sdkHeaderPath = getNiSdkHeaderDirectory(installation);
 
   const candidates = unique([
     path.join(niSharedCvi, 'Include'),
@@ -846,7 +843,8 @@ function collectNiSharedIncludeDirectories(
   const recursiveRoots = unique([
     path.join(niSharedCvi, 'Include'),
     path.join(niSharedCvi, 'instr'),
-    path.join(progData, 'National Instruments', 'CVI', 'include')
+    path.join(progData, 'National Instruments', 'CVI', 'include'),
+    sdkHeaderPath
   ].map(existingPath).filter((value): value is string => !!value));
 
   return {
@@ -859,38 +857,16 @@ function isCviProviderId(value: unknown): boolean {
   return typeof value === 'string' && LEGACY_CVI_CONFIGURATION_PROVIDER_IDS.includes(value);
 }
 
-function findMsvcCompatibilityIncludeDirectories(): string[] {
-  const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
-  const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files';
-  const roots = unique([
-    path.join(programFiles, 'Microsoft Visual Studio'),
-    path.join(programFilesX86, 'Microsoft Visual Studio'),
-    path.join(programFilesX86, 'Microsoft Visual Studio 14.0', 'VC', 'include'),
-    path.join(programFiles, 'Microsoft Visual Studio 14.0', 'VC', 'include')
-  ]);
-  const directories: string[] = [];
-  for (const root of roots) {
-    if (!fs.existsSync(root)) {
-      continue;
-    }
-    if (fs.existsSync(path.join(root, 'excpt.h'))) {
-      directories.push(root);
-    }
-    for (const header of findHeaderCandidates(root, ['excpt.h'], 9, 3000)) {
-      directories.push(path.dirname(header));
-    }
-  }
-  return unique(directories.map(toForwardSlashes));
-}
-
-function defaultDefines(is64Bit = false, isDebug = true): string[] {
+function defaultDefines(is64Bit = false, isDebug = true, cviVersion = '2000'): string[] {
   return [
+    `_CVI_=${cviVersion}`,
+    '_NI_mswin_=1',
     '_WINDOWS',
     '_WIN32',
     'WIN32',
     ...(is64Bit
       ? ['_WIN64', 'WIN64', '_M_X64', '_M_AMD64', '_NI_mswin64_', '_NI_x64_']
-      : ['_NI_mswin32_']),
+      : ['_NI_mswin32_', '_NI_i386_']),
     ...(isDebug ? ['_CVI_DEBUG_'] : ['NDEBUG']),
     '_CRT_SECURE_NO_WARNINGS'
   ];
@@ -917,53 +893,10 @@ function parseCompilerDefines(rawDefines: string): string[] {
   return result;
 }
 
-function findWindowsKitIncludeDirectories(): string[] {
-  const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
-  const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files';
-  const roots = unique([
-    path.join(programFilesX86, 'Windows Kits', '10', 'Include'),
-    path.join(programFiles, 'Windows Kits', '10', 'Include'),
-    path.join(programFilesX86, 'Windows Kits', '8.1', 'Include'),
-    path.join(programFiles, 'Windows Kits', '8.1', 'Include'),
-    path.join(programFilesX86, 'Microsoft SDKs', 'Windows', 'v7.1A', 'Include'),
-    path.join(programFiles, 'Microsoft SDKs', 'Windows', 'v7.1A', 'Include')
-  ]);
-  const result: string[] = [];
-  for (const includeRoot of roots) {
-    if (!fs.existsSync(includeRoot)) {
-      continue;
-    }
-    result.push(includeRoot);
-    result.push(...collectHeaderDirectories(includeRoot, 4, 1200));
-    for (const entry of safeReadDirectories(includeRoot)) {
-      const versionDirectory = path.join(includeRoot, entry.name);
-      result.push(versionDirectory);
-      for (const segment of ['ucrt', 'shared', 'um', 'winrt', 'cppwinrt']) {
-        const candidate = path.join(versionDirectory, segment);
-        if (fs.existsSync(candidate)) {
-          result.push(candidate);
-        }
-      }
-    }
-    for (const segment of ['ucrt', 'shared', 'um', 'winrt', 'cppwinrt']) {
-      const candidate = path.join(includeRoot, segment);
-      if (fs.existsSync(candidate)) {
-        result.push(candidate);
-      }
-    }
-  }
-  return unique(result.map(toForwardSlashes));
-}
-
-function findWindowsHeaderCandidates(): string[] {
-  const result: string[] = [];
-  for (const directory of findWindowsKitIncludeDirectories()) {
-    const candidate = path.join(directory, 'windows.h');
-    if (fs.existsSync(candidate)) {
-      result.push(toForwardSlashes(candidate));
-    }
-  }
-  return unique(result);
+function findNiSdkHeaderCandidates(installation: CviInstallation): string[] {
+  const sdkRoot = getNiSdkHeaderDirectory(installation);
+  const candidates = [path.join(sdkRoot, 'windows.h'), path.join(sdkRoot, 'Windows.h')];
+  return unique(candidates.filter((candidate) => fs.existsSync(candidate)).map(toForwardSlashes));
 }
 
 function findHeaderCandidates(root: string, names: string[], maxDepth: number, maxDirectories: number): string[] {
@@ -1021,10 +954,6 @@ function safeReadEntries(directory: string): fs.Dirent[] {
   } catch {
     return [];
   }
-}
-
-function safeReadDirectories(directory: string): fs.Dirent[] {
-  return safeReadEntries(directory).filter((entry) => entry.isDirectory());
 }
 
 function existingPath(value: string): string | undefined {

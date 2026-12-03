@@ -226,6 +226,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         assert.strictEqual(written.configurations[0].intelliSenseMode, 'windows-clang-x86');
         assert.strictEqual(written.configurations[0].cStandard, 'c89');
         assert.strictEqual('cppStandard' in written.configurations[0], false, 'cppStandard should be omitted for C-only projects');
+        assert.ok(written.configurations[0].defines.includes('_CVI_=2000'), 'Managed defines must include _CVI_=2000 for CVI 2020');
         assert.ok(written.configurations[0].defines.includes('_CVI_DEBUG_'));
         assert.ok(written.configurations[0].defines.includes('_NI_mswin32_'));
         assert.ok(!written.configurations[0].defines.includes('_WIN64'));
@@ -444,25 +445,33 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       const progFilesX86 = path.join(tmpDir, 'ProgramFilesX86');
       const sharedCviInclude = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI', 'Include');
       const sharedCviCustCtrl = path.join(progFilesX86, 'National Instruments', 'Shared', 'CVI', 'toolslib', 'custctrl');
+      const msvcDummyInclude = path.join(progFilesX86, 'Microsoft Visual Studio', '2022', 'Community', 'VC', 'Tools', 'MSVC', '14.51.36231', 'include');
+      const winKitsDummyInclude = path.join(progFilesX86, 'Windows Kits', '10', 'Include', '10.0.22621.0', 'um');
       const sdkHeaders = path.join(tmpDir, 'NI_SDK', '8.1');
-      const cviRoot = path.join(tmpDir, 'CVI2020');
+      const cviRoot = path.join(tmpDir, 'CVI2026');
       const projectDir = path.join(tmpDir, 'Work');
       const cwsPath = path.join(projectDir, 'App.cws');
       const prjPath = path.join(projectDir, 'App.prj');
 
       fs.mkdirSync(sharedCviInclude, { recursive: true });
       fs.mkdirSync(sharedCviCustCtrl, { recursive: true });
+      fs.mkdirSync(msvcDummyInclude, { recursive: true });
+      fs.mkdirSync(winKitsDummyInclude, { recursive: true });
+      fs.writeFileSync(path.join(msvcDummyInclude, 'excpt.h'), '/* msvc */\n', 'utf8');
+      fs.writeFileSync(path.join(winKitsDummyInclude, 'windows.h'), '/* kits */\n', 'utf8');
       fs.mkdirSync(sdkHeaders, { recursive: true });
       fs.mkdirSync(path.join(cviRoot, 'include'), { recursive: true });
       fs.mkdirSync(projectDir, { recursive: true });
-      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\n', 'utf8');
-      fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2000\n', 'utf8');
+      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2600\n', 'utf8');
+      fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2600\n', 'utf8');
 
       const origProgFilesX86 = process.env['ProgramFiles(x86)'];
+      const origProgramFiles = process.env.ProgramFiles;
       const origGetWorkspaceFolder = (mockVscode.workspace as any).getWorkspaceFolder;
       const origGetConfiguration = mockVscode.workspace.getConfiguration;
 
       process.env['ProgramFiles(x86)'] = progFilesX86;
+      process.env.ProgramFiles = progFilesX86;
       (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: projectDir } });
       mockVscode.workspace.getConfiguration = ((section?: string) => ({
         get: (key: string, defaultValue?: any) => {
@@ -473,7 +482,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
 
       const out = { appendLine: () => {} } as any;
       const installations: any = {
-        getActiveInstallation: () => ({ label: 'CVI2020', root: cviRoot, sdkHeaderPath: sdkHeaders })
+        getActiveInstallation: () => ({ label: 'CVI2026', root: cviRoot, sdkHeaderPath: sdkHeaders })
       };
       const svc = new CviCppToolsService(installations, new CviParser(), out, out);
 
@@ -481,6 +490,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         await svc.sync({
           path: cwsPath,
           name: 'App',
+          formatVersion: 2600,
           activeProjectIndex: 1,
           projects: [{ index: 1, name: 'App', relativePath: 'App.prj', absolutePath: prjPath, exists: true }]
         }, false);
@@ -488,16 +498,43 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         const props = JSON.parse(fs.readFileSync(path.join(projectDir, '.vscode', 'c_cpp_properties.json'), 'utf8'));
         const includePath: string[] = props.configurations[0].includePath;
         const browsePath: string[] = props.configurations[0].browse.path;
+        const defines: string[] = props.configurations[0].defines;
+        assert.ok(defines.includes('_CVI_=2600'), 'Defines must set numeric _CVI_=2600 macro so NI SDK headers exclude excpt.h');
         assert.ok(includePath.includes(sharedCviInclude.replace(/\\/g, '/')), 'Shared/CVI/Include must be in includePath');
         assert.ok(includePath.includes(`${sharedCviInclude.replace(/\\/g, '/')}/**`), 'Shared/CVI/Include/** must be in includePath');
         assert.ok(includePath.includes(sharedCviCustCtrl.replace(/\\/g, '/')), 'Shared/CVI/toolslib/custctrl must be in includePath');
         assert.ok(includePath.includes(sdkHeaders.replace(/\\/g, '/')), 'NI SDK header path must be in includePath');
         assert.ok(browsePath.includes(sharedCviInclude.replace(/\\/g, '/')), 'Shared/CVI/Include must be in browse.path');
+        assert.strictEqual(
+          includePath.some((entry) => /Visual Studio|MSVC/i.test(entry)),
+          false,
+          'Visual Studio / MSVC directories must never be added to includePath'
+        );
+        assert.strictEqual(
+          browsePath.some((entry) => /Visual Studio|MSVC/i.test(entry)),
+          false,
+          'Visual Studio / MSVC directories must never be added to browse.path'
+        );
+        assert.strictEqual(
+          includePath.some((entry) => /Windows Kits/i.test(entry)),
+          false,
+          'Windows Kits directories must not be scanned or added to includePath'
+        );
+        assert.strictEqual(
+          browsePath.some((entry) => /Windows Kits/i.test(entry)),
+          false,
+          'Windows Kits directories must not be scanned or added to browse.path'
+        );
       } finally {
         if (origProgFilesX86 === undefined) {
           delete process.env['ProgramFiles(x86)'];
         } else {
           process.env['ProgramFiles(x86)'] = origProgFilesX86;
+        }
+        if (origProgramFiles === undefined) {
+          delete process.env.ProgramFiles;
+        } else {
+          process.env.ProgramFiles = origProgramFiles;
         }
         (mockVscode.workspace as any).getWorkspaceFolder = origGetWorkspaceFolder;
         mockVscode.workspace.getConfiguration = origGetConfiguration;
