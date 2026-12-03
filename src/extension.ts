@@ -48,7 +48,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const cppTools = new CviCppToolsService(installations, parser, output, buildTraceOutput);
   const templates = new CviTemplateService(context, installations, output);
   const workspaces = new CviWorkspaceService(context, parser, installations, templates, output);
-  const projectSettings = new CviProjectSettingsService(workspaces, parser, output);
+  const projectSettings = new CviProjectSettingsService(workspaces, parser, output, buildTraceOutput);
   const colorValues = new CviColorValueService();
   const contextTools = new CviContextToolsService(context);
   const encodingService = new CviEncodingService(workspaces, output);
@@ -549,19 +549,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       treeProvider.refresh();
     }),
     register('labwindowsCvi.moveItemUp', async (node?: CviTreeNode) => {
-      if (!node) return;
-      if (node.kind === 'file') {
-        await workspaces.moveFileUp(node.ref, node.file.sectionName);
-      } else if (node.kind === 'folder') {
-        await workspaces.moveFolderUp(node.ref, node.folderPath);
+      const target = node ?? treeView.selection[0];
+      if (!target) return;
+      if (target.kind === 'file') {
+        await workspaces.moveFileUp(target.ref, target.file.sectionName);
+      } else if (target.kind === 'folder') {
+        await workspaces.moveFolderUp(target.ref, target.folderPath);
+      } else if (target.kind === 'project') {
+        await workspaces.moveProjectUp(target.ref.index);
       }
     }),
     register('labwindowsCvi.moveItemDown', async (node?: CviTreeNode) => {
-      if (!node) return;
-      if (node.kind === 'file') {
-        await workspaces.moveFileDown(node.ref, node.file.sectionName);
-      } else if (node.kind === 'folder') {
-        await workspaces.moveFolderDown(node.ref, node.folderPath);
+      const target = node ?? treeView.selection[0];
+      if (!target) return;
+      if (target.kind === 'file') {
+        await workspaces.moveFileDown(target.ref, target.file.sectionName);
+      } else if (target.kind === 'folder') {
+        await workspaces.moveFolderDown(target.ref, target.folderPath);
+      } else if (target.kind === 'project') {
+        await workspaces.moveProjectDown(target.ref.index);
       }
     }),
     register('labwindowsCvi.removeFile', async (node?: FileNode, allSelected?: CviTreeNode[]) => {

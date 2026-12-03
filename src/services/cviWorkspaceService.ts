@@ -1199,6 +1199,22 @@ export class CviWorkspaceService implements vscode.Disposable {
     await this.syncNativeLaunchConfiguration();
   }
 
+  async moveProjectUp(projectIndex: number): Promise<void> {
+    if (projectIndex <= 1) {
+      return;
+    }
+    await this.moveProjectBefore(projectIndex, projectIndex - 1);
+  }
+
+  async moveProjectDown(projectIndex: number): Promise<void> {
+    const workspace = this.workspace;
+    if (!workspace || projectIndex < 1 || projectIndex >= workspace.projects.length) {
+      return;
+    }
+    const targetIndex = projectIndex + 2 <= workspace.projects.length ? projectIndex + 2 : undefined;
+    await this.moveProjectBefore(projectIndex, targetIndex);
+  }
+
   async addFiles(projectRef?: CviWorkspaceProjectRef, folderOverride?: string): Promise<void> {
     const ref = projectRef ?? this.activeProjectRef;
     if (!ref?.exists) {

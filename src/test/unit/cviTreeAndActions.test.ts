@@ -450,4 +450,59 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
       { sourceIndex: 1, targetIndex: undefined }
     ]);
   });
+
+  test('CviWorkspaceService moveProjectUp and moveProjectDown reorder .cws projects cleanly', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-move-kbd-'));
+    try {
+      const prjA = path.join(tmpDir, 'Alpha.prj');
+      const prjB = path.join(tmpDir, 'Beta.prj');
+      const prjC = path.join(tmpDir, 'Gamma.prj');
+      const cwsPath = path.join(tmpDir, 'Suite.cws');
+      for (const p of [prjA, prjB, prjC]) {
+        fs.writeFileSync(p, '[Project Header]\nVersion = 2000\nTarget Type = "Executable"\n', 'utf8');
+      }
+      fs.writeFileSync(
+        cwsPath,
+        [
+          '[Workspace Header]',
+          'Version = 2000',
+          'Number of Projects = 3',
+          'Active Project = 1',
+          'Project 0001 = "Alpha.prj"',
+          'Project 0002 = "Beta.prj"',
+          'Project 0003 = "Gamma.prj"',
+          ''
+        ].join('\r\n'),
+        'utf8'
+      );
+
+      const { CviParser } = require('../../model/cviParser');
+      const { CviWorkspaceService } = require('../../services/cviWorkspaceService');
+      const origTrusted = (mockVscode.workspace as any).isTrusted;
+      (mockVscode.workspace as any).isTrusted = true;
+      const fakeCtx: any = {
+        workspaceState: { get: () => undefined, update: async () => {} },
+        globalState: { get: () => [], update: async () => {} }
+      };
+      const out = { appendLine: () => {} } as any;
+      const svc = new CviWorkspaceService(fakeCtx, new CviParser(), {} as any, {} as any, out);
+
+      try {
+        await svc.load(cwsPath);
+        await svc.moveProjectUp(3); // Gamma -> 2
+        assert.deepStrictEqual(svc.currentWorkspace?.projects.map((p: any) => p.name), ['Alpha', 'Gamma', 'Beta']);
+
+        await svc.moveProjectDown(1); // Alpha -> 2
+        assert.deepStrictEqual(svc.currentWorkspace?.projects.map((p: any) => p.name), ['Gamma', 'Alpha', 'Beta']);
+
+        await svc.moveProjectDown(2); // Alpha -> 3 (end)
+        assert.deepStrictEqual(svc.currentWorkspace?.projects.map((p: any) => p.name), ['Gamma', 'Beta', 'Alpha']);
+      } finally {
+        svc.dispose();
+        (mockVscode.workspace as any).isTrusted = origTrusted;
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

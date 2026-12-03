@@ -583,5 +583,75 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });
+
+    test('BuildSettingsPanel omits unused DLL tab and preserves existing native DLL properties when saving', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-no-dll-panel-'));
+      const cwsPath = path.join(tmpDir, 'App.cws');
+      const prjPath = path.join(tmpDir, 'App.prj');
+      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\nNumber of Projects = 1\nActive Project = 1\nProject 0001 = "App.prj"\n', 'utf8');
+      fs.writeFileSync(
+        prjPath,
+        [
+          '[Project Header]',
+          'Version = 2000',
+          'Target Type = "Dynamic Link Library"',
+          '',
+          '[Custom Build Configs]',
+          'Num Custom Build Configs = 0',
+          '',
+          '[Default Build Config Debug]',
+          'Config Name = "Debug"',
+          'Is 64-Bit = False',
+          'Is Release = False',
+          'Runtime Support = "Full Runtime Support"',
+          'Runtime Binding = "Shared"',
+          'Where to Copy DLL = "Custom directory"',
+          'Custom Directory to Copy DLL = "C:\\\\CustomDllOut"',
+          'DLL Exports = "Include File and Marked Symbols"',
+          'Export File1 = "api.h"',
+          '',
+          '[Create Executable]',
+          'Target Type = "Dynamic Link Library"',
+          ''
+        ].join('\r\n'),
+        'utf8'
+      );
+
+      const { BuildSettingsPanel } = require('../../views/buildSettingsPanel');
+      const { CviProjectSettingsService } = require('../../services/cviProjectSettingsService');
+      const parser = new CviParser();
+      const ws = parser.parseWorkspace(cwsPath);
+      const fakeWorkspaces: any = {
+        currentWorkspace: ws,
+        activeProjectRef: ws.projects[0],
+        getProject: () => parser.parseProject(prjPath),
+        refresh: () => {}
+      };
+      const out = { appendLine: () => {} } as any;
+      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, out, out);
+      const panel = new BuildSettingsPanel(fakeWorkspaces, parser, settingsSvc);
+
+      try {
+        const html: string = panel.render(ws.projects[0]);
+        assert.strictEqual(html.includes('data-settings-page-target="dll"'), false, 'DLL tab must not appear in BuildSettingsPanel');
+        assert.strictEqual(html.includes('section-dll-options'), false, 'section-dll-options must be removed');
+        assert.strictEqual(html.includes('section-dll-typeinfo'), false, 'section-dll-typeinfo must be removed');
+
+        panel.applyNativeTargetSettings(ws.projects[0], 'debug', {
+          targetType: 'Dynamic Link Library',
+          outputPath: path.join(tmpDir, 'App.dll'),
+          applicationTitle: 'MyDll'
+        });
+
+        const updatedTarget = parser.getNativeTargetSettings(prjPath, 'debug');
+        assert.strictEqual(updatedTarget.applicationTitle, 'MyDll');
+        assert.strictEqual(updatedTarget.whereToCopyDll, 'Custom directory', 'Existing DLL copy policy must be preserved');
+        assert.strictEqual(updatedTarget.dllExports, 'Include File and Marked Symbols', 'Existing DLL exports mode must be preserved');
+        assert.deepStrictEqual(updatedTarget.exportFiles, ['api.h'], 'Existing DLL export headers must be preserved');
+      } finally {
+        panel.dispose();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
   });
 });

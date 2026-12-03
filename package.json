@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.74",
+  "version": "0.0.75",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -96,12 +96,12 @@
     "viewsWelcome": [
       {
         "view": "labwindowsCvi.workspaceExplorer",
-        "when": "!workspaceTrusted",
+        "when": "!isWorkspaceTrusted",
         "contents": "Restricted Mode is active. Trust this folder before opening a LabWindows/CVI workspace or creating a .code-workspace file.\n[Trust Folder](command:workbench.trust.manage)"
       },
       {
         "view": "labwindowsCvi.workspaceExplorer",
-        "when": "workspaceTrusted",
+        "when": "isWorkspaceTrusted",
         "contents": "No LabWindows/CVI workspace is currently loaded.\n[Open a workspace](command:labwindowsCvi.openWorkspace)\n[Create a workspace and project](command:labwindowsCvi.createWorkspaceProject)"
       }
     ],
@@ -1468,6 +1468,16 @@
           "group": "view@2"
         },
         {
+          "command": "labwindowsCvi.moveItemUp",
+          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject",
+          "group": "ordering@1"
+        },
+        {
+          "command": "labwindowsCvi.moveItemDown",
+          "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject",
+          "group": "ordering@2"
+        },
+        {
           "command": "labwindowsCvi.toggleShowFullFilePathsOn",
           "when": "view == labwindowsCvi.workspaceExplorer && viewItem == cviProject && labwindowsCvi.showFullFilePaths",
           "group": "view@1"
@@ -2032,6 +2042,12 @@
           "type": "boolean",
           "default": false,
           "description": "Include parent directories of external .prj files in the generated .code-workspace 'folders' list. Keep disabled to prevent unexpected Workspace Trust prompts on shared library directories."
+        },
+        "labwindowsCvi.hideBuildDirectory": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Set the Windows Hidden (+H) file attribute on generated .build.<project> directories so backup tools filtering hidden folders exclude build artifacts automatically."
         },
         "labwindowsCvi.autoConfigureCppTools": {
           "type": "boolean",

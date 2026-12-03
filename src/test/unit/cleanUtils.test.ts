@@ -115,4 +115,41 @@ describe('CleanUtils and Extended Clean via cvi-clean.json', () => {
     assert.strictEqual(fs.existsSync(bakFile), false);
     assert.strictEqual(fs.existsSync(genFile), false);
   });
+
+  test('ensureProjectBuildDirectory sets Windows Hidden (+H) only on .build.<project> root when hideBuildDirectory is enabled', () => {
+    const { execFileSync } = require('child_process');
+    const { getProjectBuildDirectory, getProjectBuildRoot, ensureProjectBuildDirectory } = require('../../utils/pathUtils');
+
+    const projHidden = path.join(tempDir, 'HiddenProj.prj');
+    const outHidden = getProjectBuildDirectory(projHidden, 'debug');
+    ensureProjectBuildDirectory(outHidden, projHidden, true);
+    assert.strictEqual(fs.existsSync(outHidden), true);
+
+    const childFile = path.join(outHidden, 'build.ninja');
+    fs.writeFileSync(childFile, '# ninja\n', 'utf8');
+
+    if (process.platform === 'win32') {
+      const rootAttrib = execFileSync('attrib', [getProjectBuildRoot(projHidden)], { encoding: 'utf8', windowsHide: true });
+      const rootFlagColumn = rootAttrib.slice(0, rootAttrib.indexOf(':') - 1);
+      assert.ok(rootFlagColumn.includes('H'), `Expected Hidden (+H) on .build.HiddenProj, got: ${rootAttrib.trim()}`);
+
+      const childAttrib = execFileSync('attrib', [childFile], { encoding: 'utf8', windowsHide: true });
+      const childFlagColumn = childAttrib.slice(0, childAttrib.indexOf(':') - 1);
+      assert.strictEqual(childFlagColumn.includes('H'), false, `Child build files must not have Hidden attribute set: ${childAttrib.trim()}`);
+
+      // Verify Clean deletes hidden .build.<project> cleanly without EPERM
+      const removed = executeExtendedClean(tempDir, tempDir, undefined, projHidden);
+      assert.strictEqual(removed, 1);
+      assert.strictEqual(fs.existsSync(getProjectBuildRoot(projHidden)), false);
+    }
+
+    const projVisible = path.join(tempDir, 'VisibleProj.prj');
+    const outVisible = getProjectBuildDirectory(projVisible, 'debug');
+    ensureProjectBuildDirectory(outVisible, projVisible, false);
+    if (process.platform === 'win32') {
+      const visibleAttrib = execFileSync('attrib', [getProjectBuildRoot(projVisible)], { encoding: 'utf8', windowsHide: true });
+      const visibleFlagColumn = visibleAttrib.slice(0, visibleAttrib.indexOf(':') - 1);
+      assert.strictEqual(visibleFlagColumn.includes('H'), false, `hideBuildDirectory=false must not set Hidden (+H): ${visibleAttrib.trim()}`);
+    }
+  });
 });

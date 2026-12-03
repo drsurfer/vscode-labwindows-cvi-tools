@@ -176,7 +176,7 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
         action('Configuration', 'labwindowsCvi.selectBuildMode', 'settings-gear', configLabel, 'Click to switch configuration (Debug, Release, x64, custom)'),
         action('Target type', 'labwindowsCvi.selectTargetType', 'symbol-enum', summary.targetType, 'Click to switch CVI target type (Executable, DLL, Static Library)'),
         action('Build options…', 'labwindowsCvi.editBuildOptions', 'settings', undefined, 'Click to configure compiler flags, warnings, defines, and stack sizes'),
-        action('Target settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, DLL exports, icons, manifests, version info'),
+        action('Target settings…', 'labwindowsCvi.editTargetSettings', 'settings-gear', undefined, 'Click to configure runtime binding, icons, manifests, version info'),
         compileFileNode,
         buildAction('Build', 'labwindowsCvi.build', this.builds.isBuilding ? 'sync~spin' : 'build', this.builds.isBuilding ? 'building…' : undefined, 'Build active project'),
         buildAction('Rebuild', 'labwindowsCvi.rebuild', 'sync', undefined, 'Clean and rebuild active project'),

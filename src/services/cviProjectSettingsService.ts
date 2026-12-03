@@ -38,7 +38,8 @@ export class CviProjectSettingsService {
   constructor(
     private readonly workspaces: CviWorkspaceService,
     private readonly parser: CviParser,
-    private readonly output: vscode.OutputChannel
+    private readonly output: vscode.OutputChannel,
+    private readonly traceOutput?: vscode.OutputChannel
   ) {}
 
   getConfigurationPath(): string | undefined {
@@ -93,7 +94,7 @@ export class CviProjectSettingsService {
       this.parser.setWorkspaceBuildDependencies(workspace.path, projectRef.index, depIndices);
     }
     this.setCwsRunSettings(projectRef, normalized.run, mode);
-    this.output.appendLine(`[CVI] Project build settings saved natively: ${projectRef.name}`);
+    this.traceOutput?.appendLine(`[CVI] Project build settings saved natively: ${projectRef.name}`);
   }
 
   private hasNonEmptyNativeDependencies(workspacePath: string, projectIndex: number): boolean {

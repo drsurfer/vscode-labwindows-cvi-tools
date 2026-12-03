@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -193,4 +194,67 @@ export function getProjectBuildDirectory(projectPath: string, configName?: strin
     return buildRoot;
   }
   return path.join(buildRoot, sanitizeBuildSegment(configName, 'debug'));
+}
+
+const hiddenBuildRootsApplied = new Set<string>();
+
+export function getConfiguredHideBuildDirectory(): boolean {
+  try {
+    // Lazy lookup so standalone pure-Node CLI (out/cli/cviCli.js) runs without VS Code host
+    const vscodeApi = require('vscode');
+    return vscodeApi?.workspace?.getConfiguration?.('labwindowsCvi')?.get('hideBuildDirectory', true) !== false;
+  } catch {
+    return true;
+  }
+}
+
+function resolveProjectBuildRootForOutputDir(outputDir: string, projectPath?: string): string | undefined {
+  const resolvedOut = path.resolve(outputDir);
+  if (projectPath) {
+    const expectedRoot = path.resolve(getProjectBuildRoot(projectPath));
+    const normOut = resolvedOut.toLowerCase();
+    const normRoot = expectedRoot.toLowerCase();
+    if (normOut === normRoot || normOut.startsWith(normRoot + path.sep)) {
+      return expectedRoot;
+    }
+  }
+  let current = resolvedOut;
+  while (true) {
+    const base = path.basename(current);
+    if (base === '.build' || base.toLowerCase().startsWith('.build.')) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
+}
+
+/**
+ * Ensures `outputDir` exists and, on Windows when `hideBuildDir` is true, sets the `Hidden` (+H)
+ * file attribute on the `.build.<project>` root directory only (without touching child files).
+ */
+export function ensureProjectBuildDirectory(
+  outputDir: string,
+  projectPath?: string,
+  hideBuildDir = getConfiguredHideBuildDirectory()
+): void {
+  const buildRoot = resolveProjectBuildRootForOutputDir(outputDir, projectPath);
+  const rootExisted = buildRoot ? fs.existsSync(buildRoot) : false;
+  fs.mkdirSync(outputDir, { recursive: true });
+  if (process.platform !== 'win32' || !hideBuildDir || !buildRoot) {
+    return;
+  }
+  const cacheKey = buildRoot.toLowerCase();
+  if (rootExisted && hiddenBuildRootsApplied.has(cacheKey)) {
+    return;
+  }
+  try {
+    execFileSync('attrib', ['+h', buildRoot], { windowsHide: true, stdio: 'ignore' });
+    hiddenBuildRootsApplied.add(cacheKey);
+  } catch {
+    // Non-fatal: never block builds if Windows attrib fails on unusual filesystems
+  }
 }

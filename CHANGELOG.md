@@ -2,6 +2,19 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.75] - 2026-12-03
+
+### Added & Fixed
+- **Windows `Hidden` (`+H`) Attribute on `.build.<project>` Directories (`package.json`, `pathUtils.ts`, `cviNinjaGenerator.ts`, `cviBuildStepService.ts`)**:
+  - Added setting `labwindowsCvi.hideBuildDirectory` (`boolean`, default `true`) and shared helper `ensureProjectBuildDirectory()` so generated `.build.<project>` root folders automatically receive the Windows `Hidden` (`+H`) attribute (without recursing into child build artifacts), allowing backup tools filtering hidden folders to skip temporary build directories.
+- **Workspace Trust Welcome View Fix (`package.json`)**:
+  - Fixed `viewsWelcome` conditions in `package.json` from `!workspaceTrusted`/`workspaceTrusted` to VS Code's native `!isWorkspaceTrusted`/`isWorkspaceTrusted` context keys so trusted folders never show the *"Restricted Mode is active... Trust Folder"* prompt when empty or loading.
+- **Keyboard Reordering for Projects & Folders (`cviWorkspaceService.ts`, `extension.ts`, `package.json`)**:
+  - Extended `labwindowsCvi.moveItemUp` / `labwindowsCvi.moveItemDown` (`Alt+Up` / `Alt+Down`) with `treeView.selection[0]` fallback and `ProjectNode` support (`moveProjectUp()` / `moveProjectDown()`), plus `Move Up` / `Move Down` context menu actions on `cviProject` items (while keeping alphabetical sorting for files inside each folder).
+- **Build Settings Logging & Unused DLL Tab Cleanup (`cviProjectSettingsService.ts`, `buildSettingsPanel.ts`, `quickActionsView.ts`, `extension.ts`)**:
+  - Routed `[CVI] Project build settings saved natively: <project>` to the `LabWindows/CVI Build Trace` output channel instead of the main `LabWindows/CVI` output channel.
+  - Removed the unused **DLL** tab and its sections/dialogs from `BuildSettingsPanel`, while merging native target updates in `applyNativeTargetSettings()` to preserve existing `.prj` DLL properties.
+
 ## [0.0.74] - 2026-12-03
 
 ### Fixed

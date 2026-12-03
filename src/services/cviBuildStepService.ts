@@ -3,6 +3,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { CviMacroContext, buildCviProcessEnv } from './cviMacroService';
+import { ensureProjectBuildDirectory } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 
 export interface ExecuteStepOptions {
@@ -66,7 +67,7 @@ export class CviBuildStepService {
     }
 
     // Ensure output directory exists
-    fs.mkdirSync(outputDir, { recursive: true });
+    ensureProjectBuildDirectory(outputDir, context.projectPath);
 
     // 1. Generate runner script BuildStep.bat
     const runnerBatPath = path.join(outputDir, 'BuildStep.bat');

@@ -367,7 +367,9 @@ describe('CviParser Unit Tests', () => {
         currentWorkspace: workspace,
         activeProjectRef: workspace.projects[1]
       } as any;
-      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, new MockOutputChannel('CVI') as any);
+      const mainOut = new MockOutputChannel('CVI');
+      const traceOut = new MockOutputChannel('CVI Build Trace');
+      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, mainOut as any, traceOut as any);
       const order = settingsSvc.getBuildOrder(workspace.projects[1]);
       assert.deepStrictEqual(order.map((p) => p.name), ['LibA', 'AppMain']);
 
@@ -379,6 +381,15 @@ describe('CviParser Unit Tests', () => {
       const libKey = settingsSvc.dependencyKey(workspace.projects[0]);
       settingsSvc.setSettings(workspace.projects[1], { ...currentSettings, dependencies: [libKey] }, 'debug');
       assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 2), [1]);
+      assert.strictEqual(
+        mainOut.lines.some((line) => line.includes('Project build settings saved natively')),
+        false,
+        'Native settings save message must not be emitted to main output channel'
+      );
+      assert.ok(
+        traceOut.lines.some((line) => line.includes('Project build settings saved natively: AppMain')),
+        'Native settings save message should go to trace channel'
+      );
 
       const cwsText = fs.readFileSync(cwsPath, 'utf8');
       assert.ok(cwsText.includes('Number of Dependencies = 1'));

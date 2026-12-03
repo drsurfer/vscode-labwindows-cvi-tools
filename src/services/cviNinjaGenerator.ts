@@ -6,6 +6,7 @@ import { CviBuildOptions, CviParser } from '../model/cviParser';
 import { CviNativeTargetSettings } from '../model/cviTargetSettings';
 import { resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { hasFullDevelopmentSystemLicense } from '../utils/cviInstallationDiscovery';
+import { ensureProjectBuildDirectory } from '../utils/pathUtils';
 
 export interface NinjaGenerationOptions {
   projectRef: CviWorkspaceProjectRef;
@@ -70,7 +71,7 @@ export class CviNinjaGenerator {
    */
   generate(options: NinjaGenerationOptions): { ninjaFile: string; intermediateTarget: string } {
     const { outputDir, project } = options;
-    fs.mkdirSync(outputDir, { recursive: true });
+    ensureProjectBuildDirectory(outputDir, options.projectRef.absolutePath);
 
     const targetSettings = this.getEffectiveTargetSettings(options);
     const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
