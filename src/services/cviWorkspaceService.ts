@@ -95,7 +95,8 @@ export function mergeCviLaunchConfigurations(
 /**
  * Builds the companion `.code-workspace` JSON document for a CVI `.cws` file.
  * Preserves user-defined settings/extensions/folders/custom launch entries while synchronizing CVI project roots,
- * `labwindowsCvi.workspaceFile`, `files.encoding`, native `launch` entry, and required extension recommendations.
+ * `labwindowsCvi.workspaceFile`, `files.encoding`, `debug.showInStatusBar`, `C_Cpp.configurationWarnings`,
+ * native `launch` entry, and required extension recommendations.
  */
 export function buildCompanionCodeWorkspaceDocument(
   cwsPath: string,
@@ -184,6 +185,7 @@ export function buildCompanionCodeWorkspaceDocument(
       ...existingSettings,
       'files.encoding': encoding,
       'debug.showInStatusBar': 'never',
+      'C_Cpp.configurationWarnings': 'disabled',
       'labwindowsCvi.workspaceFile': path.basename(cwsPath)
     },
     launch: {

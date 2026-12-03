@@ -2,6 +2,14 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.77] - 2026-12-03
+
+### Fixed
+- **Prevent `ms-vscode.cpptools` Output Focus Stealing on `x32 <-> x64` Switches (`cviCppToolsService.ts`, `cviWorkspaceService.ts`, `extension.ts`)**:
+  - Emitted `"compilerArgs": ["-m64"]` (for 64-bit modes) or `["-m32"]` (for 32-bit modes) alongside NI `clang.exe` in `.vscode/c_cpp_properties.json`, aligning `clang.exe`'s reported target triple (`x86_64-pc-win32` vs `i686-pc-win32`) with `intelliSenseMode` so `ms-vscode.cpptools` no longer raises architecture-mismatch warnings when switching `x32 <-> x64`.
+  - Set `"enableConfigurationSquiggles": false` in the managed `.vscode/c_cpp_properties.json` and configured `'C_Cpp.configurationWarnings': 'disabled'` in workspace settings / companion `.code-workspace` files to prevent `C/C++ Configuration Warnings` from stealing Output panel focus away from `LabWindows/CVI`.
+  - Added explanatory JSDoc header comments on modified classes, interfaces, and functions.
+
 ## [0.0.76] - 2026-12-03
 
 ### Fixed & Refactored

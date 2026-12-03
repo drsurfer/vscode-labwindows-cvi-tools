@@ -19,9 +19,13 @@ interface CppPropertiesDocument {
   [key: string]: unknown;
 }
 
+/**
+ * Schema for a single configuration entry inside `.vscode/c_cpp_properties.json`.
+ */
 interface CppToolsConfiguration {
   name?: string;
   compilerPath?: string;
+  compilerArgs?: string[];
   configurationProvider?: string;
   mergeConfigurations?: boolean;
   intelliSenseMode?: string;
@@ -78,6 +82,10 @@ interface ProviderPaths {
   compilerPath?: string;
 }
 
+/**
+ * Synchronizes managed LabWindows/CVI IntelliSense settings into `.vscode/c_cpp_properties.json`
+ * while preserving user-defined configurations and keeping `ms-vscode.cpptools` diagnostics quiet.
+ */
 export class CviCppToolsService implements vscode.Disposable {
   private syncTimer: NodeJS.Timeout | undefined;
   private currentWorkspace: CviWorkspace | undefined;
@@ -150,6 +158,11 @@ export class CviCppToolsService implements vscode.Disposable {
     return await run;
   }
 
+  /**
+   * Computes and writes the managed LabWindows/CVI configuration into `.vscode/c_cpp_properties.json`,
+   * preserving user entries and disabling configuration squiggles so `ms-vscode.cpptools` does not
+   * divert the Output panel away from `LabWindows/CVI`.
+   */
   private async performSync(workspace: CviWorkspace | undefined, notify = false): Promise<string | undefined> {
     this.setCurrentWorkspace(workspace);
     if (!workspace) {
@@ -191,7 +204,7 @@ export class CviCppToolsService implements vscode.Disposable {
     const updated: CppPropertiesDocument = {
       ...document,
       version: 4,
-      enableConfigurationSquiggles: true,
+      enableConfigurationSquiggles: false,
       configurations
     };
     const rendered = `${JSON.stringify(updated, null, 2)}\n`;
@@ -699,6 +712,10 @@ export class CviCppToolsService implements vscode.Disposable {
     return unique(directories.filter((entry) => fs.existsSync(entry)).map(trueCasePath).map(toForwardSlashes));
   }
 
+  /**
+   * Resolves the compiler binary path passed to IntelliSense (`intelliSenseCompilerPath`
+   * override or the active CVI installation's modern Clang frontend, ignoring legacy `clang-cc.exe`).
+   */
   private resolveCompilerPath(installation: CviInstallation): string | undefined {
     const override = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('intelliSenseCompilerPath', '').trim();
     if (override) {
@@ -749,6 +766,10 @@ export class CviCppToolsService implements vscode.Disposable {
     }
   }
 
+  /**
+   * Builds the managed C/C++ configuration block for `.vscode/c_cpp_properties.json`,
+   * matching architecture (`-m64`/`-m32` for NI Clang), C standard, NI/SDK includes, and `_CVI_` macros.
+   */
   private createManagedConfiguration(installation: CviInstallation, workspace: CviWorkspace): CppToolsConfiguration {
     const includeDirectory = path.join(installation.root, 'include');
     const ansiIncludeDirectory = path.join(includeDirectory, 'ansi');
@@ -804,6 +825,11 @@ export class CviCppToolsService implements vscode.Disposable {
     const compilerPath = this.resolveCompilerPath(installation);
     if (compilerPath) {
       configuration.compilerPath = compilerPath;
+      // NI's clang.exe defaults to i686-pc-win32; pass -m64/-m32 explicitly so cpptools probing
+      // matches intelliSenseMode and avoids "C/C++ Configuration Warnings" focus steals.
+      if (path.basename(compilerPath).toLowerCase().includes('clang')) {
+        configuration.compilerArgs = [is64 ? '-m64' : '-m32'];
+      }
     }
     return configuration;
   }

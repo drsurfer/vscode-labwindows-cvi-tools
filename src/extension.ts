@@ -141,6 +141,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const threadTreeView = vscode.window.createTreeView('labwindowsCvi.processThreads', { treeDataProvider: threadTreeProvider, showCollapseAll: true });
   threadTracker.setVisibilityCheck(() => threadTreeView.visible);
 
+  /**
+   * Synchronizes non-intrusive VS Code workspace UI/C++ settings once a CVI folder is trusted,
+   * hiding redundant debug status bars, cleaning stale colors, and suppressing cpptools warning popups.
+   */
   const applyTrustedWorkspaceUiSettings = (): void => {
     if (disposed || !vscode.workspace.isTrusted || workspaces.isSwitchingWorkspace || !vscode.workspace.workspaceFolders?.length) {
       return;
@@ -149,6 +153,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const debugSettings = vscode.workspace.getConfiguration('debug');
     if (debugSettings.get<string>('showInStatusBar') !== 'never') {
       void debugSettings.update('showInStatusBar', 'never', vscode.ConfigurationTarget.Workspace);
+    }
+
+    // Keep Output panel focused on LabWindows/CVI builds instead of cpptools warning steals
+    const cppSettings = vscode.workspace.getConfiguration('C_Cpp');
+    if (cppSettings.get<string>('configurationWarnings') !== 'disabled') {
+      void cppSettings.update('configurationWarnings', 'disabled', vscode.ConfigurationTarget.Workspace);
     }
 
     // Clean up any lingering orange status bar overrides left in workspace settings

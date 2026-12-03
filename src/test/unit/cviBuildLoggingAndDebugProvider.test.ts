@@ -223,6 +223,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         const jsonPath = await svc.sync(workspace, false);
         assert.ok(jsonPath);
         let written = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        assert.strictEqual(written.enableConfigurationSquiggles, false, 'Managed c_cpp_properties.json must disable configuration squiggles to prevent Output channel stealing');
         assert.strictEqual(written.configurations[0].intelliSenseMode, 'windows-clang-x86');
         assert.strictEqual(written.configurations[0].cStandard, 'c89');
         assert.strictEqual('cppStandard' in written.configurations[0], false, 'cppStandard should be omitted for C-only projects');
@@ -449,6 +450,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       const winKitsDummyInclude = path.join(progFilesX86, 'Windows Kits', '10', 'Include', '10.0.22621.0', 'um');
       const sdkHeaders = path.join(tmpDir, 'NI_SDK', '8.1');
       const cviRoot = path.join(tmpDir, 'CVI2026');
+      const clangExe = path.join(cviRoot, 'bin', 'clang', '3.3', 'clang.exe');
       const projectDir = path.join(tmpDir, 'Work');
       const cwsPath = path.join(projectDir, 'App.cws');
       const prjPath = path.join(projectDir, 'App.prj');
@@ -461,6 +463,8 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       fs.writeFileSync(path.join(winKitsDummyInclude, 'windows.h'), '/* kits */\n', 'utf8');
       fs.mkdirSync(sdkHeaders, { recursive: true });
       fs.mkdirSync(path.join(cviRoot, 'include'), { recursive: true });
+      fs.mkdirSync(path.dirname(clangExe), { recursive: true });
+      fs.writeFileSync(clangExe, '/* dummy clang */', 'utf8');
       fs.mkdirSync(projectDir, { recursive: true });
       fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2600\n', 'utf8');
       fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2600\n', 'utf8');
@@ -470,19 +474,20 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       const origGetWorkspaceFolder = (mockVscode.workspace as any).getWorkspaceFolder;
       const origGetConfiguration = mockVscode.workspace.getConfiguration;
 
+      let activeBuildMode = 'debug';
       process.env['ProgramFiles(x86)'] = progFilesX86;
       process.env.ProgramFiles = progFilesX86;
       (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: projectDir } });
       mockVscode.workspace.getConfiguration = ((section?: string) => ({
         get: (key: string, defaultValue?: any) => {
-          if (section === 'labwindowsCvi' && key === 'buildMode') return 'debug';
+          if (section === 'labwindowsCvi' && key === 'buildMode') return activeBuildMode;
           return defaultValue;
         }
       })) as any;
 
       const out = { appendLine: () => {} } as any;
       const installations: any = {
-        getActiveInstallation: () => ({ label: 'CVI2026', root: cviRoot, sdkHeaderPath: sdkHeaders })
+        getActiveInstallation: () => ({ label: 'CVI2026', root: cviRoot, clangExe, sdkHeaderPath: sdkHeaders })
       };
       const svc = new CviCppToolsService(installations, new CviParser(), out, out);
 
@@ -499,6 +504,20 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         const includePath: string[] = props.configurations[0].includePath;
         const browsePath: string[] = props.configurations[0].browse.path;
         const defines: string[] = props.configurations[0].defines;
+        assert.strictEqual(props.enableConfigurationSquiggles, false);
+        assert.deepStrictEqual(props.configurations[0].compilerArgs, ['-m32'], '32-bit CVI mode must pass -m32 to clang.exe');
+
+        activeBuildMode = 'debug64';
+        await svc.sync({
+          path: cwsPath,
+          name: 'App',
+          formatVersion: 2600,
+          activeProjectIndex: 1,
+          projects: [{ index: 1, name: 'App', relativePath: 'App.prj', absolutePath: prjPath, exists: true }]
+        }, false);
+        const props64 = JSON.parse(fs.readFileSync(path.join(projectDir, '.vscode', 'c_cpp_properties.json'), 'utf8'));
+        assert.strictEqual(props64.configurations[0].intelliSenseMode, 'windows-clang-x64');
+        assert.deepStrictEqual(props64.configurations[0].compilerArgs, ['-m64'], '64-bit CVI mode must pass -m64 to align NI clang.exe target with windows-clang-x64');
         assert.ok(defines.includes('_CVI_=2600'), 'Defines must set numeric _CVI_=2600 macro so NI SDK headers exclude excpt.h');
         assert.ok(includePath.includes(sharedCviInclude.replace(/\\/g, '/')), 'Shared/CVI/Include must be in includePath');
         assert.ok(includePath.includes(`${sharedCviInclude.replace(/\\/g, '/')}/**`), 'Shared/CVI/Include/** must be in includePath');
