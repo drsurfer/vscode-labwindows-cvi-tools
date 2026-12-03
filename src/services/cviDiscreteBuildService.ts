@@ -14,7 +14,7 @@ import { CviGdbDebugService } from './cviGdbDebugService';
 import { CviPrerequisitesService } from './cviPrerequisitesService';
 import { CviNinjaGenerator } from './cviNinjaGenerator';
 import { CviBuildStepService } from './cviBuildStepService';
-import { getDefaultMacroContext } from './cviMacroService';
+import { createProjectMacroContext } from './cviMacroService';
 import { getProjectBuildDirectory, normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 import { executeExtendedClean } from '../utils/cleanUtils';
@@ -144,6 +144,10 @@ export function createNinjaConciseLineFormatter(): (line: string) => string | un
   };
 }
 
+/**
+ * Discrete build coordinator driving Ninja + Clang/CVI resource compilation, DWARF debug symbol
+ * enrichment, static-library synchronization, and CVI pre/custom/post build step orchestration.
+ */
 export class CviDiscreteBuildService {
   private readonly generator: CviNinjaGenerator;
   private readonly buildStepService = new CviBuildStepService();
@@ -723,14 +727,14 @@ export class CviDiscreteBuildService {
       const manifestEmbed = targetSettings.manifestEmbed !== false;
       const manifestPath = targetSettings.manifestPath && fs.existsSync(targetSettings.manifestPath) ? targetSettings.manifestPath : undefined;
 
-      const macroContext = getDefaultMacroContext({
+      const macroContext = createProjectMacroContext({
         cviDir: installation.root,
         projectPath: item.absolutePath,
         targetPath: normTarget,
         buildConfig: shortConfigLabel,
         buildEngine: 'NINJA',
-        targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
-        targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
+        is64Bit: is64,
+        targetSettings
       });
 
       this.traceOutput.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);

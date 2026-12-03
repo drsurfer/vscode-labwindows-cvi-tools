@@ -11,12 +11,12 @@ import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviGdbDebugService } from './cviGdbDebugService';
-import { CviDiscreteBuildService, CviBuildExecutionResult, CviDiagnosticInfo } from './cviDiscreteBuildService';
+import { CviDiscreteBuildService, CviBuildExecutionResult, CviDiagnosticInfo, formatCviShortConfigLabel } from './cviDiscreteBuildService';
 import { buildSanitizedToolchainInfo, SanitizedToolchainInfo } from '../utils/cviToolchainInfo';
 import { resolveBundledToolchainBinary } from '../utils/cviInstallationDiscovery';
 import { CviBuildStepService } from './cviBuildStepService';
 import { CviDebugLauncherService } from './cviDebugLauncherService';
-import { getDefaultMacroContext } from './cviMacroService';
+import { createProjectMacroContext, CviMacroContext } from './cviMacroService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 import { executeExtendedClean } from '../utils/cleanUtils';
@@ -88,6 +88,10 @@ interface CviBuildReport {
   configLabel?: string;
 }
 
+/**
+ * Primary build orchestration service supporting both the Ninja discrete pipeline
+ * and the legacy NI `compile.exe` driver, alongside clean, run, and debug dispatch.
+ */
 export class CviBuildService {
   private discreteBuilds?: CviDiscreteBuildService;
   private readonly debugLauncher: CviDebugLauncherService;
@@ -422,19 +426,27 @@ export class CviBuildService {
         const project = this.workspaces.getProject(item);
         const targetPath = this.parser.getTargetPath(item.absolutePath, effective.customName || effective.mode);
         const normTarget = targetPath ? normalizeRuntimePath(targetPath) : path.join(cwd, `${item.name}.exe`);
-        const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, effective.customName || effective.mode);
         const nativeBuildActions = this.projectSettings.hasNativeBuildActions(item, effectiveModeForActions);
         const outputDir = path.join(cwd, '.build', (effective.customName || effective.mode).replace(/[^a-zA-Z0-9_\-]/g, '_'));
 
-        const macroContext = getDefaultMacroContext({
-          cviDir: installation.root,
-          projectPath: item.absolutePath,
-          targetPath: normTarget,
-          buildConfig: effective.displayLabel,
-          buildEngine: 'LEGACY',
-          targetFileVer: targetSettings.versionInfo.fileVersion || targetSettings.versionInfo.numericFileVersion?.replace(/,/g, '.'),
-          targetProdVer: targetSettings.versionInfo.productVersion || targetSettings.versionInfo.numericProductVersion?.replace(/,/g, '.')
-        });
+        // Legacy compile.exe runs native .prj pre/custom/post build actions internally;
+        // construct macro context lazily only when falling back to legacy extension-managed steps.
+        let cachedLegacyMacroContext: CviMacroContext | undefined;
+        const getLegacyFallbackMacroContext = (): CviMacroContext => {
+          if (!cachedLegacyMacroContext) {
+            const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, effective.customName || effective.mode);
+            cachedLegacyMacroContext = createProjectMacroContext({
+              cviDir: installation.root,
+              projectPath: item.absolutePath,
+              targetPath: normTarget,
+              buildConfig: formatCviShortConfigLabel(effective.mode, effective.customName),
+              buildEngine: 'LEGACY',
+              is64Bit: effective.mode === 'debug64' || effective.mode === 'release64',
+              targetSettings
+            });
+          }
+          return cachedLegacyMacroContext;
+        };
 
         this.appendSection('PROJECT / TOOLCHAIN', this.traceOutput);
         this.traceOutput.appendLine(`  Project   : ${item.name}`);
@@ -485,7 +497,7 @@ export class CviBuildService {
             const customOk = await this.buildStepService.executeStep({
               stepType: 'custom',
               actions: settings.customBuildActions,
-              context: macroContext,
+              context: getLegacyFallbackMacroContext(),
               outputChannel: this.traceOutput,
               outputDir
             });
@@ -504,7 +516,7 @@ export class CviBuildService {
             const preOk = await this.buildStepService.executeStep({
               stepType: 'pre',
               actions: settings.preBuildActions,
-              context: macroContext,
+              context: getLegacyFallbackMacroContext(),
               outputChannel: this.traceOutput,
               outputDir
             });
@@ -568,7 +580,7 @@ export class CviBuildService {
           const postOk = await this.buildStepService.executeStep({
             stepType: 'post',
             actions: settings.postBuildActions,
-            context: macroContext,
+            context: getLegacyFallbackMacroContext(),
             outputChannel: this.traceOutput,
             outputDir
           });

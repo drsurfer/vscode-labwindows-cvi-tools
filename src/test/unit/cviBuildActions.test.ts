@@ -164,6 +164,7 @@ Sign = False
     const customContent = fs.readFileSync(customBatPath, 'utf8');
     assert.ok(customContent.includes('@set CVIBUILDENGINE=NINJA'), 'must set CVIBUILDENGINE=NINJA');
     assert.ok(customContent.includes('@set CVIPROJNAME=MyProj.prj'), 'must set CVIPROJNAME');
+    assert.ok(customContent.includes('@set CVITARGETNAME=MyProj.exe'), 'must set CVITARGETNAME with extension');
     assert.ok(customContent.includes('@pushd "%CVIPROJDIR%"'), 'must include @pushd');
     assert.ok(customContent.includes('@setlocal'), 'must include @setlocal');
     assert.ok(customContent.includes('@set _some_build_step_failed=0'), 'must initialize _some_build_step_failed=0');

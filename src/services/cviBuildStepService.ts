@@ -6,6 +6,10 @@ import { CviMacroContext, buildCviProcessEnv } from './cviMacroService';
 import { ensureProjectBuildDirectory } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 
+/**
+ * Options passed to {@link CviBuildStepService.executeStep} describing the build step phase,
+ * shell commands to run, macro context, and output channels.
+ */
 export interface ExecuteStepOptions {
   stepType: 'custom' | 'pre' | 'post';
   actions: string[];
@@ -16,10 +20,15 @@ export interface ExecuteStepOptions {
   conciseMode?: boolean;
 }
 
+/**
+ * Generates and executes NI-compatible `BuildStep.bat` + step scripts (`customBuild.bat`,
+ * `preBuild.bat`, `postBuild.bat`) with `%CVI...%` environment variables injected.
+ */
 export class CviBuildStepService {
   private activeChild?: any;
   private _abortRequested = false;
 
+  /** Signals cancellation and terminates the active child `cmd.exe` process tree, if any. */
   cancel(): void {
     this._abortRequested = true;
     if (this.activeChild?.pid) {
@@ -33,6 +42,10 @@ export class CviBuildStepService {
     }
   }
 
+  /**
+   * Executes custom, pre-build, or post-build batch actions inside `options.outputDir`
+   * after populating `%CVI...%` environment variables from `options.context`.
+   */
   async executeStep(options: ExecuteStepOptions): Promise<boolean> {
     this._abortRequested = false;
     const { stepType, actions, context, outputChannel, outputDir, traceChannel, conciseMode = false } = options;

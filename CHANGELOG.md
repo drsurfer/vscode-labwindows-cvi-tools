@@ -2,6 +2,15 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.76] - 2026-12-03
+
+### Fixed & Refactored
+- **Target Filename Extension in `%CVITARGETNAME%` & Centralized Macro Context (`cviMacroService.ts`, `cviDiscreteBuildService.ts`, `cviBuildService.ts`, `cviBuildStepService.ts`)**:
+  - Fixed `CVITARGETNAME` in `cviMacroService.ts` so it always includes the full filename and extension (e.g. `App.exe`, `MyDll.dll`, `MegaLib64_debug.lib`) — matching NI LabWindows/CVI's native `@set CVITARGETNAME=...` and fixing post-build actions referencing `%CVITARGETNAME%`.
+  - Added unified `ensureFilenameWithExtension()` and `createProjectMacroContext()` helpers in `cviMacroService.ts`, eliminating duplicated extension-normalization and `macroContext` construction across `cviDiscreteBuildService.ts` and `cviBuildService.ts`.
+  - Made `macroContext` lazy in `cviBuildService.ts` strictly for the legacy `!nativeBuildActions` fallback (since `compile.exe` natively handles `.prj` build steps and macros internally).
+  - Added explanatory JSDoc header comments across classes, interfaces, and methods touched in all four services.
+
 ## [0.0.75] - 2026-12-03
 
 ### Added & Fixed
