@@ -544,6 +544,70 @@ export class CviParser {
     writeText(workspacePath, document.toString());
   }
 
+  /**
+   * Reads native project build dependencies from `[Build Dependencies xxxx]` in a `.cws` workspace.
+   * Returns 1-based project indices referenced by `Dependency 0001 = <idx>` (bounded by `Number of Dependencies`).
+   */
+  getWorkspaceBuildDependencies(workspacePath: string, projectIndex: number): number[] {
+    if (path.extname(workspacePath).toLowerCase() !== '.cws' || projectIndex < 1) {
+      return [];
+    }
+    const document = IniDocument.parse(readText(workspacePath));
+    const header = document.getSection('Workspace Header');
+    const projectCount = Math.max(0, Number(header?.get('Number of Projects') ?? '0') || 0);
+    const section = document.getSection(`Build Dependencies ${workspaceProjectSuffix(projectIndex)}`);
+    if (!section) {
+      return [];
+    }
+    return readBuildDependencyIndicesFromSection(section, projectIndex, projectCount);
+  }
+
+  /**
+   * Writes native project build dependencies into `[Build Dependencies xxxx]` in a `.cws` workspace
+   * (`Number of Dependencies = y` followed by `Dependency 0001 = <projectIndex>`).
+   */
+  setWorkspaceBuildDependencies(workspacePath: string, projectIndex: number, dependencyIndices: number[]): void {
+    if (path.extname(workspacePath).toLowerCase() !== '.cws') {
+      return;
+    }
+    const document = IniDocument.parse(readText(workspacePath));
+    const header = document.getSection('Workspace Header');
+    if (!header) {
+      throw new Error('Invalid CVI workspace: missing [Workspace Header].');
+    }
+    const projectCount = Math.max(0, Number(header.get('Number of Projects') ?? '0') || 0);
+    if (projectIndex < 1 || (projectCount > 0 && projectIndex > projectCount)) {
+      throw new Error(`Invalid project index ${projectIndex}.`);
+    }
+    const version = Number(unquote(header.get('Version')) ?? header.get('Version') ?? '2000');
+    ensureWorkspaceProjectSections(document, projectIndex, Number.isFinite(version) ? version : 2000);
+    const suffix = workspaceProjectSuffix(projectIndex);
+    let section = document.getSection(`Build Dependencies ${suffix}`);
+    if (!section) {
+      section = new IniSection(`Build Dependencies ${suffix}`, []);
+      document.sections.push(section);
+    }
+
+    const validDeps: number[] = [];
+    const seen = new Set<number>();
+    for (const depIndex of dependencyIndices) {
+      const n = Math.trunc(Number(depIndex));
+      if (!Number.isFinite(n) || n < 1 || n === projectIndex) {
+        continue;
+      }
+      if (projectCount > 0 && n > projectCount) {
+        continue;
+      }
+      if (!seen.has(n)) {
+        seen.add(n);
+        validDeps.push(n);
+      }
+    }
+
+    writeBuildDependencyIndicesToSection(section, validDeps);
+    writeText(workspacePath, document.toString());
+  }
+
   addProjectToWorkspace(workspacePath: string, projectPath: string): number {
     if (path.extname(workspacePath).toLowerCase() !== '.cws') {
       throw new Error('A standalone .prj cannot contain multiple projects. Open or create a .cws workspace first.');
@@ -599,6 +663,27 @@ export class CviParser {
     const currentActive = Number(header.get('Active Project') ?? '1');
     const nextActive = entries.length === 0 ? 0 : Math.min(currentActive === projectIndex ? 1 : currentActive > projectIndex ? currentActive - 1 : currentActive, entries.length);
     header.set('Active Project', String(nextActive));
+
+    // Remove/remap references to the removed project in existing [Build Dependencies xxxx] sections
+    for (const section of document.sections) {
+      const secMatch = section.name.match(/^Build Dependencies (\d{4})$/i);
+      if (!secMatch) {
+        continue;
+      }
+      const ownerIdx = Number(secMatch[1]);
+      if (ownerIdx === projectIndex) {
+        writeBuildDependencyIndicesToSection(section, []);
+        continue;
+      }
+      const existingDeps = readBuildDependencyIndicesFromSection(section, ownerIdx, count);
+      const remapped = existingDeps
+        .filter((dep) => dep !== projectIndex)
+        .map((dep) => (dep > projectIndex ? dep - 1 : dep));
+      if (remapped.length !== existingDeps.length || remapped.some((v, i) => v !== existingDeps[i])) {
+        writeBuildDependencyIndicesToSection(section, remapped);
+      }
+    }
+
     writeText(workspacePath, document.toString());
   }
 
@@ -821,4 +906,49 @@ export class CviParser {
     }
     return document.toString();
   }
+}
+
+function readBuildDependencyIndicesFromSection(section: IniSection, ownerIndex: number, projectCount: number): number[] {
+  const declaredCountRaw = section.get('Number of Dependencies');
+  const declaredCount = declaredCountRaw !== undefined ? Number(unquote(declaredCountRaw) ?? declaredCountRaw) : undefined;
+  const entries = section.entries()
+    .map(({ key, value }) => {
+      const match = key.match(/^Dependency\s*(\d{1,4})$/i);
+      if (!match) {
+        return undefined;
+      }
+      const order = Number(match[1]);
+      const depIdx = Number(unquote(value) ?? value);
+      return Number.isFinite(order) && Number.isFinite(depIdx) ? { order, depIdx: Math.trunc(depIdx) } : undefined;
+    })
+    .filter((entry): entry is { order: number; depIdx: number } => entry !== undefined)
+    .sort((a, b) => a.order - b.order);
+
+  const bounded = declaredCount !== undefined && Number.isFinite(declaredCount) && declaredCount >= 0
+    ? entries.slice(0, declaredCount)
+    : entries;
+
+  const result: number[] = [];
+  const seen = new Set<number>();
+  for (const entry of bounded) {
+    if (entry.depIdx < 1 || entry.depIdx === ownerIndex) {
+      continue;
+    }
+    if (projectCount > 0 && entry.depIdx > projectCount) {
+      continue;
+    }
+    if (!seen.has(entry.depIdx)) {
+      seen.add(entry.depIdx);
+      result.push(entry.depIdx);
+    }
+  }
+  return result;
+}
+
+function writeBuildDependencyIndicesToSection(section: IniSection, dependencyIndices: number[]): void {
+  section.deleteMatching(/^\s*Dependency\s*\d{1,4}\s*=/i);
+  section.set('Number of Dependencies', String(dependencyIndices.length));
+  dependencyIndices.forEach((depIdx, idx) => {
+    section.set(`Dependency ${workspaceProjectSuffix(idx + 1)}`, String(depIdx));
+  });
 }

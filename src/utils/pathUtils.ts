@@ -168,3 +168,29 @@ export function writeCviTextFile(filePath: string, content: string): void {
 export function isWindows1252CodePoint(code: number): boolean {
   return code <= 0x7F || (code >= 0xA0 && code <= 0xFF) || CP1252_EXTRA_ENCODE[code] !== undefined;
 }
+
+export function sanitizeBuildSegment(name: string, fallback = 'default'): string {
+  const cleaned = name.trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+  return cleaned || fallback;
+}
+
+/**
+ * Returns the per-project build root directory (e.g. `<prjDir>/.build.<project_name>`),
+ * isolating build artifacts when multiple projects share the same folder.
+ */
+export function getProjectBuildRoot(projectPath: string): string {
+  const projectDir = path.dirname(projectPath);
+  const projectStem = sanitizeBuildSegment(path.basename(projectPath, path.extname(projectPath)), 'project');
+  return path.join(projectDir, `.build.${projectStem}`);
+}
+
+/**
+ * Returns the per-project, per-configuration build directory (`<prjDir>/.build.<project_name>/<config>`).
+ */
+export function getProjectBuildDirectory(projectPath: string, configName?: string): string {
+  const buildRoot = getProjectBuildRoot(projectPath);
+  if (!configName) {
+    return buildRoot;
+  }
+  return path.join(buildRoot, sanitizeBuildSegment(configName, 'debug'));
+}

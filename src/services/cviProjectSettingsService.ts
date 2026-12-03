@@ -47,22 +47,57 @@ export class CviProjectSettingsService {
   }
 
   getSettings(projectRef: CviWorkspaceProjectRef, mode: CviBuildMode = this.buildMode): CviProjectBuildSettings {
-    const store = this.loadStore();
-    const stored = store.projects[this.projectKey(projectRef.absolutePath)];
+    const workspace = this.workspaces.currentWorkspace;
+    const isCws = Boolean(workspace && path.extname(workspace.path).toLowerCase() === '.cws');
+    let nativeDeps: string[] | undefined;
+    if (isCws && workspace && projectRef.index >= 1) {
+      const depIndices = this.parser.getWorkspaceBuildDependencies(workspace.path, projectRef.index);
+      if (depIndices.length > 0) {
+        nativeDeps = depIndices
+          .map((idx) => workspace.projects.find((p) => p.index === idx))
+          .filter((depRef): depRef is CviWorkspaceProjectRef => Boolean(depRef))
+          .map((depRef) => this.projectKey(depRef.absolutePath));
+      } else {
+        // Explicit empty native section overrides any stale legacy JSON unless file has no section at all
+        nativeDeps = [];
+      }
+    }
+
+    const legacyStore = this.loadStore();
+    const stored = legacyStore.projects[this.projectKey(projectRef.absolutePath)];
     const cwsRun = this.getCwsRunSettings(projectRef, mode);
     const nativeActions = this.parser.getProjectBuildActions(projectRef.absolutePath, mode);
-    return normalizeSettings(stored, cwsRun, nativeActions.nativeSectionsPresent ? nativeActions : undefined, nativeActions.nativeSectionsPresent);
+    const normalized = normalizeSettings(stored, cwsRun, nativeActions.nativeSectionsPresent ? nativeActions : undefined, nativeActions.nativeSectionsPresent);
+    if (nativeDeps !== undefined) {
+      // One-way legacy fallback only when .cws has 0 native dependencies and a legacy JSON still lists them
+      if (nativeDeps.length === 0 && stored?.dependencies?.length && !this.hasNonEmptyNativeDependencies(workspace!.path, projectRef.index)) {
+        normalized.dependencies = stored.dependencies.map(String);
+      } else {
+        normalized.dependencies = nativeDeps;
+      }
+    }
+    return normalized;
   }
 
   setSettings(projectRef: CviWorkspaceProjectRef, settings: CviProjectBuildSettings, mode: CviBuildMode = this.buildMode): void {
-    const store = this.loadStore();
     const normalized = normalizeSettings(settings);
     this.parser.setProjectBuildActions(projectRef.absolutePath, mode, normalized);
-    normalized.nativeBuildActions = true;
-    store.projects[this.projectKey(projectRef.absolutePath)] = normalized;
-    this.saveStore(store);
+    const workspace = this.workspaces.currentWorkspace;
+    if (workspace && path.extname(workspace.path).toLowerCase() === '.cws' && projectRef.index >= 1) {
+      const depIndices = normalized.dependencies
+        .map((key) => {
+          const normKey = key.replace(/\\/g, '/').toLowerCase();
+          return workspace.projects.find((p) => this.projectKey(p.absolutePath) === normKey)?.index;
+        })
+        .filter((idx): idx is number => typeof idx === 'number' && idx >= 1);
+      this.parser.setWorkspaceBuildDependencies(workspace.path, projectRef.index, depIndices);
+    }
     this.setCwsRunSettings(projectRef, normalized.run, mode);
-    this.output.appendLine(`[CVI] Project build settings saved: ${projectRef.name}`);
+    this.output.appendLine(`[CVI] Project build settings saved natively: ${projectRef.name}`);
+  }
+
+  private hasNonEmptyNativeDependencies(workspacePath: string, projectIndex: number): boolean {
+    return this.parser.getWorkspaceBuildDependencies(workspacePath, projectIndex).length > 0;
   }
 
   getBuildOrder(projectRef: CviWorkspaceProjectRef): CviWorkspaceProjectRef[] {

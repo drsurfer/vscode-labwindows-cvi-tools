@@ -11,7 +11,14 @@ import { getConfiguredCviEncoding, readCviTextFile, writeCviTextFile } from '../
 
 const LAST_WORKSPACE_KEY = 'labwindowsCvi.lastWorkspace';
 const RECENT_ITEMS_KEY = 'labwindowsCvi.recentItems';
+const PENDING_TRUST_OPEN_KEY = 'labwindowsCvi.pendingTrustOpen';
 const LEGACY_CVI_WORKSPACE_SUFFIX = ' (workspace LabWindows)';
+
+interface PendingTrustOpenEntry {
+  targetPath: string;
+  folderDir: string;
+  timestamp: number;
+}
 
 export interface CviLaunchConfigurationEntry {
   name: string;
@@ -173,6 +180,7 @@ export function buildCompanionCodeWorkspaceDocument(
     settings: {
       ...existingSettings,
       'files.encoding': encoding,
+      'debug.showInStatusBar': 'never',
       'labwindowsCvi.workspaceFile': path.basename(cwsPath)
     },
     launch: {
@@ -189,6 +197,7 @@ export function buildCompanionCodeWorkspaceDocument(
 
 export class CviWorkspaceService implements vscode.Disposable {
   private workspace: CviWorkspace | undefined;
+  private switchingWorkspace = false;
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changeEmitter.event;
   private readonly disposables: vscode.Disposable[] = [];
@@ -207,13 +216,52 @@ export class CviWorkspaceService implements vscode.Disposable {
           this.refresh();
         }
       }),
-      vscode.workspace.onDidChangeWorkspaceFolders(() => void this.autoLoad()),
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        if (vscode.workspace.isTrusted && !this.switchingWorkspace) {
+          void this.autoLoad();
+        }
+      }),
       vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration('labwindowsCvi.fileEncoding') && this.workspace) {
+        if (event.affectsConfiguration('labwindowsCvi.fileEncoding') && this.workspace && vscode.workspace.isTrusted) {
           void this.syncEditorEncoding();
         }
       })
     );
+  }
+
+  get isSwitchingWorkspace(): boolean {
+    return this.switchingWorkspace;
+  }
+
+  private markSwitchingWorkspace(): void {
+    this.switchingWorkspace = true;
+    const resetTimer = setTimeout(() => {
+      this.switchingWorkspace = false;
+    }, 5000);
+    resetTimer.unref?.();
+  }
+
+  /**
+   * Ensures the current VS Code workspace is trusted before reading/modifying `.cws`,
+   * `.code-workspace`, or `.vscode/*` files. When `interactive` is true and the window is
+   * in Restricted Mode, prompts for Workspace Trust and aborts if not granted.
+   */
+  async ensureWorkspaceTrusted(interactive: boolean, message?: string): Promise<boolean> {
+    if (vscode.workspace.isTrusted) {
+      return true;
+    }
+    if (!interactive) {
+      return false;
+    }
+    const action = await vscode.window.showWarningMessage(
+      message ?? 'Trust this workspace folder before opening a LabWindows/CVI workspace or creating a .code-workspace file.',
+      { modal: true },
+      'Trust Workspace'
+    );
+    if (action === 'Trust Workspace') {
+      await vscode.commands.executeCommand('workbench.trust.manage');
+    }
+    return vscode.workspace.isTrusted;
   }
 
   dispose(): void {
@@ -356,6 +404,34 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async restoreOrAutoLoad(): Promise<void> {
+    if (!vscode.workspace.isTrusted || this.switchingWorkspace) {
+      return;
+    }
+
+    const pending = this.context.globalState?.get<PendingTrustOpenEntry>(PENDING_TRUST_OPEN_KEY);
+    if (pending && typeof pending.targetPath === 'string' && typeof pending.folderDir === 'string') {
+      const openFolders = vscode.workspace.workspaceFolders ?? [];
+      const isExpired = typeof pending.timestamp === 'number' && Date.now() - pending.timestamp > 120_000;
+      const matchesOpenFolder = openFolders.some((f) => {
+        const normFolder = path.normalize(f.uri.fsPath).toLowerCase();
+        const normPending = path.normalize(pending.folderDir).toLowerCase();
+        return normPending === normFolder || normPending.startsWith(normFolder + path.sep);
+      });
+      if (isExpired) {
+        await this.context.globalState.update(PENDING_TRUST_OPEN_KEY, undefined);
+      } else if (matchesOpenFolder) {
+        await this.context.globalState.update(PENDING_TRUST_OPEN_KEY, undefined);
+        if (fs.existsSync(pending.targetPath)) {
+          try {
+            await this.openProjectOrWorkspace(pending.targetPath);
+            return;
+          } catch (error) {
+            this.output.appendLine(`[CVI] Cannot load pending workspace (${pending.targetPath}): ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
+    }
+
     const configuredWorkspaceFile = this.resolveConfiguredWorkspaceFile();
     if (configuredWorkspaceFile && fs.existsSync(configuredWorkspaceFile)) {
       try {
@@ -427,6 +503,9 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async autoLoad(): Promise<void> {
+    if (!vscode.workspace.isTrusted || this.switchingWorkspace) {
+      return;
+    }
     const enabled = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoLoadWorkspace', true);
     if (!enabled || this.workspace) {
       return;
@@ -455,6 +534,9 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async openWorkspace(): Promise<void> {
+    if (!(await this.ensureWorkspaceTrusted(true))) {
+      return;
+    }
     const files = await vscode.window.showOpenDialog({
       title: 'Open a LabWindows/CVI workspace or project',
       canSelectFiles: true,
@@ -468,18 +550,25 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async load(filePath: string): Promise<void> {
+    if (!vscode.workspace.isTrusted) {
+      this.output.appendLine(`[CVI] Workspace is untrusted; aborted opening ${filePath}.`);
+      return;
+    }
     const extension = path.extname(filePath).toLowerCase();
     if (extension !== '.cws' && extension !== '.prj') {
       throw new Error('Select a .cws workspace or a .prj project.');
     }
     this.workspace = extension === '.cws' ? this.parser.parseWorkspace(filePath) : this.parser.parseStandaloneProject(filePath);
-    await this.context.workspaceState.update(LAST_WORKSPACE_KEY, filePath);
-    await this.addRecentItem(filePath);
     if (extension === '.cws') {
-      await this.registerNativeWorkspace(filePath, this.workspace);
+      const switchedWindow = await this.registerNativeWorkspace(filePath, this.workspace);
+      if (switchedWindow) {
+        return;
+      }
     } else {
       await this.syncNativeLaunchConfiguration();
     }
+    await this.context.workspaceState.update(LAST_WORKSPACE_KEY, filePath);
+    await this.addRecentItem(filePath);
     await this.syncEditorEncoding();
     this.synchronizeLibrariesForWorkspace();
     this.notifyUnrecognizedVersions(this.workspace);
@@ -590,6 +679,9 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async createWorkspaceProject(): Promise<void> {
+    if (!(await this.ensureWorkspaceTrusted(true, 'Trust this workspace before creating a LabWindows/CVI workspace and project.'))) {
+      return;
+    }
     const folder = await vscode.window.showOpenDialog({
       title: 'Select the directory for the new CVI workspace',
       canSelectFolders: true,
@@ -723,7 +815,48 @@ export class CviWorkspaceService implements vscode.Disposable {
   }
 
   async openProjectOrWorkspace(filePath: string): Promise<void> {
+    if (!(await this.ensureWorkspaceTrusted(true))) {
+      return;
+    }
     const ext = path.extname(filePath).toLowerCase();
+    if (ext !== '.cws' && ext !== '.prj') {
+      throw new Error('Select a .cws workspace or a .prj project.');
+    }
+
+    const targetDir = path.dirname(filePath);
+    const targetUri = vscode.Uri.file(targetDir);
+    const isTargetInOpenFolder = typeof vscode.workspace.getWorkspaceFolder === 'function'
+      ? Boolean(vscode.workspace.getWorkspaceFolder(targetUri))
+      : true;
+    const autoOpen = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoOpenCodeWorkspace', true);
+    if (!isTargetInOpenFolder && autoOpen && this.context.globalState) {
+      const expectedCodeWs = ext === '.cws'
+        ? path.join(targetDir, `${path.basename(filePath, '.cws')}.code-workspace`)
+        : undefined;
+      if (!expectedCodeWs || !fs.existsSync(expectedCodeWs)) {
+        // Open the target folder first so VS Code requests Workspace Trust before parsing .cws
+        // or writing .code-workspace / .vscode configuration files.
+        await this.context.globalState.update(PENDING_TRUST_OPEN_KEY, {
+          targetPath: filePath,
+          folderDir: path.normalize(targetDir).toLowerCase(),
+          timestamp: Date.now()
+        } satisfies PendingTrustOpenEntry);
+        this.markSwitchingWorkspace();
+        void Promise.resolve(vscode.commands.executeCommand('vscode.openFolder', targetUri, false))
+          .catch(() => { this.switchingWorkspace = false; });
+        return;
+      }
+      const currentWsFs = vscode.workspace.workspaceFile?.scheme === 'file'
+        ? path.normalize(vscode.workspace.workspaceFile.fsPath).toLowerCase()
+        : '';
+      if (currentWsFs !== path.normalize(expectedCodeWs).toLowerCase()) {
+        this.markSwitchingWorkspace();
+        void Promise.resolve(vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(expectedCodeWs), false))
+          .catch(() => { this.switchingWorkspace = false; });
+        return;
+      }
+    }
+
     if (ext === '.cws') {
       await this.load(filePath);
       return;
@@ -773,15 +906,16 @@ export class CviWorkspaceService implements vscode.Disposable {
       await this.load(filePath);
       return;
     }
-
-    throw new Error('Select a .cws workspace or a .prj project.');
   }
 
   async promptOpenRecent(): Promise<void> {
     await vscode.commands.executeCommand('workbench.action.openRecent');
   }
 
-  private async registerNativeWorkspace(filePath: string, workspace: CviWorkspace): Promise<void> {
+  private async registerNativeWorkspace(filePath: string, workspace: CviWorkspace): Promise<boolean> {
+    if (!vscode.workspace.isTrusted) {
+      return false;
+    }
     const workspaceDir = path.dirname(filePath);
 
     // 1. Sync companion .code-workspace file cleanly (without mutating open single-folder windows into Untitled Workspaces)
@@ -804,21 +938,24 @@ export class CviWorkspaceService implements vscode.Disposable {
       this.output.appendLine(`[CVI] Warning: unable to write .code-workspace file: ${err?.message || err}`);
     }
 
-    // 2. If VS Code opened a plain folder (not a .code-workspace), switch seamlessly to the saved .code-workspace
-    //    so closing the folder never prompts "Do you want to save your workspace configuration as a file?".
+    // 2. If VS Code opened a plain folder (not a .code-workspace and not an untitled workspace), switch seamlessly
+    //    to the saved .code-workspace so closing the folder never prompts "Do you want to save your workspace configuration as a file?".
     const autoOpen = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoOpenCodeWorkspace', true);
     const currentWsFile = vscode.workspace.workspaceFile;
     const isPlainFolderOrEmpty = !currentWsFile || currentWsFile.scheme !== 'file';
-    if (autoOpen && isPlainFolderOrEmpty && fs.existsSync(codeWorkspacePath)) {
+    if (autoOpen && isPlainFolderOrEmpty && currentWsFile?.scheme !== 'untitled' && fs.existsSync(codeWorkspacePath)) {
       const normalizedTarget = path.normalize(codeWorkspacePath).toLowerCase();
       const normalizedCurrent = currentWsFile?.fsPath ? path.normalize(currentWsFile.fsPath).toLowerCase() : '';
       if (normalizedCurrent !== normalizedTarget) {
+        this.markSwitchingWorkspace();
         this.output.appendLine(`[CVI] Switching transparently to VS Code workspace: ${codeWorkspacePath}`);
-        void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(codeWorkspacePath), false);
-        return;
+        void Promise.resolve(vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(codeWorkspacePath), false))
+          .catch(() => { this.switchingWorkspace = false; });
+        return true;
       }
     }
     await this.syncNativeLaunchConfiguration();
+    return false;
   }
 
   /**

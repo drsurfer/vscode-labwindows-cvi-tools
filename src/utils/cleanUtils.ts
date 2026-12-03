@@ -1,49 +1,59 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { getProjectBuildRoot } from './pathUtils';
 
 export interface CviCleanConfig {
   cleanPaths?: string[];
 }
 
+function removeBuildDirectoryIfExists(targetDir: string, label: string, output?: vscode.OutputChannel): number {
+  const normalized = path.win32.normalize(targetDir);
+  if (!fs.existsSync(normalized)) {
+    return 0;
+  }
+  try {
+    fs.rmSync(normalized, { recursive: true, force: true });
+    output?.appendLine(`  [OK] Cleaned ${label}: ${normalized}`);
+    return 1;
+  } catch (err: any) {
+    output?.appendLine(`  [X] Failed to clean ${normalized}: ${err?.message || err}`);
+    return 0;
+  }
+}
+
 /**
- * Performs extended clean based on .vscode/cvi-clean.json and always removes .build directories.
+ * Performs extended clean based on .vscode/cvi-clean.json and always removes project/legacy .build directories.
  * Returns the number of removed files / directories.
  */
 export function executeExtendedClean(
   workspaceRoot: string,
   projectDir: string,
-  output?: vscode.OutputChannel
+  output?: vscode.OutputChannel,
+  projectPath?: string
 ): number {
   let removedCount = 0;
-
-  // 1. Always delete project-level .build directory
-  if (projectDir) {
-    const projectBuild = path.win32.normalize(path.win32.join(projectDir, '.build'));
-    if (fs.existsSync(projectBuild)) {
-      try {
-        fs.rmSync(projectBuild, { recursive: true, force: true });
-        removedCount++;
-        output?.appendLine(`  [OK] Cleaned build directory: ${projectBuild}`);
-      } catch (err: any) {
-        output?.appendLine(`  [X] Failed to clean ${projectBuild}: ${err?.message || err}`);
-      }
+  const cleanedDirs = new Set<string>();
+  const cleanOnce = (dirPath: string, label: string): void => {
+    const key = path.win32.normalize(dirPath).toLowerCase();
+    if (!dirPath || cleanedDirs.has(key)) {
+      return;
     }
+    cleanedDirs.add(key);
+    removedCount += removeBuildDirectoryIfExists(dirPath, label, output);
+  };
+
+  // 1. Delete isolated per-project .build.<project_name> directory when projectPath is known
+  if (projectPath) {
+    cleanOnce(getProjectBuildRoot(projectPath), 'project build directory');
   }
 
-  // 2. Always delete workspace-level .build directory if different
+  // 2. Delete legacy shared .build directory in projectDir and workspaceRoot if present
+  if (projectDir) {
+    cleanOnce(path.win32.join(projectDir, '.build'), 'build directory');
+  }
   if (workspaceRoot) {
-    const wsBuild = path.win32.normalize(path.win32.join(workspaceRoot, '.build'));
-    const projBuild = projectDir ? path.win32.normalize(path.win32.join(projectDir, '.build')) : '';
-    if (wsBuild.toLowerCase() !== projBuild.toLowerCase() && fs.existsSync(wsBuild)) {
-      try {
-        fs.rmSync(wsBuild, { recursive: true, force: true });
-        removedCount++;
-        output?.appendLine(`  [OK] Cleaned workspace build directory: ${wsBuild}`);
-      } catch (err: any) {
-        output?.appendLine(`  [X] Failed to clean ${wsBuild}: ${err?.message || err}`);
-      }
-    }
+    cleanOnce(path.win32.join(workspaceRoot, '.build'), 'workspace build directory');
   }
 
   // 3. If .vscode/cvi-clean.json exists in workspaceRoot, parse and delete cleanPaths

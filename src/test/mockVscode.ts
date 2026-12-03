@@ -153,6 +153,14 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
         await task({ report: () => undefined }, { isCancellationRequested: false })
     },
     workspace: {
+      isTrusted: true,
+      workspaceFolders: undefined as any[] | undefined,
+      workspaceFile: undefined as any,
+      getWorkspaceFolder: () => undefined as any,
+      updateWorkspaceFolders: () => true,
+      onDidGrantWorkspaceTrust: () => new MockDisposable(),
+      onDidChangeWorkspaceFolders: () => new MockDisposable(),
+      onDidSaveTextDocument: () => new MockDisposable(),
       getConfiguration: (section?: string) => ({
         get: <T>(key: string, defaultValue?: T): T => {
           const fullKey = section ? `${section}.${key}` : key;

@@ -8,6 +8,8 @@ import { CviWarningLevel, formatWarningIdList, parseWarningIdList } from './cviW
 import {
   readText,
   writeText,
+  reconstructValue,
+  setPossiblyLongStringValue,
   getProjectModeSection,
   resolveStoredPath,
   setProjectReferencedPath,
@@ -101,8 +103,8 @@ export function parseNativeBuildOptions(
   const hexBaseAddr = !isNaN(numBaseAddr) ? '0x' + numBaseAddr.toString(16).padStart(is64 ? 16 : 8, '0') : rawBaseAddr;
 
   const selectedLevel = (unquote(config.get('Selected Warning Level')) ?? 'Common') as CviWarningLevel;
-  const warningListStr = unquote(config.get(`Warning List ${selectedLevel}`)) ?? '';
-  const errorListStr = unquote(config.get(`Error List ${selectedLevel}`)) ?? '';
+  const warningListStr = reconstructValue(config, `Warning List ${selectedLevel}`) ?? '';
+  const errorListStr = reconstructValue(config, `Error List ${selectedLevel}`) ?? '';
 
   const disabledWarningIds = parseWarningIdList(warningListStr).map((n) => Math.abs(n));
   const errorWarningIds = parseWarningIdList(errorListStr).filter((n) => n > 0);
@@ -116,17 +118,22 @@ export function parseNativeBuildOptions(
   }
   const rawUninit = unquote(config.get('Uninitialized Locals Compile Warning')) ?? 'Aggressive';
   const uninitLocals: 'None' | 'Conservative' | 'Aggressive' = rawUninit === 'None' || rawUninit === 'Conservative' ? rawUninit : 'Aggressive';
+  const topDefinesSection = document.getSection('Compiler Defines');
+  const compilerDefines =
+    reconstructValue(config, 'Compiler Defines') ??
+    (topDefinesSection ? reconstructValue(topDefinesSection, 'Compiler Defines') : undefined) ??
+    '';
 
   return {
-    callingConvention: unquote(config.get('Default Calling Convention')) ?? 'cdecl',
+    callingConvention: reconstructValue(config, 'Default Calling Convention') ?? 'cdecl',
     stackReserve: Number(config.get('Stack Reserve') ?? config.get('Stack Size') ?? '1048576'),
     stackCommit: Number(config.get('Stack Commit') ?? '4096'),
     imageBaseAddress: hexBaseAddr,
-    optimizationLevel: unquote(config.get('Optimization Level')) ?? 'Optimize for speed (level 2)',
+    optimizationLevel: reconstructValue(config, 'Optimization Level') ?? 'Optimize for speed (level 2)',
     profiling,
     debuggingLevel,
     detectUninitializedLocalsRuntime: uninitializedLocals,
-    compilerDefines: unquote(config.get('Compiler Defines')) ?? '',
+    compilerDefines,
     selectedWarningLevel: selectedLevel,
     showWarningFlagsInBuildOutput: parseBoolean(config.get('Show Warning IDs in Build Output')),
     enableC99: parseBoolean(config.get('Enable C99 Extensions'), true),
@@ -179,8 +186,8 @@ export function writeNativeBuildOptions(
   }
 
   config.set('Optimization Level', quote(options.optimizationLevel));
-  if (options.compilerDefines.trim() || config.has('Compiler Defines')) {
-    config.set('Compiler Defines', quote(options.compilerDefines));
+  if (options.compilerDefines.trim() || reconstructValue(config, 'Compiler Defines') !== undefined) {
+    setPossiblyLongStringValue(config, 'Compiler Defines', options.compilerDefines);
   }
   setBoolean(config, 'Enable C99 Extensions', options.enableC99);
   setBoolean(config, 'Enable OpenMP Extensions', options.enableOpenMP);
@@ -193,11 +200,11 @@ export function writeNativeBuildOptions(
   const errorListStr = formatWarningIdList(posErrors);
   const warningKey = `Warning List ${options.selectedWarningLevel}`;
   const errorKey = `Error List ${options.selectedWarningLevel}`;
-  if (warningListStr || config.has(warningKey)) {
-    config.set(warningKey, quote(warningListStr));
+  if (warningListStr || reconstructValue(config, warningKey) !== undefined) {
+    setPossiblyLongStringValue(config, warningKey, warningListStr);
   }
-  if (errorListStr || config.has(errorKey)) {
-    config.set(errorKey, quote(errorListStr));
+  if (errorListStr || reconstructValue(config, errorKey) !== undefined) {
+    setPossiblyLongStringValue(config, errorKey, errorListStr);
   }
 
   if (options.compileWithPrecompiledInclude || config.has('Compile with Precompiled Include File')) {

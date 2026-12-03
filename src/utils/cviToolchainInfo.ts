@@ -4,8 +4,9 @@ import { CviBuildMode, CviInstallation } from '../model/types';
 import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviParser } from '../model/cviParser';
 import { resolveCviVersionProfile } from '../model/cviVersionProfile';
-import { CviNinjaGenerator, resolveCviVersionMacro } from '../services/cviNinjaGenerator';
+import { CviNinjaGenerator, parseUserDefines, resolveCviVersionMacro } from '../services/cviNinjaGenerator';
 import { resolveBundledToolchainBinary } from './cviInstallationDiscovery';
+import { getProjectBuildDirectory } from './pathUtils';
 
 export interface SanitizedToolchainInfo {
   buildEngine: 'ninja' | 'legacy';
@@ -186,7 +187,7 @@ export function buildSanitizedToolchainInfo(params: BuildSanitizedToolchainParam
         is64Bit: effectiveFlags.is64,
         isRelease: !effectiveFlags.isDebug
       },
-      outputDir: path.join(path.dirname(targetPrjPath), '.build', (trimmedCustom || resolvedMode).replace(/[^a-zA-Z0-9_\-]/g, '_')),
+      outputDir: getProjectBuildDirectory(targetPrjPath, trimmedCustom || resolvedMode),
       finalTargetPath: parser.getTargetPath(targetPrjPath, configScope) || path.join(path.dirname(targetPrjPath), `${parsedProject.name}.exe`),
       compilerDefines: buildOptions?.compilerDefines ?? '',
       buildOptions,
@@ -209,10 +210,7 @@ export function buildSanitizedToolchainInfo(params: BuildSanitizedToolchainParam
       path: targetPrjPath,
       targetType: parsedProject.targetType,
       targetPath: genOpts.finalTargetPath,
-      defines: (buildOptions?.compilerDefines ?? '')
-        .split(/[;\r\n]+/)
-        .map((d) => d.trim())
-        .filter((d) => d.length > 0),
+      defines: parseUserDefines(buildOptions?.compilerDefines ?? ''),
       predefinedMacros,
       includePaths: Array.from(includeSet),
       libraries: Array.from(libSet),

@@ -631,12 +631,14 @@ export class CviBuildService {
           const report = this.beginOutput(`Clean ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`, true, ref.name, configLabel, 'Clean Status');
           let success = true;
           let totalRemoved = 0;
-          const workspaceRoot = this.workspaces.currentWorkspace?.path ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+          const workspaceRoot = this.workspaces.currentWorkspace?.path
+            ? path.dirname(this.workspaces.currentWorkspace.path)
+            : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
           try {
             for (const item of order) {
               const project = this.workspaces.getProject(item);
               const projectDir = path.dirname(item.absolutePath);
-              totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.traceOutput);
+              totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.traceOutput, item.absolutePath);
               const effective = this.resolveProjectEffectiveBuildConfig(item, ref);
               const target = this.parser.getTargetPath(item.absolutePath, effective.customName || effective.mode);
               const candidates = new Set<string>();

@@ -15,7 +15,7 @@ import { CviPrerequisitesService } from './cviPrerequisitesService';
 import { CviNinjaGenerator } from './cviNinjaGenerator';
 import { CviBuildStepService } from './cviBuildStepService';
 import { getDefaultMacroContext } from './cviMacroService';
-import { normalizeRuntimePath } from '../utils/pathUtils';
+import { getProjectBuildDirectory, normalizeRuntimePath } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 import { executeExtendedClean } from '../utils/cleanUtils';
 import { guardBuildWhileDebugging } from './cviBuildService';
@@ -444,7 +444,7 @@ export class CviDiscreteBuildService {
     const resolvedCfg = this.resolveConfiguration(ref.absolutePath, options?.configOverride);
     const projectDir = path.dirname(ref.absolutePath);
     const safeConfigName = (resolvedCfg.isCustom ? resolvedCfg.customConfig : resolvedCfg.mode).replace(/[^a-zA-Z0-9_\-]/g, '_');
-    const outputDir = path.join(projectDir, '.build', safeConfigName);
+    const outputDir = getProjectBuildDirectory(ref.absolutePath, safeConfigName);
     const normTarget = normalizeRuntimePath(
       this.parser.getTargetPath(ref.absolutePath, resolvedCfg.isCustom ? resolvedCfg.customConfig : resolvedCfg.mode) ||
       path.join(projectDir, `${ref.name}.exe`)
@@ -709,7 +709,7 @@ export class CviDiscreteBuildService {
 
       const projectDir = path.dirname(item.absolutePath);
       const safeConfigName = (isCustom ? customConfig : mode).replace(/[^a-zA-Z0-9_\-]/g, '_');
-      const outputDir = path.join(projectDir, '.build', safeConfigName);
+      const outputDir = getProjectBuildDirectory(item.absolutePath, safeConfigName);
       const targetPath = this.parser.getTargetPath(item.absolutePath, isCustom ? customConfig : mode) ||
         path.join(projectDir, `${item.name}.exe`);
       const normTarget = normalizeRuntimePath(targetPath);
@@ -1046,12 +1046,14 @@ export class CviDiscreteBuildService {
     const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
     this.output.show(true);
     let totalRemoved = 0;
-    const workspaceRoot = this.workspaces.currentWorkspace?.path ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+    const workspaceRoot = this.workspaces.currentWorkspace?.path
+      ? path.dirname(this.workspaces.currentWorkspace.path)
+      : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
 
     for (const item of order) {
       const projectDir = path.dirname(item.absolutePath);
       this.traceOutput.appendLine(`Cleaning build artifacts for ${item.name}`);
-      totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output);
+      totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output, item.absolutePath);
 
       // Also remove target output if exists
       const mode = this.buildMode;

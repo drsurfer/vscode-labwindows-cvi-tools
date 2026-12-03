@@ -5,7 +5,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { CviParser } from '../../model/cviParser';
+import { CviProjectSettingsService } from '../../services/cviProjectSettingsService';
 import { buildCompanionCodeWorkspaceDocument } from '../../services/cviWorkspaceService';
+import { getProjectBuildDirectory } from '../../utils/pathUtils';
+import { MockOutputChannel } from '../mockVscode';
 
 describe('CviParser Unit Tests', () => {
   const parser = new CviParser();
@@ -306,6 +309,7 @@ describe('CviParser Unit Tests', () => {
     assert.ok(doc.folders.some((f) => f.path === '../Docs'), 'Existing user folder must be preserved');
     assert.strictEqual(doc.settings['editor.tabSize'], 4);
     assert.strictEqual(doc.settings['files.encoding'], 'windows1252');
+    assert.strictEqual(doc.settings['debug.showInStatusBar'], 'never');
     assert.strictEqual(doc.settings['labwindowsCvi.workspaceFile'], 'Suite.cws');
     assert.strictEqual(doc.launch.version, '0.2.0');
     assert.strictEqual(doc.launch.configurations.length, 2, 'Managed CVI config should replace stale CVI entry while preserving user configs');
@@ -314,5 +318,73 @@ describe('CviParser Unit Tests', () => {
     assert.ok(doc.extensions.recommendations.includes('drsurfer.labwindows-cvi-tools'));
     assert.ok(doc.extensions.recommendations.includes('ms-vscode.cpptools'));
     assert.ok(doc.extensions.recommendations.includes('ms-vscode.hexeditor'));
+  });
+
+  test('reads and writes native .cws [Build Dependencies xxxx] and resolves build order without creating labwindows-cvi-build.json', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-deps-cws-'));
+    try {
+      const libPrj = path.join(tmpDir, 'LibA.prj');
+      const appPrj = path.join(tmpDir, 'AppMain.prj');
+      const cwsPath = path.join(tmpDir, 'Suite.cws');
+      fs.writeFileSync(libPrj, '[Project Header]\nVersion = 2000\nTarget Type = "Static Library"\n', 'utf8');
+      fs.writeFileSync(appPrj, '[Project Header]\nVersion = 2000\nTarget Type = "Executable"\n', 'utf8');
+      fs.writeFileSync(
+        cwsPath,
+        [
+          '[Workspace Header]',
+          'Version = 2000',
+          'Number of Projects = 2',
+          'Active Project = 2',
+          'Project 0001 = "LibA.prj"',
+          'Project 0002 = "AppMain.prj"',
+          '',
+          '[Build Dependencies 0001]',
+          'Number of Dependencies = 0',
+          '',
+          '[Build Dependencies 0002]',
+          'Number of Dependencies = 1',
+          'Dependency 0001 = 1',
+          ''
+        ].join('\n'),
+        'utf8'
+      );
+
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 1), []);
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 2), [1]);
+
+      const workspace = parser.parseWorkspace(cwsPath);
+      const fakeWorkspaces = {
+        currentWorkspace: workspace,
+        activeProjectRef: workspace.projects[1]
+      } as any;
+      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, new MockOutputChannel('CVI') as any);
+      const order = settingsSvc.getBuildOrder(workspace.projects[1]);
+      assert.deepStrictEqual(order.map((p) => p.name), ['LibA', 'AppMain']);
+
+      // Save dependencies natively back into .cws (clear then set AppMain -> LibA)
+      const currentSettings = settingsSvc.getSettings(workspace.projects[1], 'debug');
+      settingsSvc.setSettings(workspace.projects[1], { ...currentSettings, dependencies: [] }, 'debug');
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 2), []);
+
+      const libKey = settingsSvc.dependencyKey(workspace.projects[0]);
+      settingsSvc.setSettings(workspace.projects[1], { ...currentSettings, dependencies: [libKey] }, 'debug');
+      assert.deepStrictEqual(parser.getWorkspaceBuildDependencies(cwsPath, 2), [1]);
+
+      const cwsText = fs.readFileSync(cwsPath, 'utf8');
+      assert.ok(cwsText.includes('Number of Dependencies = 1'));
+      assert.ok(cwsText.includes('Dependency 0001 = 1'));
+      assert.strictEqual(
+        fs.existsSync(path.join(tmpDir, '.vscode', 'labwindows-cvi-build.json')),
+        false,
+        'Native CWS dependency storage must not create .vscode/labwindows-cvi-build.json'
+      );
+      assert.strictEqual(
+        getProjectBuildDirectory(appPrj, 'debug'),
+        path.join(tmpDir, '.build.AppMain', 'debug'),
+        'Build output directory must be isolated per project name'
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

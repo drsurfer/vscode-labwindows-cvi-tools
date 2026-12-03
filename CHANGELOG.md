@@ -2,6 +2,23 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.72] - 2026-12-03
+
+### Fixed & Improved
+- **Workspace Trust Gating & Restricted Mode Support (`package.json`, `cviWorkspaceService.ts`, `extension.ts`)**:
+  - Added `"capabilities": { "untrustedWorkspaces": { "supported": "limited" } }` and welcome trust action in `package.json` so the extension remains visible in Restricted Mode rather than unloading/disappearing.
+  - Gated `.cws` loading, `.code-workspace` creation, `.vscode/*` mutations, `cppTools`, and startup prerequisite checks on `vscode.workspace.isTrusted` (deferring initialization cleanly to `onDidGrantWorkspaceTrust` and aborting cleanly when trust is denied).
+  - Implemented folder-first trust handshake when opening an external `.cws`/`.prj` without an existing `.code-workspace` so VS Code obtains Workspace Trust before reading `.cws` or creating `.code-workspace`.
+- **Untitled Workspace Save Prompt & Startup Crash Fixes (`cviCppToolsService.ts`, `cviWorkspaceService.ts`, `extension.ts`, `jcLibEmbedded.ts`)**:
+  - Restricted automatic `updateWorkspaceFolders()` in `ensureConfigurationRootInWorkspace()` strictly to open `.code-workspace` files (`scheme === 'file'`), eliminating spurious "Save workspace as `<folder> .code-workspace`" dialogs on empty windows, plain folders, and untitled workspaces.
+  - Added `switchingWorkspace` + `disposed` lifecycle guards and coalesced `cppTools` sync/folder tasks so `vscode.openFolder` transitions immediately halt outgoing-window settings/UI/IntelliSense mutations.
+- **Multi-Line NI INI `Compiler Defines` (`Line0001`/`Line0002`) (`cviBuildOptionsModel.ts`, `cviToolchainInfo.ts`)**:
+  - Updated `readNativeBuildOptions()` and `writeNativeBuildOptions()` to reconstruct and wrap `Line0001`/`Line0002` values via `reconstructValue()` / `setPossiblyLongStringValue()`, restoring wrapped defines (such as `/DTHOR_DEBUG` in `Thor_RC4.prj`) in builds, IntelliSense, CLI, and Build Options.
+- **Per-Project Isolated Build Directory (`.build.<project_name>`) (`pathUtils.ts`, `cviDiscreteBuildService.ts`, `cleanUtils.ts`, `cviBuildService.ts`, `cviCli.ts`, `cviToolchainInfo.ts`)**:
+  - Stored Ninja/object/resource intermediate files under `.build.<project_name>/<config>` (while cleaning project-specific `.build.<name>` and legacy `.build` without disturbing sibling `.build.<other>` folders when multiple projects share a directory).
+- **Native `.cws` `[Build Dependencies xxxx]` Support (`cviParser.ts`, `cviProjectSettingsService.ts`, `buildSettingsPanel.ts`, `cviWorkspaceService.ts`)**:
+  - Implemented native reading/writing of `[Build Dependencies xxxx]` (`Number of Dependencies` + `Dependency 0001..N`) in `.cws` files, stopped creating `.vscode/labwindows-cvi-build.json`, and placed `debug.showInStatusBar: "never"` directly inside companion `.code-workspace` settings.
+
 ## [0.0.71] - 2026-12-02
 
 ### Added & Improved

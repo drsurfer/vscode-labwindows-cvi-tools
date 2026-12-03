@@ -1876,6 +1876,77 @@ describe('CviNinjaGenerator Unit Tests', () => {
           assert.strictEqual(ccOptions2026.includes('-fno-complex'), false);
           assert.ok(linkOptions2026.includes('-project:'));
         }
+
+        // Verify multi-line Compiler Defines Line0001 / Line0002 reconstruction & build.ninja emission
+        const mlDir = path.join(tempDir, 'multiline_defines');
+        fs.mkdirSync(mlDir, { recursive: true });
+        const mlPrjPath = path.join(mlDir, 'MultiDefines.prj');
+        fs.writeFileSync(
+          mlPrjPath,
+          [
+            '[Project Header]',
+            'Version = 2000',
+            'Target Type = "Executable"',
+            'Number of Files = 1',
+            '[File 0001]',
+            'File Type = "CSource"',
+            'Path Is Rel = True',
+            'Path Rel To = "Project"',
+            'Path Rel Path = "main.c"',
+            'Exclude = False',
+            '[Default Build Config Debug]',
+            'Config Name = "Debug"',
+            'Is 64-Bit = False',
+            'Is Release = False',
+            'Compiler Defines Line0001 = "/DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=_WIN32_WINNT_WIN10 /DTHOR_CONTROLS_REVX /DT"',
+            'Compiler Defines Line0002 = "HOR_DEBUG"'
+          ].join('\n'),
+          'utf8'
+        );
+        fs.writeFileSync(path.join(mlDir, 'main.c'), 'int main(void) { return 0; }\n', 'utf8');
+        const mlOpts = parser.getNativeBuildOptions(mlPrjPath, undefined, 'debug');
+        assert.strictEqual(
+          mlOpts.compilerDefines,
+          '/DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=_WIN32_WINNT_WIN10 /DTHOR_CONTROLS_REVX /DTHOR_DEBUG'
+        );
+        const mlGenOut = path.join(tempDir, 'ml_ninja_out');
+        const mlRes = generator.generate({
+          projectRef: { index: 1, name: 'MultiDefines', relativePath: 'MultiDefines.prj', absolutePath: mlPrjPath, exists: true },
+          project: parser.parseProject(mlPrjPath),
+          installation: {
+            root: path.join(tempDir, 'CVI2026'),
+            label: 'CVI2026',
+            version: '2026',
+            clangExe: 'clang.exe',
+            cvilinkExe: 'cvilink.exe',
+            rcExe: 'rc.exe',
+            source: 'scan'
+          },
+          buildMode: 'debug',
+          effectiveConfig: { mode: 'debug', displayLabel: 'Debug', is64Bit: false, isRelease: false },
+          outputDir: mlGenOut,
+          finalTargetPath: path.join(mlDir, 'MultiDefines.exe'),
+          buildOptions: mlOpts
+        });
+        const mlNinja = fs.readFileSync(mlRes.ninjaFile, 'utf8');
+        assert.ok(mlNinja.includes('-DWIN32_LEAN_AND_MEAN="1"'), 'Must emit reconstructed first define');
+        assert.ok(mlNinja.includes('-D_WIN32_WINNT="_WIN32_WINNT_WIN10"'), 'Must emit reconstructed value define');
+        assert.ok(mlNinja.includes('-DTHOR_CONTROLS_REVX="1"'), 'Must emit define before wrap split');
+        assert.ok(mlNinja.includes('-DTHOR_DEBUG="1"'), 'Must emit split /DT + HOR_DEBUG define');
+
+        // Also roundtrip long defines (>80 chars) via setNativeBuildOptions
+        parser.setNativeBuildOptions(mlPrjPath, undefined, 'debug', mlOpts);
+        const mlSavedText = fs.readFileSync(mlPrjPath, 'utf8');
+        assert.ok(mlSavedText.includes('Compiler Defines Line0001 = '), 'Long Compiler Defines must persist via Line0001');
+        assert.ok(mlSavedText.includes('Compiler Defines Line0002 = '), 'Long Compiler Defines must persist via Line0002');
+        assert.strictEqual(parser.getNativeBuildOptions(mlPrjPath, undefined, 'debug').compilerDefines, mlOpts.compilerDefines);
+
+        const thorPrjPath = 'd:\\Megaris\\dev_CVI\\Thor\\src_2023\\Thor_RC4.prj';
+        if (fs.existsSync(thorPrjPath)) {
+          const thorDebugOpts = parser.getNativeBuildOptions(thorPrjPath, undefined, 'debug');
+          assert.ok(thorDebugOpts.compilerDefines.includes('/DTHOR_DEBUG'), 'Thor_RC4.prj Debug must reconstruct /DTHOR_DEBUG');
+          assert.ok(thorDebugOpts.compilerDefines.includes('/DTHOR_CONTROLS_REVX'), 'Thor_RC4.prj Debug must reconstruct /DTHOR_CONTROLS_REVX');
+        }
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }

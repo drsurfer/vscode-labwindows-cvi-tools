@@ -13,6 +13,7 @@ import {
   scanCviInstallations
 } from '../utils/cviInstallationDiscovery';
 import { buildSanitizedToolchainInfo } from '../utils/cviToolchainInfo';
+import { getProjectBuildDirectory } from '../utils/pathUtils';
 
 export interface CviCliArgs {
   command: 'toolchain' | 'compile' | 'build' | 'help';
@@ -294,7 +295,7 @@ export async function runCviCli(argv: string[], cwd = process.cwd()): Promise<nu
   const project = parser.parseProject(projectPath);
   const prjDir = path.dirname(projectPath);
   const safeCfg = (cfg.isCustom ? cfg.customConfig : cfg.mode).replace(/[^a-zA-Z0-9_\-]/g, '_');
-  const outputDir = path.join(prjDir, '.build', safeCfg);
+  const outputDir = getProjectBuildDirectory(projectPath, safeCfg);
   const normTarget = parser.getTargetPath(projectPath, cfg.label) || path.join(prjDir, `${project.name}.exe`);
 
   if (!ninjaExe) {

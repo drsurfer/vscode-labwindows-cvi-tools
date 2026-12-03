@@ -54,6 +54,22 @@ describe('CleanUtils and Extended Clean via cvi-clean.json', () => {
     assert.strictEqual(fs.existsSync(projectBuild), false);
   });
 
+  test('cleans isolated .build.<project_name> directory without touching sibling project build directories', () => {
+    const sharedDir = path.join(tempDir, 'shared');
+    const projA = path.join(sharedDir, 'ProjA.prj');
+    const buildA = path.join(sharedDir, '.build.ProjA', 'debug');
+    const buildB = path.join(sharedDir, '.build.ProjB', 'debug');
+    fs.mkdirSync(buildA, { recursive: true });
+    fs.mkdirSync(buildB, { recursive: true });
+    fs.writeFileSync(path.join(buildA, 'a.obj'), 'a');
+    fs.writeFileSync(path.join(buildB, 'b.obj'), 'b');
+
+    const removed = executeExtendedClean(sharedDir, sharedDir, undefined, projA);
+    assert.strictEqual(removed, 1);
+    assert.strictEqual(fs.existsSync(path.join(sharedDir, '.build.ProjA')), false, '.build.ProjA must be removed');
+    assert.strictEqual(fs.existsSync(buildB), true, 'Sibling .build.ProjB in the same folder must be preserved');
+  });
+
   test('cleans paths configured in .vscode/cvi-clean.json', () => {
     const projectDir = path.join(tempDir, 'myproject');
     const projectBuild = path.join(projectDir, '.build');

@@ -19319,6 +19319,8 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
 }
 
 export function activate(context: vscode.ExtensionContext, waitForPackSeed?: Promise<void>): void {
+  let disposed = false;
+  context.subscriptions.push({ dispose: () => { disposed = true; } });
   ensureCustomTreeIcons(context);
   let currentData: ExtensionData = { db: { environments: [] }, packs: [] };
   let searchEntries: ReturnType<typeof flattenFunctions> = [];
@@ -19334,7 +19336,7 @@ export function activate(context: vscode.ExtensionContext, waitForPackSeed?: Pro
 
   let treeView: vscode.TreeView<CviItem>;
   const ensureLoaded = async (fireTreeRefresh = true): Promise<void> => {
-    if (hasLoadedData) {
+    if (hasLoadedData || disposed) {
       return;
     }
     if (!loadDataPromise) {
@@ -19342,11 +19344,16 @@ export function activate(context: vscode.ExtensionContext, waitForPackSeed?: Pro
         if (waitForPackSeed) {
           await waitForPackSeed;
         }
+        if (disposed) {
+          return;
+        }
         currentData = loadExtensionData(context);
         searchEntries = flattenFunctions(currentData.db);
         hasLoadedData = true;
-        treeProvider.setDatabase(currentData.db, fireTreeRefresh);
-        updateViewMessage(treeView, treeProvider);
+        if (!disposed) {
+          treeProvider.setDatabase(currentData.db, fireTreeRefresh);
+          updateViewMessage(treeView, treeProvider);
+        }
       })().finally(() => {
         loadDataPromise = undefined;
       });
@@ -19358,13 +19365,15 @@ export function activate(context: vscode.ExtensionContext, waitForPackSeed?: Pro
   treeView = vscode.window.createTreeView('labwindowsCvi.libraryExplorer', { treeDataProvider: treeProvider, showCollapseAll: true });
 
   context.subscriptions.push(treeView.onDidChangeVisibility((event) => {
-    if (event.visible) {
+    if (event.visible && !disposed) {
       void ensureLoaded(true);
     }
   }));
 
   const warmupTimer = setTimeout(() => {
-    void ensureLoaded(true);
+    if (!disposed) {
+      void ensureLoaded(true);
+    }
   }, 1500);
   context.subscriptions.push({ dispose: () => clearTimeout(warmupTimer) });
 

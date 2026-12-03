@@ -38,6 +38,8 @@ import { CviTaskProvider } from './services/cviTaskProvider';
 import { registerCviLanguageModelTools } from './services/cviLanguageModelTools';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  let disposed = false;
+  context.subscriptions.push({ dispose: () => { disposed = true; } });
   const output = vscode.window.createOutputChannel('LabWindows/CVI');
   const buildTraceOutput = vscode.window.createOutputChannel('LabWindows/CVI Build Trace');
   const buildDiagnostics = vscode.languages.createDiagnosticCollection('labwindowsCviBuild');
@@ -139,41 +141,46 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const threadTreeView = vscode.window.createTreeView('labwindowsCvi.processThreads', { treeDataProvider: threadTreeProvider, showCollapseAll: true });
   threadTracker.setVisibilityCheck(() => threadTreeView.visible);
 
-  // Hide native "Select and Start Debug Configuration" from status bar
-  const debugSettings = vscode.workspace.getConfiguration('debug');
-  if (debugSettings.get<string>('showInStatusBar') !== 'never') {
-    void debugSettings.update('showInStatusBar', 'never', vscode.ConfigurationTarget.Workspace);
-  }
+  const applyTrustedWorkspaceUiSettings = (): void => {
+    if (disposed || !vscode.workspace.isTrusted || workspaces.isSwitchingWorkspace || !vscode.workspace.workspaceFolders?.length) {
+      return;
+    }
+    // Hide native "Select and Start Debug Configuration" from status bar (already mirrored in .code-workspace too)
+    const debugSettings = vscode.workspace.getConfiguration('debug');
+    if (debugSettings.get<string>('showInStatusBar') !== 'never') {
+      void debugSettings.update('showInStatusBar', 'never', vscode.ConfigurationTarget.Workspace);
+    }
 
-  // Clean up any lingering orange status bar overrides left in workspace settings
-  const workbenchConfig = vscode.workspace.getConfiguration('workbench');
-  const colorCustomizations = workbenchConfig.get<Record<string, string>>('colorCustomizations');
-  if (colorCustomizations) {
-    const cleaned = { ...colorCustomizations };
-    let changed = false;
-    if (cleaned['statusBar.background'] === '#cc6633') {
-      delete cleaned['statusBar.background'];
-      changed = true;
-    }
-    if (cleaned['statusBar.foreground'] === '#ffffff') {
-      delete cleaned['statusBar.foreground'];
-      changed = true;
-    }
-    if (!vscode.debug.activeDebugSession) {
-      if (cleaned['statusBar.debuggingBackground'] === '#cc6633') {
-        delete cleaned['statusBar.debuggingBackground'];
+    // Clean up any lingering orange status bar overrides left in workspace settings
+    const workbenchConfig = vscode.workspace.getConfiguration('workbench');
+    const colorCustomizations = workbenchConfig.get<Record<string, string>>('colorCustomizations');
+    if (colorCustomizations) {
+      const cleaned = { ...colorCustomizations };
+      let changed = false;
+      if (cleaned['statusBar.background'] === '#cc6633') {
+        delete cleaned['statusBar.background'];
         changed = true;
       }
-      if (cleaned['statusBar.debuggingForeground'] === '#ffffff') {
-        delete cleaned['statusBar.debuggingForeground'];
+      if (cleaned['statusBar.foreground'] === '#ffffff') {
+        delete cleaned['statusBar.foreground'];
         changed = true;
       }
+      if (!vscode.debug.activeDebugSession) {
+        if (cleaned['statusBar.debuggingBackground'] === '#cc6633') {
+          delete cleaned['statusBar.debuggingBackground'];
+          changed = true;
+        }
+        if (cleaned['statusBar.debuggingForeground'] === '#ffffff') {
+          delete cleaned['statusBar.debuggingForeground'];
+          changed = true;
+        }
+      }
+      if (changed) {
+        const updated = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+        void workbenchConfig.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
+      }
     }
-    if (changed) {
-      const updated = Object.keys(cleaned).length > 0 ? cleaned : undefined;
-      void workbenchConfig.update('colorCustomizations', updated, vscode.ConfigurationTarget.Workspace);
-    }
-  }
+  };
 
   // Apply orange (#cc6633) statusBar.debuggingBackground during active CVI debug sessions
   // without ever touching statusBar.background (which stays at the theme's default outside debugging).
@@ -371,12 +378,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
     workspaces.onDidChange(() => {
+      if (disposed || !vscode.workspace.isTrusted || workspaces.isSwitchingWorkspace) {
+        return;
+      }
       symbols.invalidateProjectCache();
       fileSymbolsProvider.refresh();
       updateStatusBar();
       focusWorkspaceUiIfChanged();
       void cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace).finally(() => {
-        cppTools.requestSync(workspaces.currentWorkspace);
+        if (!disposed && vscode.workspace.isTrusted && !workspaces.isSwitchingWorkspace) {
+          cppTools.requestSync(workspaces.currentWorkspace);
+        }
       });
     }),
     builds.onDidChangeBuilding(() => {
@@ -797,7 +809,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const packSeedPromise = new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
       try {
-        ensureBundledCviLibraryPack(context, output);
+        if (!disposed) {
+          ensureBundledCviLibraryPack(context, output);
+        }
       } finally {
         resolve();
       }
@@ -808,6 +822,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   let lastFocusedWorkspacePath: string | undefined;
   const focusWorkspaceUiIfChanged = (): void => {
+    if (disposed || workspaces.isSwitchingWorkspace) {
+      return;
+    }
     const wsPath = workspaces.currentWorkspace?.path?.toLowerCase();
     if (!wsPath || wsPath === lastFocusedWorkspacePath) {
       return;
@@ -817,36 +834,74 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     output.show(true);
   };
 
-  await workspaces.restoreOrAutoLoad();
-  focusWorkspaceUiIfChanged();
-  void (async () => {
-    const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace);
-    await cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace);
-    await cppTools.sync(workspaces.currentWorkspace);
-    if (repairedProvider) {
-      void vscode.window.showWarningMessage(
-        'LabWindows/CVI removed an obsolete C/C++ configuration provider reference that could disable normal completion outside CVI projects. Reload VS Code, then run C/C++: Reset IntelliSense Database once.',
-        'Reload Window'
-      ).then((action) => action === 'Reload Window' ? vscode.commands.executeCommand('workbench.action.reloadWindow') : undefined);
+  let trustedStartupStarted = false;
+  const runTrustedStartupInitialization = async (): Promise<void> => {
+    if (trustedStartupStarted || disposed || !vscode.workspace.isTrusted || workspaces.isSwitchingWorkspace) {
+      return;
     }
-  })();
+    trustedStartupStarted = true;
+    applyTrustedWorkspaceUiSettings();
+    await workspaces.restoreOrAutoLoad();
+    if (disposed || workspaces.isSwitchingWorkspace || !vscode.workspace.isTrusted) {
+      return;
+    }
+    focusWorkspaceUiIfChanged();
+    updateStatusBar();
+
+    void (async () => {
+      if (disposed || workspaces.isSwitchingWorkspace || !vscode.workspace.isTrusted) {
+        return;
+      }
+      const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace);
+      if (disposed || workspaces.isSwitchingWorkspace || !vscode.workspace.isTrusted) {
+        return;
+      }
+      await cppTools.ensureConfigurationRootInWorkspace(workspaces.currentWorkspace);
+      await cppTools.sync(workspaces.currentWorkspace);
+      if (repairedProvider && !disposed) {
+        void vscode.window.showWarningMessage(
+          'LabWindows/CVI removed an obsolete C/C++ configuration provider reference that could disable normal completion outside CVI projects. Reload VS Code, then run C/C++: Reset IntelliSense Database once.',
+          'Reload Window'
+        ).then((action) => action === 'Reload Window' ? vscode.commands.executeCommand('workbench.action.reloadWindow') : undefined);
+      }
+    })();
+
+    const checkPrereqsOnStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('checkPrerequisitesOnStartup', true);
+    if (checkPrereqsOnStartup) {
+      const prereqTimer = setTimeout(() => {
+        if (!disposed && !workspaces.isSwitchingWorkspace && vscode.workspace.isTrusted) {
+          void prerequisites.checkOnStartup();
+        }
+      }, 800);
+      context.subscriptions.push({ dispose: () => clearTimeout(prereqTimer) });
+    }
+  };
+
+  void vscode.commands.executeCommand('setContext', 'labwindowsCvi.workspaceTrusted', vscode.workspace.isTrusted);
+  if (typeof vscode.workspace.onDidGrantWorkspaceTrust === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidGrantWorkspaceTrust(() => {
+        void vscode.commands.executeCommand('setContext', 'labwindowsCvi.workspaceTrusted', true);
+        void runTrustedStartupInitialization();
+      })
+    );
+  }
+
+  if (vscode.workspace.isTrusted) {
+    await runTrustedStartupInitialization();
+  } else {
+    buildTraceOutput.appendLine('[CVI] Workspace is in Restricted Mode; waiting for Workspace Trust before loading any CVI workspace.');
+  }
+
   const activeEditor = vscode.window.activeTextEditor;
   if (activeEditor?.document.uri.scheme === 'file' && isSourceOrHeader(activeEditor.document.uri.fsPath)) {
     fileSymbolsProvider.setSelectedFile(activeEditor.document.uri.fsPath);
   }
   updateStatusBar();
 
-  const checkPrereqsOnStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('checkPrerequisitesOnStartup', true);
-  if (checkPrereqsOnStartup) {
-    const prereqTimer = setTimeout(() => {
-      void prerequisites.checkOnStartup();
-    }, 800);
-    context.subscriptions.push({ dispose: () => clearTimeout(prereqTimer) });
-  }
-
   const isWorkspaceOpen = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
   const showOnStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showHomeOnStartup', true);
-  if (showOnStartup && !isWorkspaceOpen) {
+  if (!disposed && !workspaces.isSwitchingWorkspace && showOnStartup && !isWorkspaceOpen && !workspaces.currentWorkspace) {
     home.showOnStartup();
   }
 }

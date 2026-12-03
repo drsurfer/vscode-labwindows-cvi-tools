@@ -9,6 +9,7 @@ import { formatConfigurationLabel, formatCviDiagnosticConcise } from '../../serv
 import { CviDebugConfigurationProvider } from '../../providers/cviDebugConfigurationProvider';
 import { CviResourceTrackerService } from '../../services/cviResourceTrackerService';
 import { CviCppToolsService } from '../../services/cviCppToolsService';
+import { CviWorkspaceService } from '../../services/cviWorkspaceService';
 import { CviParser } from '../../model/cviParser';
 
 describe('CVI Build Logging & Debug Provider Unit Tests', () => {
@@ -267,6 +268,173 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         mockVscode.workspace.getConfiguration = origGetConfiguration;
         (mockVscode.workspace as any).getWorkspaceFolder = origGetWorkspaceFolder;
         svc.dispose();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    test('ensureConfigurationRootInWorkspace never calls updateWorkspaceFolders on empty, plain-folder, or untitled workspaces', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-no-untitled-ws-'));
+      const cwsPath = path.join(tmpDir, 'App.cws');
+      const prjPath = path.join(tmpDir, 'App.prj');
+      fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\n', 'utf8');
+      fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2000\n', 'utf8');
+
+      const workspace: any = {
+        path: cwsPath,
+        name: 'App',
+        activeProjectIndex: 1,
+        projects: [{ index: 1, name: 'App', relativePath: 'App.prj', absolutePath: prjPath, exists: true }]
+      };
+
+      const origGetFolder = (mockVscode.workspace as any).getWorkspaceFolder;
+      const origUpdateFolders = (mockVscode.workspace as any).updateWorkspaceFolders;
+      const origWorkspaceFile = (mockVscode.workspace as any).workspaceFile;
+      const origWorkspaceFolders = (mockVscode.workspace as any).workspaceFolders;
+      const origIsTrusted = (mockVscode.workspace as any).isTrusted;
+
+      let updateCalls = 0;
+      (mockVscode.workspace as any).getWorkspaceFolder = () => undefined;
+      (mockVscode.workspace as any).updateWorkspaceFolders = () => {
+        updateCalls++;
+        return true;
+      };
+
+      const out = { appendLine: () => {} } as any;
+      const svc = new CviCppToolsService({} as any, new CviParser(), out, out);
+
+      try {
+        (mockVscode.workspace as any).isTrusted = true;
+
+        // 1. Empty window (workspaceFolders = [], workspaceFile = undefined) -> must NOT mutate
+        (mockVscode.workspace as any).workspaceFolders = [];
+        (mockVscode.workspace as any).workspaceFile = undefined;
+        assert.strictEqual(await svc.ensureConfigurationRootInWorkspace(workspace), false);
+        assert.strictEqual(updateCalls, 0);
+
+        // 2. Plain folder (!workspaceFile) -> must NOT mutate
+        (mockVscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'C:\\OtherFolder' } }];
+        (mockVscode.workspace as any).workspaceFile = undefined;
+        assert.strictEqual(await svc.ensureConfigurationRootInWorkspace(workspace), false);
+        assert.strictEqual(updateCalls, 0);
+
+        // 3. Untitled workspace (scheme === 'untitled') -> must NOT mutate
+        (mockVscode.workspace as any).workspaceFile = { scheme: 'untitled', fsPath: 'untitled:1' };
+        assert.strictEqual(await svc.ensureConfigurationRootInWorkspace(workspace), false);
+        assert.strictEqual(updateCalls, 0);
+
+        // 4. Saved .code-workspace (scheme === 'file') -> allowed
+        (mockVscode.workspace as any).workspaceFile = { scheme: 'file', fsPath: path.join(tmpDir, 'Suite.code-workspace') };
+        assert.strictEqual(await svc.ensureConfigurationRootInWorkspace(workspace), true);
+        assert.strictEqual(updateCalls, 1);
+      } finally {
+        (mockVscode.workspace as any).getWorkspaceFolder = origGetFolder;
+        (mockVscode.workspace as any).updateWorkspaceFolders = origUpdateFolders;
+        (mockVscode.workspace as any).workspaceFile = origWorkspaceFile;
+        (mockVscode.workspace as any).workspaceFolders = origWorkspaceFolders;
+        (mockVscode.workspace as any).isTrusted = origIsTrusted;
+        svc.dispose();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    test('CviWorkspaceService gates on Workspace Trust before loading .cws or creating .code-workspace and switches cleanly', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-trust-gate-'));
+      const cwsPath = path.join(tmpDir, 'Sample.cws');
+      const prjPath = path.join(tmpDir, 'Sample.prj');
+      const codeWsPath = path.join(tmpDir, 'Sample.code-workspace');
+      fs.writeFileSync(prjPath, '[Project Header]\nVersion = 2000\nTarget Type = "Executable"\n', 'utf8');
+      fs.writeFileSync(
+        cwsPath,
+        '[Workspace Header]\nVersion = 2000\nNumber of Projects = 1\nActive Project = 1\nProject 0001 = "Sample.prj"\n',
+        'utf8'
+      );
+
+      const origIsTrusted = (mockVscode.workspace as any).isTrusted;
+      const origWorkspaceFile = (mockVscode.workspace as any).workspaceFile;
+      const origWorkspaceFolders = (mockVscode.workspace as any).workspaceFolders;
+      const origGetFolder = (mockVscode.workspace as any).getWorkspaceFolder;
+      const origExecuteCommand = mockVscode.commands.executeCommand;
+      const origShowWarn = mockVscode.window.showWarningMessage;
+
+      const globalMap = new Map<string, unknown>();
+      const wsMap = new Map<string, unknown>();
+      const fakeCtx: any = {
+        globalState: {
+          get: (k: string, d?: any) => (globalMap.has(k) ? globalMap.get(k) : d),
+          update: async (k: string, v: any) => {
+            if (v === undefined) globalMap.delete(k);
+            else globalMap.set(k, v);
+          }
+        },
+        workspaceState: {
+          get: (k: string, d?: any) => (wsMap.has(k) ? wsMap.get(k) : d),
+          update: async (k: string, v: any) => {
+            if (v === undefined) wsMap.delete(k);
+            else wsMap.set(k, v);
+          }
+        }
+      };
+
+      const openedTargets: string[] = [];
+      (mockVscode.commands as any).executeCommand = async (cmd: string, arg?: any) => {
+        if (cmd === 'vscode.openFolder' && arg?.fsPath) {
+          openedTargets.push(arg.fsPath);
+        }
+        return undefined;
+      };
+      (mockVscode.window as any).showWarningMessage = async () => undefined;
+
+      const out = { appendLine: () => {} } as any;
+      const svc = new CviWorkspaceService(fakeCtx, new CviParser(), {} as any, {} as any, out);
+
+      try {
+        // 1. Untrusted folder: autoLoad / restoreOrAutoLoad / openProjectOrWorkspace must abort cleanly
+        (mockVscode.workspace as any).isTrusted = false;
+        (mockVscode.workspace as any).workspaceFolders = [{ uri: { fsPath: tmpDir } }];
+        (mockVscode.workspace as any).workspaceFile = undefined;
+        (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: tmpDir } });
+
+        await svc.restoreOrAutoLoad();
+        assert.strictEqual(svc.currentWorkspace, undefined, 'Must not load .cws while untrusted');
+        assert.strictEqual(fs.existsSync(codeWsPath), false, 'Must not create .code-workspace while untrusted');
+
+        await svc.openProjectOrWorkspace(cwsPath);
+        assert.strictEqual(svc.currentWorkspace, undefined, 'Declined trust must abort opening .cws');
+        assert.strictEqual(fs.existsSync(codeWsPath), false, 'Declined trust must not create .code-workspace');
+
+        // 2. Opening external .cws from empty window without .code-workspace must open parent folder first
+        (mockVscode.workspace as any).isTrusted = true;
+        (mockVscode.workspace as any).workspaceFolders = [];
+        (mockVscode.workspace as any).getWorkspaceFolder = () => undefined;
+        await svc.openProjectOrWorkspace(cwsPath);
+        assert.strictEqual(openedTargets.length, 1);
+        assert.strictEqual(path.normalize(openedTargets[0]), path.normalize(tmpDir));
+        assert.strictEqual(fs.existsSync(codeWsPath), false, 'Must open folder for Trust before creating .code-workspace');
+        assert.ok(globalMap.has('labwindowsCvi.pendingTrustOpen'), 'Must queue pending CWS open until folder window loads');
+
+        // 3. Trusted folder window (new extension host / service instance) consumes pendingTrustOpen,
+        //    creates .code-workspace, and triggers openFolder switch cleanly without outgoing mutations
+        (mockVscode.workspace as any).workspaceFolders = [{ uri: { fsPath: tmpDir } }];
+        (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: tmpDir } });
+        const svc2 = new CviWorkspaceService(fakeCtx, new CviParser(), {} as any, {} as any, out);
+        let changeEvents = 0;
+        svc2.onDidChange(() => {
+          changeEvents++;
+        });
+        await svc2.restoreOrAutoLoad();
+        assert.strictEqual(svc2.isSwitchingWorkspace, true, 'Switching from plain folder to .code-workspace must mark switchingWorkspace');
+        assert.strictEqual(fs.existsSync(codeWsPath), true, 'Trusted folder must generate .code-workspace');
+        assert.strictEqual(path.normalize(openedTargets[1]), path.normalize(codeWsPath));
+        assert.strictEqual(changeEvents, 0, 'Must skip firing outgoing-window change events once reload switch started');
+        svc2.dispose();
+      } finally {
+        svc.dispose();
+        (mockVscode.workspace as any).isTrusted = origIsTrusted;
+        (mockVscode.workspace as any).workspaceFile = origWorkspaceFile;
+        (mockVscode.workspace as any).workspaceFolders = origWorkspaceFolders;
+        (mockVscode.workspace as any).getWorkspaceFolder = origGetFolder;
+        mockVscode.commands.executeCommand = origExecuteCommand;
+        mockVscode.window.showWarningMessage = origShowWarn;
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });

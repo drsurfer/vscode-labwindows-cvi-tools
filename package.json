@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI workspaces and projects directly from Visual Studio Code.",
-  "version": "0.0.71",
+  "version": "0.0.72",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -96,6 +96,12 @@
     "viewsWelcome": [
       {
         "view": "labwindowsCvi.workspaceExplorer",
+        "when": "!workspaceTrusted",
+        "contents": "Restricted Mode is active. Trust this folder before opening a LabWindows/CVI workspace or creating a .code-workspace file.\n[Trust Folder](command:workbench.trust.manage)"
+      },
+      {
+        "view": "labwindowsCvi.workspaceExplorer",
+        "when": "workspaceTrusted",
         "contents": "No LabWindows/CVI workspace is currently loaded.\n[Open a workspace](command:labwindowsCvi.openWorkspace)\n[Create a workspace and project](command:labwindowsCvi.createWorkspaceProject)"
       }
     ],
@@ -2461,5 +2467,11 @@
   "bugs": {
     "url": "https://github.com/drsurfer/vscode-labwindows-cvi-tools/issues"
   },
-  "homepage": "https://github.com/drsurfer/vscode-labwindows-cvi-tools#readme"
+  "homepage": "https://github.com/drsurfer/vscode-labwindows-cvi-tools#readme",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Opening, editing, building, and debugging LabWindows/CVI workspaces require trusting the workspace folder before loading .cws files or creating .code-workspace."
+    }
+  }
 }

@@ -83,6 +83,8 @@ export class CviCppToolsService implements vscode.Disposable {
   private cppToolsApi: CppToolsApiLike | undefined;
   private providerRegistered = false;
   private cachedProviderPaths: { key: string; value: ProviderPaths } | undefined;
+  private ensureRootInFlight: Promise<boolean> | undefined;
+  private syncInFlight: Promise<string | undefined> | undefined;
 
   private readonly provider: CustomConfigurationProviderLike = {
     name: 'LabWindows/CVI Project Manager',
@@ -132,6 +134,22 @@ export class CviCppToolsService implements vscode.Disposable {
   }
 
   async sync(workspace: CviWorkspace | undefined, notify = false): Promise<string | undefined> {
+    if (!vscode.workspace.isTrusted) {
+      return undefined;
+    }
+    if (this.syncInFlight) {
+      await this.syncInFlight.catch(() => undefined);
+    }
+    const run = (async () => this.performSync(workspace, notify))().finally(() => {
+      if (this.syncInFlight === run) {
+        this.syncInFlight = undefined;
+      }
+    });
+    this.syncInFlight = run;
+    return await run;
+  }
+
+  private async performSync(workspace: CviWorkspace | undefined, notify = false): Promise<string | undefined> {
     this.setCurrentWorkspace(workspace);
     if (!workspace) {
       if (notify) {
@@ -208,43 +226,68 @@ export class CviCppToolsService implements vscode.Disposable {
   }
 
   async ensureConfigurationRootInWorkspace(workspace: CviWorkspace | undefined = this.currentWorkspace, notify = false): Promise<boolean> {
-    if (!workspace) {
-      return false;
+    if (this.ensureRootInFlight) {
+      return await this.ensureRootInFlight;
     }
-    const enabled = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoAddCviFolderToWorkspace', true);
-    if (!enabled) {
-      return false;
-    }
-
-    const root = this.findConfigurationRoot(workspace.path, false);
-    const rootUri = vscode.Uri.file(root);
-    const owningFolder = vscode.workspace.getWorkspaceFolder(rootUri);
-    if (owningFolder) {
-      return false;
-    }
-
-    const currentFolders = vscode.workspace.workspaceFolders ?? [];
-    if (!vscode.workspace.workspaceFile && currentFolders.length > 0) {
-      this.traceOutput.appendLine(`[CVI] Skipping automatic multi-root folder mutation for ${root} to keep single-folder mode clean (use .code-workspace for multi-folder layouts).`);
-      return false;
-    }
-    const added = vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, { uri: rootUri, name: path.basename(root) });
-    if (!added) {
-      this.traceOutput.appendLine(`[CVI] VS Code could not add ${root} to the standard Explorer automatically.`);
-      if (notify) {
-        vscode.window.showWarningMessage(`VS Code could not add ${root} to the current workspace automatically. Open this directory manually.`);
+    const run = (async (): Promise<boolean> => {
+      if (!workspace || !vscode.workspace.isTrusted) {
+        return false;
       }
-      return false;
-    }
+      const enabled = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoAddCviFolderToWorkspace', true);
+      if (!enabled) {
+        return false;
+      }
 
-    this.traceOutput.appendLine(`[CVI] Added the CVI folder to the standard VS Code Explorer: ${root}`);
-    if (notify) {
-      vscode.window.showInformationMessage(`Added ${root} to the standard VS Code Explorer.`);
-    }
-    return true;
+      const root = this.findConfigurationRoot(workspace.path, false);
+      const rootUri = vscode.Uri.file(root);
+      const owningFolder = vscode.workspace.getWorkspaceFolder(rootUri);
+      if (owningFolder) {
+        return false;
+      }
+
+      // Never mutate folders automatically unless a saved .code-workspace file is active;
+      // calling updateWorkspaceFolders on an empty window, plain folder, or untitled workspace
+      // converts the window into an Untitled Workspace and triggers "Save workspace" prompts.
+      if (vscode.workspace.workspaceFile?.scheme !== 'file') {
+        this.traceOutput.appendLine(`[CVI] Skipping automatic multi-root folder mutation for ${root} (requires a saved .code-workspace file).`);
+        return false;
+      }
+
+      const currentFolders = vscode.workspace.workspaceFolders ?? [];
+      const added = vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, { uri: rootUri, name: path.basename(root) });
+      if (!added) {
+        this.traceOutput.appendLine(`[CVI] VS Code could not add ${root} to the standard Explorer automatically.`);
+        if (notify) {
+          vscode.window.showWarningMessage(`VS Code could not add ${root} to the current workspace automatically. Open this directory manually.`);
+        }
+        return false;
+      }
+
+      this.traceOutput.appendLine(`[CVI] Added the CVI folder to the standard VS Code Explorer: ${root}`);
+      if (notify) {
+        vscode.window.showInformationMessage(`Added ${root} to the standard VS Code Explorer.`);
+      }
+      return true;
+    })().finally(() => {
+      if (this.ensureRootInFlight === run) {
+        this.ensureRootInFlight = undefined;
+      }
+    });
+    this.ensureRootInFlight = run;
+    return await run;
   }
 
   async addConfigurationRootToWorkspace(workspace: CviWorkspace | undefined = this.currentWorkspace): Promise<void> {
+    if (!vscode.workspace.isTrusted) {
+      const action = await vscode.window.showWarningMessage(
+        'Trust this workspace before adding CVI folders or generating .vscode/c_cpp_properties.json.',
+        'Trust Workspace'
+      );
+      if (action === 'Trust Workspace') {
+        await vscode.commands.executeCommand('workbench.trust.manage');
+      }
+      return;
+    }
     if (!workspace) {
       vscode.window.showErrorMessage('Open a LabWindows/CVI workspace or project first.');
       return;
@@ -254,6 +297,10 @@ export class CviCppToolsService implements vscode.Disposable {
     const alreadyOpen = !!vscode.workspace.getWorkspaceFolder(rootUri);
     if (!alreadyOpen) {
       const currentFolders = vscode.workspace.workspaceFolders ?? [];
+      if (currentFolders.length === 0) {
+        await vscode.commands.executeCommand('vscode.openFolder', rootUri, false);
+        return;
+      }
       const added = vscode.workspace.updateWorkspaceFolders(currentFolders.length, 0, { uri: rootUri, name: path.basename(root) });
       if (!added) {
         vscode.window.showWarningMessage(`VS Code could not add ${root} to the current workspace automatically. Open this directory manually.`);
@@ -282,6 +329,9 @@ export class CviCppToolsService implements vscode.Disposable {
   }
 
   async autoRepairStaleProviderSelection(workspace: CviWorkspace | undefined = this.currentWorkspace): Promise<boolean> {
+    if (!vscode.workspace.isTrusted) {
+      return false;
+    }
     const clearedScopes: string[] = [];
     const settingName = 'default.configurationProvider';
     const clearIfManaged = async (resource: vscode.Uri | undefined, target: vscode.ConfigurationTarget, value: unknown, scopeLabel: string): Promise<void> => {
