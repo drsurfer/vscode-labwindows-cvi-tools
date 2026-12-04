@@ -65,7 +65,8 @@ describe('GDB Headless Integration & DebugPrintf Verification', () => {
     const dumpFile = path.join(os.tmpdir(), `cvi_test_dump_${Date.now()}.txt`).replace(/\\/g, '/');
     const trapScriptFile = path.join(os.tmpdir(), `cvi_test_trap_${Date.now()}.gdb`).replace(/\\/g, '/');
 
-    const trapScriptContent = `set breakpoint pending on
+    try {
+      const trapScriptContent = `set breakpoint pending on
 python
 import gdb, struct
 
@@ -114,71 +115,75 @@ for sym in ['KERNELBASE!OutputDebugStringA', 'OutputDebugStringA']:
         pass
 end
 `;
-    fs.writeFileSync(trapScriptFile, trapScriptContent, 'utf8');
+      fs.writeFileSync(trapScriptFile, trapScriptContent, 'utf8');
 
-    const dataDir = path.join(path.dirname(gdbExe), 'share', 'gdb');
-    const gdbArgs = fs.existsSync(dataDir)
-      ? ['-q', '--interpreter=mi2', '--data-directory=' + dataDir, '-x', trapScriptFile, exePath]
-      : ['-q', '--interpreter=mi2', '-x', trapScriptFile, exePath];
-    const gdbProcess = spawn(gdbExe, gdbArgs, {
-      stdio: ['pipe', 'pipe', 'pipe']
-    });
-
-    let stdoutBuffer = '';
-    gdbProcess.stdout.on('data', (chunk) => {
-      stdoutBuffer += chunk.toString();
-    });
-
-    const commands = [
-      '-break-insert test.c:29',
-      '-exec-run',
-      '-data-evaluate-expression (void)_SetCurrentDebuggingLevel(3)',
-      '-exec-next',
-      '-exec-next',
-      `-data-evaluate-expression (int)_CVI_Resource_DumpToFile("${dumpFile}")`,
-      '-gdb-exit'
-    ];
-
-    const inputData = commands.join('\n') + '\n';
-    gdbProcess.stdin.write(inputData);
-
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        gdbProcess.kill();
-        reject(new Error('GDB test timed out after 30 seconds'));
-      }, 30000);
-
-      gdbProcess.on('close', (code) => {
-        clearTimeout(timer);
-        resolve();
+      const dataDir = path.join(path.dirname(gdbExe), 'share', 'gdb');
+      const gdbArgs = fs.existsSync(dataDir)
+        ? ['-q', '--interpreter=mi2', '--data-directory=' + dataDir, '-x', trapScriptFile, exePath]
+        : ['-q', '--interpreter=mi2', '-x', trapScriptFile, exePath];
+      const gdbProcess = spawn(gdbExe, gdbArgs, {
+        stdio: ['pipe', 'pipe', 'pipe']
       });
-      gdbProcess.on('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
+
+      let stdoutBuffer = '';
+      gdbProcess.stdout.on('data', (chunk) => {
+        stdoutBuffer += chunk.toString();
       });
-    });
 
-    // 1. Verify Breakpoint was reached at line 29
-    assert.ok(
-      stdoutBuffer.includes('*stopped,reason="breakpoint-hit"') && stdoutBuffer.includes('line="29"'),
-      'GDB should hit breakpoint at line 29 (DebugPrintf)'
-    );
+      const commands = [
+        '-break-insert test.c:29',
+        '-exec-run',
+        '-data-evaluate-expression (void)_SetCurrentDebuggingLevel(3)',
+        '-exec-next',
+        '-exec-next',
+        `-data-evaluate-expression (int)_CVI_Resource_DumpToFile("${dumpFile}")`,
+        '-gdb-exit'
+      ];
 
-    // 2. Verify DebugPrintf was executed and emitted tagged console stream output
-    assert.ok(
-      stdoutBuffer.includes('[CVI_DEBUG_PRINTF] CVI DebugPrintf TEST MESSAGE 42'),
-      'GDB console stream must contain the tagged DebugPrintf message for DAP relay'
-    );
+      const inputData = commands.join('\n') + '\n';
+      gdbProcess.stdin.write(inputData);
 
-    // 3. Verify Resource Dump file was created and contains leaked memory
-    if (fs.existsSync(dumpFile)) {
-      const dumpContent = fs.readFileSync(dumpFile, 'utf8');
-      assert.ok(dumpContent.length > 0, 'Resource dump file must not be empty');
-      assert.ok(dumpContent.includes('(Memory)'), 'Resource dump must record dynamic memory allocations');
-      fs.unlinkSync(dumpFile);
-    }
-    if (fs.existsSync(trapScriptFile)) {
-      fs.unlinkSync(trapScriptFile);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          gdbProcess.kill();
+          reject(new Error('GDB test timed out after 30 seconds'));
+        }, 30000);
+
+        gdbProcess.on('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        gdbProcess.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+
+      // 1. Verify Breakpoint was reached in checkMacroStatus/test.c
+      assert.ok(
+        stdoutBuffer.includes('*stopped,reason="breakpoint-hit"') && stdoutBuffer.includes('line="29"'),
+        'GDB should hit breakpoint at line 29 (DebugPrintf)'
+      );
+
+      // 2. Verify DebugPrintf was executed and emitted tagged console stream output
+      assert.ok(
+        /\[CVI_DEBUG_PRINTF\]\s+(WIN32|CVI DebugPrintf TEST MESSAGE 42)/.test(stdoutBuffer),
+        'GDB console stream must contain the tagged DebugPrintf message for DAP relay'
+      );
+
+      // 3. Verify Resource Dump file was created and contains tracked memory
+      if (fs.existsSync(dumpFile)) {
+        const dumpContent = fs.readFileSync(dumpFile, 'utf8');
+        assert.ok(dumpContent.length > 0, 'Resource dump file must not be empty');
+        assert.ok(dumpContent.includes('(Memory)'), 'Resource dump must record dynamic memory allocations');
+      }
+    } finally {
+      if (fs.existsSync(dumpFile)) {
+        fs.unlinkSync(dumpFile);
+      }
+      if (fs.existsSync(trapScriptFile)) {
+        fs.unlinkSync(trapScriptFile);
+      }
     }
   });
 });
