@@ -268,13 +268,24 @@ export class CviParser {
     });
   }
 
-  getWorkspaceRunOptions(workspacePath: string, projectIndex: number, mode: CviBuildMode = 'debug'): CviRunOptions {
+  /**
+   * Reads per-configuration run/debug options from `.cws` (`[Default Build Config xxxx <mode>]`
+   * for standard modes or `[Custom Build Config xxxx <name>]` for custom configurations),
+   * falling back to legacy shared `.cws` sections only when per-config keys are absent.
+   */
+  getWorkspaceRunOptions(workspacePath: string, projectIndex: number, mode: CviBuildMode | string = 'debug'): CviRunOptions {
     if (path.extname(workspacePath).toLowerCase() !== '.cws') {
       return { arguments: '', workingDirectory: '', environmentOptions: '', externalProcessPath: '' };
     }
     const document = IniDocument.parse(readText(workspacePath));
     const suffix = String(projectIndex).padStart(4, '0');
-    const modeSection = document.getSection(`Default Build Config ${suffix} ${modeSuffix(mode)}`);
+    const cfgSuffix = modeSuffix(mode);
+    const isStandard = cfgSuffix === 'Debug' || cfgSuffix === 'Release' || cfgSuffix === 'Debug64' || cfgSuffix === 'Release64';
+    const expectedSectionName = isStandard
+      ? `Default Build Config ${suffix} ${cfgSuffix}`
+      : `Custom Build Config ${suffix} ${cfgSuffix}`;
+    const modeSection = document.getSection(expectedSectionName)
+      ?? document.sections.find((s) => s.name.toLowerCase() === expectedSectionName.toLowerCase());
     const section = document.getSection(`Command Line Args ${suffix}`);
     const dllSection = document.getSection(`DLL Debugging Support ${suffix}`);
     const value = (key: string): string => reconstructValue(modeSection ?? new IniSection('', []), key)
@@ -288,7 +299,12 @@ export class CviParser {
     };
   }
 
-  setWorkspaceRunOptions(workspacePath: string, projectIndex: number, mode: CviBuildMode, options: CviRunOptions): void {
+  /**
+   * Writes per-configuration run/debug options strictly to that configuration's `.cws` section
+   * (`[Default Build Config xxxx <mode>]` or `[Custom Build Config xxxx <name>]`) without
+   * polluting shared legacy `[Command Line Args]` / `[DLL Debugging Support]` sections.
+   */
+  setWorkspaceRunOptions(workspacePath: string, projectIndex: number, mode: CviBuildMode | string, options: CviRunOptions): void {
     if (path.extname(workspacePath).toLowerCase() !== '.cws') {
       return;
     }
@@ -303,23 +319,17 @@ export class CviParser {
     }
 
     const suffix = workspaceProjectSuffix(projectIndex);
-    const modeSectionName = `Default Build Config ${suffix} ${modeSuffix(mode)}`;
-    const modeSection = document.ensureSection(modeSectionName);
+    const cfgSuffix = modeSuffix(mode);
+    const isStandard = cfgSuffix === 'Debug' || cfgSuffix === 'Release' || cfgSuffix === 'Debug64' || cfgSuffix === 'Release64';
+    const expectedSectionName = isStandard
+      ? `Default Build Config ${suffix} ${cfgSuffix}`
+      : `Custom Build Config ${suffix} ${cfgSuffix}`;
+    const existingSection = document.sections.find((s) => s.name.toLowerCase() === expectedSectionName.toLowerCase());
+    const modeSection = existingSection ?? document.ensureSection(expectedSectionName);
     setPossiblyLongStringValue(modeSection, 'Command Line Args', options.arguments);
     setPossiblyLongStringValue(modeSection, 'Working Directory', options.workingDirectory);
     setPossiblyLongStringValue(modeSection, 'Environment Options', options.environmentOptions);
     setPossiblyLongStringValue(modeSection, 'External Process Path', options.externalProcessPath);
-
-    const legacyArgs = document.getSection(`Command Line Args ${suffix}`);
-    if (legacyArgs) {
-      setPossiblyLongStringValue(legacyArgs, 'Command Line Args', options.arguments);
-      setPossiblyLongStringValue(legacyArgs, 'Working Directory', options.workingDirectory);
-      setPossiblyLongStringValue(legacyArgs, 'Environment Options', options.environmentOptions);
-    }
-    const legacyDll = document.getSection(`DLL Debugging Support ${suffix}`);
-    if (legacyDll) {
-      setPossiblyLongStringValue(legacyDll, 'External Process Path', options.externalProcessPath);
-    }
 
     writeText(workspacePath, document.toString());
   }
@@ -439,7 +449,10 @@ export class CviParser {
     return this.repairWorkspaceCompatibility(workspacePath);
   }
 
-  getProjectBuildActions(projectPath: string, mode: CviBuildMode): { preBuildActions: string[]; customBuildActions: string[]; postBuildActions: string[]; nativeSectionsPresent: boolean } {
+  /**
+   * Reads pre-build, custom-build, and post-build actions for a standard or custom configuration.
+   */
+  getProjectBuildActions(projectPath: string, mode: CviBuildMode | string): { preBuildActions: string[]; customBuildActions: string[]; postBuildActions: string[]; nativeSectionsPresent: boolean } {
     const document = IniDocument.parse(readText(projectPath));
     const modeName = modeSuffix(mode);
     const readActions = (kind: string): { actions: string[]; present: boolean } => {
@@ -471,7 +484,10 @@ export class CviParser {
     };
   }
 
-  setProjectBuildActions(projectPath: string, mode: CviBuildMode, actions: { preBuildActions: string[]; customBuildActions: string[]; postBuildActions: string[] }): void {
+  /**
+   * Writes pre-build, custom-build, and post-build actions for a standard or custom configuration.
+   */
+  setProjectBuildActions(projectPath: string, mode: CviBuildMode | string, actions: { preBuildActions: string[]; customBuildActions: string[]; postBuildActions: string[] }): void {
     const document = IniDocument.parse(readText(projectPath));
     const modeName = modeSuffix(mode);
     const writeActions = (kind: string, values: string[]): void => {

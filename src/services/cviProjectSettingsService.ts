@@ -47,7 +47,11 @@ export class CviProjectSettingsService {
     return root ? path.join(root, '.vscode', 'labwindows-cvi-build.json') : undefined;
   }
 
-  getSettings(projectRef: CviWorkspaceProjectRef, mode: CviBuildMode = this.buildMode): CviProjectBuildSettings {
+  /**
+   * Loads native build actions, workspace dependencies, and run options for the specified
+   * standard or custom configuration scope.
+   */
+  getSettings(projectRef: CviWorkspaceProjectRef, mode: CviBuildMode | string = this.buildMode): CviProjectBuildSettings {
     const workspace = this.workspaces.currentWorkspace;
     const isCws = Boolean(workspace && path.extname(workspace.path).toLowerCase() === '.cws');
     let nativeDeps: string[] | undefined;
@@ -87,7 +91,7 @@ export class CviProjectSettingsService {
   setSettings(
     projectRef: CviWorkspaceProjectRef,
     settings: CviProjectBuildSettings,
-    mode: CviBuildMode = this.buildMode,
+    mode: CviBuildMode | string = this.buildMode,
     options?: { updateActions?: boolean; updateDependencies?: boolean; updateRun?: boolean }
   ): void {
     const normalized = normalizeSettings(settings);
@@ -209,7 +213,7 @@ export class CviProjectSettingsService {
     return result;
   }
 
-  private getCwsRunSettings(projectRef: CviWorkspaceProjectRef, mode: CviBuildMode = this.buildMode): CviRunSettings | undefined {
+  private getCwsRunSettings(projectRef: CviWorkspaceProjectRef, mode: CviBuildMode | string = this.buildMode): CviRunSettings | undefined {
     const workspace = this.workspaces.currentWorkspace;
     if (!workspace || path.extname(workspace.path).toLowerCase() !== '.cws') {
       return undefined;
@@ -217,7 +221,7 @@ export class CviProjectSettingsService {
     return this.parser.getWorkspaceRunOptions(workspace.path, projectRef.index, mode);
   }
 
-  private setCwsRunSettings(projectRef: CviWorkspaceProjectRef, run: CviRunSettings, mode: CviBuildMode = this.buildMode): void {
+  private setCwsRunSettings(projectRef: CviWorkspaceProjectRef, run: CviRunSettings, mode: CviBuildMode | string = this.buildMode): void {
     const workspace = this.workspaces.currentWorkspace;
     if (!workspace || path.extname(workspace.path).toLowerCase() !== '.cws') {
       return;

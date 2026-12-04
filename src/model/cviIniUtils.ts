@@ -149,7 +149,16 @@ export function configSuffix(mode: string): string {
   }
 }
 
-export function getProjectModeSection(document: IniDocument, mode: CviBuildMode | string): IniSection {
+/**
+ * Resolves the `.prj` INI section for a standard (`debug`, `release`, `debug64`, `release64`) or
+ * custom build configuration. Pass `allowFallback = false` on writes so an unrecognized config
+ * fails loudly instead of silently mutating `[Default Build Config Debug]`.
+ */
+export function getProjectModeSection(
+  document: IniDocument,
+  mode: CviBuildMode | string,
+  allowFallback = true
+): IniSection {
   const norm = typeof mode === 'string' && mode.startsWith('custom:') ? mode.slice(7).trim() : String(mode).trim();
   if (norm.toLowerCase() === 'debug' || norm.toLowerCase() === 'release' || norm.toLowerCase() === 'debug64' || norm.toLowerCase() === 'release64') {
     const sectionName = `Default Build Config ${configSuffix(norm)}`;
@@ -167,9 +176,11 @@ export function getProjectModeSection(document: IniDocument, mode: CviBuildMode 
       }
     }
   }
-  const fallback = document.getSection('Default Build Config Debug');
-  if (fallback) {
-    return fallback;
+  if (allowFallback) {
+    const fallback = document.getSection('Default Build Config Debug');
+    if (fallback) {
+      return fallback;
+    }
   }
   throw new Error(`Invalid CVI project: configuration "${mode}" not found.`);
 }
@@ -472,7 +483,10 @@ export function resolveProjectFilePath(projectPath: string, section: IniSection)
   return { absolutePath: path.join(projectDirectory, `unknown-${section.name}`) };
 }
 
-export function modeSuffix(mode: CviBuildMode): string {
+/**
+ * Returns the CVI INI section suffix (`Debug`, `Release`, `Debug64`, `Release64`, or custom name).
+ */
+export function modeSuffix(mode: CviBuildMode | string): string {
   const norm = String(mode).startsWith('custom:') ? String(mode).slice(7).trim() : String(mode).trim();
   switch (norm.toLowerCase()) {
     case 'debug': return 'Debug';

@@ -12,6 +12,8 @@ import {
   configSuffix,
   parseBoolean,
   parseStringList,
+  reconstructValue,
+  setPossiblyLongStringValue,
   writeStringList,
   writeExportFileList,
   setBoolean
@@ -167,6 +169,10 @@ export function expandCviVersionMacros(
   return result;
 }
 
+/**
+ * Parses per-configuration target settings (and shared project header / forced module sections)
+ * from a native CVI `.prj` file, reconstructing multi-line `Line0001` Version Info fields.
+ */
 export function parseNativeTargetSettings(projectPath: string, mode: CviBuildMode | string): CviNativeTargetSettings {
   const document = IniDocument.parse(readText(projectPath));
   const header = document.getSection('Project Header');
@@ -177,7 +183,7 @@ export function parseNativeTargetSettings(projectPath: string, mode: CviBuildMod
   const createExecutable = document.getSection('Create Executable') ?? new IniSection('Create Executable', []);
   const modules = document.getSection('Modules Forced Into Executable');
   const signing = document.getSection('Signing Info') ?? new IniSection('Signing Info', []);
-  const versionValue = (key: string): string => unquote(config.get(`${key} Ex`)) ?? unquote(config.get(key)) ?? '';
+  const versionValue = (key: string): string => reconstructValue(config, `${key} Ex`) ?? reconstructValue(config, key) ?? '';
   const outputKey = `Executable File_${configSuffix(mode)}`;
   const manifestInfoSec = document.getSection('Manifest Info');
   const manifestEmbedRaw = config.get('Manifest Embed') ?? manifestInfoSec?.get('Embed');
@@ -239,13 +245,17 @@ export function parseNativeTargetSettings(projectPath: string, mode: CviBuildMod
   };
 }
 
+/**
+ * Writes per-configuration target settings back to the `.prj` section matching `mode`, using
+ * strict configuration lookup and multi-line wrapping for long Version Info values.
+ */
 export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMode | string, settings: CviNativeTargetSettings): void {
   const document = IniDocument.parse(readText(projectPath));
   const header = document.getSection('Project Header');
   if (!header) {
     throw new Error('Invalid CVI project: missing [Project Header].');
   }
-  const config = getProjectModeSection(document, mode);
+  const config = getProjectModeSection(document, mode, false);
   const createExecutable = document.ensureSection('Create Executable');
   const signing = document.ensureSection('Signing Info');
   setOutputPath(createExecutable, mode, projectPath, settings.outputPath);
@@ -328,18 +338,18 @@ export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMod
     config.set('Numeric File Version', quote(settings.versionInfo.numericFileVersion));
     config.set('Numeric Prod Version', quote(settings.versionInfo.numericProductVersion));
     versionPairs.forEach(([key, value]) => {
-      const existingEx = unquote(config.get(`${key} Ex`));
+      const existingEx = reconstructValue(config, `${key} Ex`);
       if (value.includes('%')) {
-        config.set(`${key} Ex`, quote(value));
-        if (existingEx === value && config.has(key)) {
+        setPossiblyLongStringValue(config, `${key} Ex`, value);
+        if (existingEx === value && (config.has(key) || reconstructValue(config, key) !== undefined)) {
           // Unchanged template macro: preserve existing evaluated string
         } else {
-          config.set(key, quote(expandCviVersionMacros(value, macroContext)));
+          setPossiblyLongStringValue(config, key, expandCviVersionMacros(value, macroContext));
         }
       } else {
-        config.set(key, quote(value));
-        if (config.has(`${key} Ex`)) {
-          config.set(`${key} Ex`, quote(value));
+        setPossiblyLongStringValue(config, key, value);
+        if (config.has(`${key} Ex`) || reconstructValue(config, `${key} Ex`) !== undefined) {
+          setPossiblyLongStringValue(config, `${key} Ex`, value);
         }
       }
     });

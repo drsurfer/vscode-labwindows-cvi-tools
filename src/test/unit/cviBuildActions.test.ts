@@ -426,7 +426,17 @@ Sign = False
 
       assert.ok(fakePanel.webview.html.includes('class="settings-sidebar"'), 'Expected vertical left sidebar markup');
       assert.ok(fakePanel.webview.html.includes('id="saveNowButton"'), 'Expected bottom clickable Save button');
-      assert.ok(fakePanel.webview.html.includes('Project &amp; Workspace'), 'Expected global section group in sidebar');
+      assert.ok(fakePanel.webview.html.includes('data-settings-page-target="misc"'), 'Expected Misc tab in sidebar');
+      assert.ok(!fakePanel.webview.html.includes('data-settings-page-target="overview"'), 'Expected Overview tab to be removed');
+      assert.ok(!fakePanel.webview.html.includes('Configuration Settings'), 'Expected Configuration Settings heading to be removed');
+      assert.ok(!fakePanel.webview.html.includes('Project &amp; Workspace'), 'Expected Project & Workspace heading to be removed');
+      assert.ok(!fakePanel.webview.html.includes('id="scopeStatusPill"'), 'Expected Editing pill to be removed');
+      assert.ok(!fakePanel.webview.html.includes('id="section-native-storage"'), 'Expected Native project storage card to be removed');
+      assert.ok(!fakePanel.webview.html.includes('build order'), 'Expected build order references to be removed');
+      assert.ok(!fakePanel.webview.html.includes('Project-wide'), 'Expected Project-wide charm to be removed');
+      assert.ok(!fakePanel.webview.html.includes('Workspace-wide'), 'Expected Workspace-wide charm to be removed');
+      assert.ok(fakePanel.webview.html.includes('labwindowsCvi.configureInstallation'), 'Expected CVI path command in Misc');
+      assert.ok(fakePanel.webview.html.includes('labwindowsCvi.syncCppTools'), 'Expected IntelliSense Sync command in Misc');
       assert.ok(!fakePanel.webview.html.includes('id="settingsFilter"'), 'Expected filter search input to be removed');
       assert.ok(!fakePanel.webview.html.includes('id="sectionNav"'), 'Expected jump-to-section select to be removed');
 
@@ -456,6 +466,158 @@ Sign = False
       await new Promise((resolve) => setTimeout(resolve, 20));
       assert.strictEqual(refreshCount, 0, 'Expected unchanged save not to trigger full workspace refresh');
       assert.ok(postedMessages.some((m) => m.type === 'saved'), 'Expected saved acknowledgement after fast save');
+
+      panel.dispose();
+    } finally {
+      (vscode.window as any).createWebviewPanel = origCreateWebviewPanel;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('BuildSettingsPanel isolates per-config Comments (including >80 chars), custom Run/Build steps, and All-Configurations field diffs', async () => {
+    const vscode = await import('vscode');
+    const { BuildSettingsPanel } = await import('../../views/buildSettingsPanel');
+    const { CviParser } = await import('../../model/cviParser');
+    const { CviProjectSettingsService } = await import('../../services/cviProjectSettingsService');
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-isolation-panel-'));
+    const prjPath = path.join(tempDir, 'Iso.prj');
+    const cwsPath = path.join(tempDir, 'Iso.cws');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        'Comments = "Initial Debug Comment"',
+        '[Default Build Config Release]',
+        'Config Name = "Release"',
+        'Is 64-Bit = False',
+        'Is Release = True',
+        'Comments = "Initial Release Comment"',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 1',
+        '[Custom Build Config 1]',
+        'Config Name = "Custom64"',
+        'Is 64-Bit = True',
+        'Is Release = False',
+        'Comments = "Initial Custom Comment"',
+        '[Create Executable]',
+        'Target Type = "Executable"',
+        'Executable File_Debug = "Iso_dbg.exe"',
+        'Executable File_Release = "Iso.exe"',
+        'Executable File_Custom64 = "Iso_custom64.exe"'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      cwsPath,
+      [
+        '[Workspace Header]',
+        'Version = 2000',
+        'Number of Projects = 1',
+        'Active Project = 1',
+        'Project 0001 = "Iso.prj"',
+        '[Default Build Config 0001 Debug]',
+        'Command Line Args = "--dbg"',
+        '[Custom Build Config 0001 Custom64]',
+        'Command Line Args = "--custom64"'
+      ].join('\n'),
+      'utf8'
+    );
+
+    let onMessageHandler: ((msg: any) => Promise<void> | void) | undefined;
+    const fakePanel: any = {
+      title: '',
+      webview: {
+        html: '',
+        postMessage: async () => true,
+        onDidReceiveMessage: (cb: (msg: any) => void) => {
+          onMessageHandler = cb;
+          return { dispose: () => undefined };
+        }
+      },
+      onDidDispose: () => ({ dispose: () => undefined }),
+      reveal: () => undefined,
+      dispose: () => undefined
+    };
+
+    const origCreateWebviewPanel = (vscode.window as any).createWebviewPanel;
+    (vscode.window as any).createWebviewPanel = () => fakePanel;
+    const projectRef = { index: 1, name: 'Iso', relativePath: 'Iso.prj', absolutePath: prjPath, exists: true };
+    const fakeWorkspaces: any = {
+      currentWorkspace: { path: cwsPath, name: 'Iso', activeProjectIndex: 1, projects: [projectRef] },
+      activeProjectRef: projectRef,
+      onDidChange: () => ({ dispose: () => undefined }),
+      refresh: () => undefined
+    };
+
+    try {
+      const parser = new CviParser();
+      const output = { appendLine: () => undefined, append: () => undefined, show: () => undefined, clear: () => undefined } as any;
+      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, output, output);
+      const panel = new BuildSettingsPanel(fakeWorkspaces, parser, settingsSvc);
+      panel.show(projectRef);
+
+      // 1. Save a >80-char comment strictly to Debug; Release & Custom64 must remain untouched
+      const longComment = 'Very long debug comment that exceeds eighty characters in length to verify CVI Line0001 wrapping';
+      const dbgTarget = parser.getNativeTargetSettings(prjPath, 'debug');
+      const dbgSettings = settingsSvc.getSettings(projectRef, 'debug');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'debug',
+        targetType: dbgTarget.targetType,
+        settings: dbgSettings,
+        nativeTarget: { ...dbgTarget, versionInfo: { ...dbgTarget.versionInfo, comments: longComment } }
+      });
+
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'debug').versionInfo.comments, longComment);
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'release').versionInfo.comments, 'Initial Release Comment');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'Custom64').versionInfo.comments, 'Initial Custom Comment');
+
+      // 2. Save Build steps & Run & Debug on Custom64; Debug & Release must stay untouched
+      await onMessageHandler?.({ type: 'changeScope', scope: 'custom:Custom64', page: 'run' });
+      const customTarget = parser.getNativeTargetSettings(prjPath, 'Custom64');
+      const customSettings = settingsSvc.getSettings(projectRef, 'custom:Custom64');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'custom:Custom64',
+        targetType: customTarget.targetType,
+        settings: {
+          ...customSettings,
+          postBuildActions: ['echo custom64-post'],
+          run: { ...customSettings.run, arguments: '--custom-updated' }
+        },
+        nativeTarget: customTarget
+      });
+
+      assert.deepStrictEqual(parser.getProjectBuildActions(prjPath, 'custom:Custom64').postBuildActions, ['echo custom64-post']);
+      assert.deepStrictEqual(parser.getProjectBuildActions(prjPath, 'debug').postBuildActions, []);
+      assert.strictEqual(parser.getWorkspaceRunOptions(cwsPath, 1, 'custom:Custom64').arguments, '--custom-updated');
+      assert.strictEqual(parser.getWorkspaceRunOptions(cwsPath, 1, 'debug').arguments, '--dbg');
+
+      // 3. In All Configurations, changing only Company Name must NOT overwrite distinct per-config Comments
+      await onMessageHandler?.({ type: 'changeScope', scope: 'all', page: 'version' });
+      const allBaseTarget = parser.getNativeTargetSettings(prjPath, 'debug');
+      const allBaseSettings = settingsSvc.getSettings(projectRef, 'debug');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'all',
+        targetType: allBaseTarget.targetType,
+        settings: allBaseSettings,
+        nativeTarget: { ...allBaseTarget, versionInfo: { ...allBaseTarget.versionInfo, companyName: 'Megaris Updated' } }
+      });
+
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'debug').versionInfo.companyName, 'Megaris Updated');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'release').versionInfo.companyName, 'Megaris Updated');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'Custom64').versionInfo.companyName, 'Megaris Updated');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'debug').versionInfo.comments, longComment);
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'release').versionInfo.comments, 'Initial Release Comment');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'Custom64').versionInfo.comments, 'Initial Custom Comment');
 
       panel.dispose();
     } finally {
