@@ -270,4 +270,197 @@ Sign = False
     assert.strictEqual(fmt('1 error generated.'), '  1 error generated.');
     assert.strictEqual(fmt('ninja: build stopped: subcommand failed.'), '  ninja: build stopped: subcommand failed.');
   });
+
+  test('resolveDependencyBuildConfiguration matches same-name+bitness+release custom configs and falls back to matching standard mode', async () => {
+    const { resolveDependencyBuildConfiguration } = await import('../../model/cviBuildOptionsModel');
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-dep-cfg-'));
+    const depPrj = path.join(tempDir, 'DepLib.prj');
+    fs.writeFileSync(
+      depPrj,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Static Library"',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 2',
+        '[Custom Build Config 1]',
+        'Config Name = "SpecialBuild"',
+        'Is 64-Bit = True',
+        'Is Release = False',
+        '[Custom Build Config 2]',
+        'Config Name = "WrongBitness"',
+        'Is 64-Bit = False',
+        'Is Release = False'
+      ].join('\n'),
+      'utf8'
+    );
+
+    try {
+      const exactMatch = resolveDependencyBuildConfiguration({
+        projectPath: depPrj,
+        isPrimaryProject: false,
+        baseMode: 'debug64',
+        customConfig: 'SpecialBuild',
+        is64Bit: true,
+        isRelease: false
+      });
+      assert.strictEqual(exactMatch.isCustom, true);
+      assert.strictEqual(exactMatch.customName, 'SpecialBuild');
+      assert.strictEqual(exactMatch.mode, 'debug64');
+      assert.strictEqual(exactMatch.isFallbackStandard, false);
+
+      const bitnessMismatch = resolveDependencyBuildConfiguration({
+        projectPath: depPrj,
+        isPrimaryProject: false,
+        baseMode: 'debug64',
+        customConfig: 'WrongBitness',
+        is64Bit: true,
+        isRelease: false
+      });
+      assert.strictEqual(bitnessMismatch.isCustom, false);
+      assert.strictEqual(bitnessMismatch.mode, 'debug64');
+      assert.strictEqual(bitnessMismatch.isFallbackStandard, true);
+
+      const releaseMismatch = resolveDependencyBuildConfiguration({
+        projectPath: depPrj,
+        isPrimaryProject: false,
+        baseMode: 'release64',
+        customConfig: 'SpecialBuild',
+        is64Bit: true,
+        isRelease: true
+      });
+      assert.strictEqual(releaseMismatch.isCustom, false);
+      assert.strictEqual(releaseMismatch.mode, 'release64');
+      assert.strictEqual(releaseMismatch.isFallbackStandard, true);
+
+      const missingCustom = resolveDependencyBuildConfiguration({
+        projectPath: depPrj,
+        isPrimaryProject: false,
+        baseMode: 'release',
+        customConfig: 'NonExistent',
+        is64Bit: false,
+        isRelease: true
+      });
+      assert.strictEqual(missingCustom.isCustom, false);
+      assert.strictEqual(missingCustom.mode, 'release');
+      assert.strictEqual(missingCustom.isFallbackStandard, true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('BuildSettingsPanel renders sidebar layout, bottom save button, and syncs live config updates without stale controls', async () => {
+    const vscode = await import('vscode');
+    const { BuildSettingsPanel } = await import('../../views/buildSettingsPanel');
+    const { CviParser } = await import('../../model/cviParser');
+    const { CviProjectSettingsService } = await import('../../services/cviProjectSettingsService');
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-settings-panel-'));
+    const prjPath = path.join(tempDir, 'Demo.prj');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 0'
+      ].join('\n'),
+      'utf8'
+    );
+
+    const postedMessages: any[] = [];
+    let onMessageHandler: ((msg: any) => void) | undefined;
+    let onDisposeHandler: (() => void) | undefined;
+    const fakePanel: any = {
+      title: '',
+      webview: {
+        html: '',
+        postMessage: async (msg: any) => {
+          postedMessages.push(msg);
+          return true;
+        },
+        onDidReceiveMessage: (cb: (msg: any) => void) => {
+          onMessageHandler = cb;
+          return { dispose: () => undefined };
+        }
+      },
+      onDidDispose: (cb: () => void) => {
+        onDisposeHandler = cb;
+        return { dispose: () => undefined };
+      },
+      reveal: () => undefined,
+      dispose: () => {
+        onDisposeHandler?.();
+      }
+    };
+
+    const origCreateWebviewPanel = (vscode.window as any).createWebviewPanel;
+    (vscode.window as any).createWebviewPanel = () => fakePanel;
+
+    const changeListeners: Array<() => void> = [];
+    let refreshCount = 0;
+    const projectRef = { index: 1, name: 'Demo', relativePath: 'Demo.prj', absolutePath: prjPath, exists: true };
+    const fakeWorkspaces: any = {
+      currentWorkspace: { path: prjPath, name: 'Demo', activeProjectIndex: 1, projects: [projectRef] },
+      activeProjectRef: projectRef,
+      onDidChange: (cb: () => void) => {
+        changeListeners.push(cb);
+        return { dispose: () => undefined };
+      },
+      refresh: () => {
+        refreshCount++;
+      }
+    };
+
+    try {
+      const parser = new CviParser();
+      const output = { appendLine: () => undefined, append: () => undefined, show: () => undefined, clear: () => undefined } as any;
+      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, output, output);
+      const panel = new BuildSettingsPanel(fakeWorkspaces, parser, settingsSvc);
+      panel.show(projectRef);
+
+      assert.ok(fakePanel.webview.html.includes('class="settings-sidebar"'), 'Expected vertical left sidebar markup');
+      assert.ok(fakePanel.webview.html.includes('id="saveNowButton"'), 'Expected bottom clickable Save button');
+      assert.ok(fakePanel.webview.html.includes('Project &amp; Workspace'), 'Expected global section group in sidebar');
+      assert.ok(!fakePanel.webview.html.includes('id="settingsFilter"'), 'Expected filter search input to be removed');
+      assert.ok(!fakePanel.webview.html.includes('id="sectionNav"'), 'Expected jump-to-section select to be removed');
+
+      // Simulate external custom config creation while panel is already open
+      parser.addCustomConfiguration(prjPath, 'FastTest', 'Debug', true, true);
+      for (const listener of changeListeners) {
+        listener();
+      }
+
+      const updateMsg = postedMessages.find((m) => m.type === 'updateConfigurations');
+      assert.ok(updateMsg, 'Expected live updateConfigurations message when configurations change externally');
+      assert.ok(
+        updateMsg.options.some((opt: any) => opt.id === 'custom:FastTest'),
+        'Expected newly added FastTest configuration in dropdown options'
+      );
+
+      // Saving an unchanged payload should not trigger redundant workspace refresh
+      const snapshot = parser.getNativeTargetSettings(prjPath, 'debug');
+      const projSettings = settingsSvc.getSettings(projectRef, 'debug');
+      onMessageHandler?.({
+        type: 'save',
+        scope: 'debug',
+        targetType: snapshot.targetType,
+        settings: projSettings,
+        nativeTarget: snapshot
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.strictEqual(refreshCount, 0, 'Expected unchanged save not to trigger full workspace refresh');
+      assert.ok(postedMessages.some((m) => m.type === 'saved'), 'Expected saved acknowledgement after fast save');
+
+      panel.dispose();
+    } finally {
+      (vscode.window as any).createWebviewPanel = origCreateWebviewPanel;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

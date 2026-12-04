@@ -34,18 +34,70 @@ const SOURCE_DOCUMENTATION_OPTIONS: SelectOption[] = [
   ['XML & HTML', 'XML & HTML']
 ];
 
+/**
+ * Metadata describing a single thematic page in the CVI Target Settings sidebar.
+ */
+interface SettingsPageMeta {
+  id: string;
+  label: string;
+  description: string;
+  group: 'config' | 'global';
+  scopeBadge?: string;
+}
+
+/**
+ * Snapshot of the most recently loaded or persisted settings payload for diff-based fast saves.
+ */
+interface SavedSettingsSnapshot {
+  key: string;
+  targetType: string;
+  outputPath: string;
+  nativeJson: string;
+  actionsJson: string;
+  dependenciesJson: string;
+  runJson: string;
+  buildLogDetail: string;
+}
+
+/**
+ * Rich webview editor for native LabWindows/CVI `.prj` target settings, `.cws` run/dependency
+ * configurations, and workspace build diagnostics preferences.
+ */
 export class BuildSettingsPanel implements vscode.Disposable {
   private panel?: vscode.WebviewPanel;
   private projectRef?: CviWorkspaceProjectRef;
   private selectedScope: BuildSettingsScope = 'debug';
   private activePageId = 'overview';
+  private isSaving = false;
+  private lastSavedSnapshot?: SavedSettingsSnapshot;
+  private readonly disposables: vscode.Disposable[] = [];
 
   constructor(
     private readonly workspaces: CviWorkspaceService,
     private readonly parser: CviParser,
     private readonly settings: CviProjectSettingsService
-  ) {}
+  ) {
+    if (typeof this.workspaces.onDidChange === 'function') {
+      this.disposables.push(this.workspaces.onDidChange(() => this.handleWorkspaceOrConfigChanged()));
+    }
+    if (typeof vscode.workspace?.onDidChangeConfiguration === 'function') {
+      this.disposables.push(
+        vscode.workspace.onDidChangeConfiguration((event) => {
+          if (
+            event.affectsConfiguration('labwindowsCvi.buildMode') ||
+            event.affectsConfiguration('labwindowsCvi.customBuildConfiguration') ||
+            event.affectsConfiguration('labwindowsCvi.buildLogDetail')
+          ) {
+            this.handleWorkspaceOrConfigChanged();
+          }
+        })
+      );
+    }
+  }
 
+  /**
+   * Opens or reveals the Target Settings webview for the specified (or active) project.
+   */
   show(projectRef?: CviWorkspaceProjectRef, initialPage?: string): void {
     const ref = projectRef ?? this.workspaces.activeProjectRef;
     if (!ref?.exists) {
@@ -58,9 +110,11 @@ export class BuildSettingsPanel implements vscode.Disposable {
       this.activePageId = initialPage;
     }
     if (!this.panel) {
-      this.selectedScope = this.buildMode;
-      this.panel = vscode.window.createWebviewPanel('labwindowsCvi.targetSettings', 'CVI Project Target Settings', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
-      this.panel.onDidDispose(() => { this.panel = undefined; this.projectRef = undefined; });
+      const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
+      this.selectedScope = customConfig ? `custom:${customConfig}` : this.buildMode;
+      const viewCol = vscode.ViewColumn?.Active ?? 1;
+      this.panel = vscode.window.createWebviewPanel('labwindowsCvi.targetSettings', 'CVI Project Target Settings', viewCol, { enableScripts: true, retainContextWhenHidden: true });
+      this.panel.onDidDispose(() => { this.panel = undefined; this.projectRef = undefined; this.lastSavedSnapshot = undefined; });
       this.panel.webview.onDidReceiveMessage((message) => void this.handleMessage(message));
       this.panel.title = `CVI Target Settings — ${ref.name}`;
       this.panel.webview.html = this.render(ref, this.activePageId);
@@ -72,20 +126,75 @@ export class BuildSettingsPanel implements vscode.Disposable {
         void this.panel.webview.postMessage({ type: 'activatePage', page: initialPage });
       }
     }
-    this.panel.reveal(vscode.ViewColumn.Active);
+    this.panel.reveal(vscode.ViewColumn?.Active ?? 1);
   }
 
+  /**
+   * Re-renders the currently open webview HTML if a project is loaded.
+   */
   update(): void {
     if (this.panel && this.projectRef?.exists) {
       this.panel.webview.html = this.render(this.projectRef, this.activePageId);
     }
   }
 
+  /**
+   * Synchronizes the configuration dropdown when configurations are added, renamed, or deleted
+   * externally while Target Settings is already open.
+   */
+  private handleWorkspaceOrConfigChanged(): void {
+    if (this.isSaving || !this.panel || !this.projectRef) {
+      return;
+    }
+    const updatedRef = this.workspaces.currentWorkspace?.projects.find(
+      (p) => p.absolutePath.toLowerCase() === this.projectRef!.absolutePath.toLowerCase()
+    ) ?? this.projectRef;
+    if (!updatedRef.exists) {
+      return;
+    }
+    this.projectRef = updatedRef;
 
-  dispose(): void {
-    this.panel?.dispose();
+    let customConfigs: import('../model/cviParser').CviCustomBuildConfig[] = [];
+    try {
+      customConfigs = this.parser.getCustomConfigurations(updatedRef.absolutePath);
+    } catch {
+      customConfigs = [];
+    }
+
+    if (typeof this.selectedScope === 'string' && this.selectedScope.startsWith('custom:')) {
+      const selectedCustomName = this.selectedScope.slice(7).toLowerCase();
+      const stillExists = customConfigs.some((c) => c.name.toLowerCase() === selectedCustomName);
+      if (!stillExists) {
+        this.selectedScope = this.buildMode;
+        this.update();
+        return;
+      }
+    }
+
+    const detail = normalizeBuildLogDetail(vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildLogDetail', 'normal'));
+    void this.panel.webview.postMessage({
+      type: 'updateConfigurations',
+      options: scopeChoices(customConfigs),
+      selectedScope: this.selectedScope,
+      scopeLabel: scopeLabel(this.selectedScope),
+      buildLogDetail: detail
+    });
   }
 
+  /**
+   * Disposes the webview panel and all workspace/configuration listeners.
+   */
+  dispose(): void {
+    this.panel?.dispose();
+    while (this.disposables.length > 0) {
+      this.disposables.pop()?.dispose();
+    }
+  }
+
+  /**
+   * Processes messages sent from the Target Settings webview (scope changes, browse dialogs,
+   * commands, and incremental/immediate saves).
+   */
   private async handleMessage(message: any): Promise<void> {
     if (!this.projectRef) {
       return;
@@ -122,6 +231,7 @@ export class BuildSettingsPanel implements vscode.Disposable {
       return;
     }
     if (message?.type === 'save') {
+      this.isSaving = true;
       try {
         const scope = message.scope ? String(message.scope) : this.selectedScope;
         this.selectedScope = scope;
@@ -130,24 +240,81 @@ export class BuildSettingsPanel implements vscode.Disposable {
         if (typeof message.targetType === 'string') {
           targetSettings.targetType = message.targetType;
         }
-        this.applyNativeTargetSettings(this.projectRef, scope, targetSettings);
-        this.applyProjectSettings(this.projectRef, scope, settings);
-        if (typeof message.buildLogDetail === 'string') {
-          const detail = normalizeBuildLogDetail(message.buildLogDetail);
-          await vscode.workspace.getConfiguration('labwindowsCvi').update('buildLogDetail', detail, vscode.ConfigurationTarget.Workspace);
+
+        const key = `${this.projectRef.absolutePath.toLowerCase()}::${scope}`;
+        const prev = this.lastSavedSnapshot?.key === key ? this.lastSavedSnapshot : undefined;
+        const nativeJson = JSON.stringify(targetSettings);
+        const actionsJson = JSON.stringify({
+          preBuildActions: settings.preBuildActions,
+          customBuildActions: settings.customBuildActions,
+          postBuildActions: settings.postBuildActions
+        });
+        const dependenciesJson = JSON.stringify(settings.dependencies);
+        const runJson = JSON.stringify(settings.run);
+        const detail = normalizeBuildLogDetail(typeof message.buildLogDetail === 'string' ? message.buildLogDetail : undefined);
+
+        const isAllScope = scope === 'all';
+        const nativeDirty = !prev || isAllScope || nativeJson !== prev.nativeJson;
+        const actionsDirty = !prev || isAllScope || actionsJson !== prev.actionsJson;
+        const dependenciesDirty = !prev || dependenciesJson !== prev.dependenciesJson;
+        const runDirty = !prev || isAllScope || runJson !== prev.runJson;
+        const targetTypeChanged = !prev || targetSettings.targetType !== prev.targetType;
+        const outputPathChanged = !prev || targetSettings.outputPath !== prev.outputPath;
+
+        if (nativeDirty) {
+          this.applyNativeTargetSettings(this.projectRef, scope, targetSettings, prev?.targetType);
         }
-        this.workspaces.refresh();
+        if (actionsDirty || dependenciesDirty || runDirty) {
+          this.applyProjectSettings(this.projectRef, scope, settings, {
+            updateActions: actionsDirty,
+            updateDependencies: dependenciesDirty,
+            updateRun: runDirty
+          });
+        }
+        if (typeof message.buildLogDetail === 'string') {
+          const currentDetail = normalizeBuildLogDetail(vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildLogDetail', 'normal'));
+          if (detail !== currentDetail) {
+            await vscode.workspace.getConfiguration('labwindowsCvi').update('buildLogDetail', detail, vscode.ConfigurationTarget.Workspace);
+          }
+        }
+
+        this.lastSavedSnapshot = {
+          key,
+          targetType: targetSettings.targetType ?? '',
+          outputPath: targetSettings.outputPath ?? '',
+          nativeJson,
+          actionsJson,
+          dependenciesJson,
+          runJson,
+          buildLogDetail: detail
+        };
+
+        if (targetTypeChanged || outputPathChanged || dependenciesDirty) {
+          this.workspaces.refresh();
+        }
         void this.panel?.webview.postMessage({ type: 'saved' });
       } catch (error) {
+        void this.panel?.webview.postMessage({ type: 'saveError', message: error instanceof Error ? error.message : String(error) });
         vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+      } finally {
+        this.isSaving = false;
       }
     }
   }
 
-  private applyNativeTargetSettings(ref: CviWorkspaceProjectRef, scope: BuildSettingsScope, target: Partial<CviNativeTargetSettings>): void {
+  /**
+   * Persists `.prj` native target settings for the selected configuration (or all configurations
+   * when `scope === 'all'`), avoiding redundant rewrites of `Target Type`.
+   */
+  private applyNativeTargetSettings(
+    ref: CviWorkspaceProjectRef,
+    scope: BuildSettingsScope,
+    target: Partial<CviNativeTargetSettings>,
+    knownTargetType?: string
+  ): void {
     const representative = this.representativeMode(scope);
-    const currentTarget = this.parser.getNativeTargetSettings(ref.absolutePath, representative);
-    if (target.targetType && currentTarget.targetType !== target.targetType) {
+    const currentTargetType = knownTargetType ?? this.parser.getNativeTargetSettings(ref.absolutePath, representative).targetType;
+    if (target.targetType && currentTargetType !== target.targetType) {
       this.parser.setTargetType(ref.absolutePath, target.targetType);
     }
     const mergeTarget = (base: CviNativeTargetSettings, fallbackOutput?: string): CviNativeTargetSettings => ({
@@ -158,6 +325,7 @@ export class BuildSettingsPanel implements vscode.Disposable {
       signing: { ...base.signing, ...(target.signing ?? {}) }
     });
     if (scope === 'all') {
+      const repTarget = this.parser.getNativeTargetSettings(ref.absolutePath, representative);
       for (const mode of ALL_BUILD_MODES) {
         if (mode !== representative) {
           const existingTarget = this.parser.getNativeTargetSettings(ref.absolutePath, mode);
@@ -167,7 +335,7 @@ export class BuildSettingsPanel implements vscode.Disposable {
             mergeTarget(existingTarget, existingTarget.outputPath || target.outputPath)
           );
         } else {
-          this.parser.setNativeTargetSettings(ref.absolutePath, mode, mergeTarget(currentTarget));
+          this.parser.setNativeTargetSettings(ref.absolutePath, mode, mergeTarget(repTarget));
         }
       }
       try {
@@ -188,25 +356,53 @@ export class BuildSettingsPanel implements vscode.Disposable {
     }
   }
 
-  private applyProjectSettings(ref: CviWorkspaceProjectRef, scope: BuildSettingsScope, settings: CviProjectBuildSettings): void {
+  /**
+   * Persists build actions, dependencies, and run/debug options for the selected scope while
+   * skipping unchanged storage sections (and writing project-wide dependencies at most once).
+   */
+  private applyProjectSettings(
+    ref: CviWorkspaceProjectRef,
+    scope: BuildSettingsScope,
+    settings: CviProjectBuildSettings,
+    dirtyFlags?: { updateActions: boolean; updateDependencies: boolean; updateRun: boolean }
+  ): void {
+    const updateActions = dirtyFlags?.updateActions !== false;
+    const updateDependencies = dirtyFlags?.updateDependencies !== false;
+    const updateRun = dirtyFlags?.updateRun !== false;
     const representative = this.representativeMode(scope);
     if (scope === 'all') {
-      for (const mode of ALL_BUILD_MODES) {
+      for (let i = 0; i < ALL_BUILD_MODES.length; i++) {
+        const mode = ALL_BUILD_MODES[i];
+        const depsThisIteration = updateDependencies && i === 0;
         if (mode !== representative) {
-          const existingActions = this.parser.getProjectBuildActions(ref.absolutePath, mode);
-          const modeSettings: CviProjectBuildSettings = {
-            ...settings,
-            preBuildActions: existingActions.nativeSectionsPresent ? existingActions.preBuildActions : settings.preBuildActions,
-            customBuildActions: existingActions.nativeSectionsPresent ? existingActions.customBuildActions : settings.customBuildActions,
-            postBuildActions: existingActions.nativeSectionsPresent ? existingActions.postBuildActions : settings.postBuildActions
-          };
-          this.settings.setSettings(ref, modeSettings, mode);
+          const existingActions = updateActions ? this.parser.getProjectBuildActions(ref.absolutePath, mode) : undefined;
+          const modeSettings: CviProjectBuildSettings = existingActions
+            ? {
+                ...settings,
+                preBuildActions: existingActions.nativeSectionsPresent ? existingActions.preBuildActions : settings.preBuildActions,
+                customBuildActions: existingActions.nativeSectionsPresent ? existingActions.customBuildActions : settings.customBuildActions,
+                postBuildActions: existingActions.nativeSectionsPresent ? existingActions.postBuildActions : settings.postBuildActions
+              }
+            : settings;
+          this.settings.setSettings(ref, modeSettings, mode, {
+            updateActions,
+            updateDependencies: depsThisIteration,
+            updateRun
+          });
         } else {
-          this.settings.setSettings(ref, settings, mode);
+          this.settings.setSettings(ref, settings, mode, {
+            updateActions,
+            updateDependencies: depsThisIteration,
+            updateRun
+          });
         }
       }
     } else {
-      this.settings.setSettings(ref, settings, representative);
+      this.settings.setSettings(ref, settings, representative, {
+        updateActions,
+        updateDependencies,
+        updateRun
+      });
     }
   }
 
@@ -328,6 +524,10 @@ export class BuildSettingsPanel implements vscode.Disposable {
     return this.buildMode;
   }
 
+  /**
+   * Builds the full HTML document for the modern sidebar-driven Target Settings webview and records
+   * the baseline settings snapshot so subsequent auto-saves skip untouched `.prj`/`.cws` sections.
+   */
   private render(ref: CviWorkspaceProjectRef, initialPage?: string): string {
     const representativeMode = this.representativeMode(this.selectedScope);
     const customConfigs = this.parser.getCustomConfigurations(ref.absolutePath);
@@ -341,60 +541,117 @@ export class BuildSettingsPanel implements vscode.Disposable {
     }).join('') || '<div class="muted">No other project is available in the current CVI workspace.</div>';
     const runtimeBindingOptions = target.targetType === 'Dynamic Link Library' ? DLL_RUNTIME_BINDING_OPTIONS : EXE_RUNTIME_BINDING_OPTIONS;
     const buildLogDetail = normalizeBuildLogDetail(vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildLogDetail', 'normal'));
+    this.lastSavedSnapshot = {
+      key: `${ref.absolutePath.toLowerCase()}::${mode}`,
+      targetType: target.targetType ?? '',
+      outputPath: target.outputPath ?? '',
+      nativeJson: JSON.stringify(target),
+      actionsJson: JSON.stringify({
+        preBuildActions: settings.preBuildActions,
+        customBuildActions: settings.customBuildActions,
+        postBuildActions: settings.postBuildActions
+      }),
+      dependenciesJson: JSON.stringify(settings.dependencies),
+      runJson: JSON.stringify(settings.run),
+      buildLogDetail
+    };
+
     const logDetailOptions: SelectOption[] = [
       ['compact', 'Compact: phases, summary, warnings and errors'],
       ['normal', 'Normal: phases, durations and structured diagnostics'],
       ['verbose', 'Verbose: normal report plus commands and successful tool output']
     ];
-    const settingsPages = [
-      { id: 'overview', label: 'Overview', description: 'Project status and common CVI actions.' },
-      { id: 'project', label: 'Project', description: 'Target type, output path and native .prj storage.' },
-      { id: 'runtime', label: 'Runtime', description: 'CVI runtime support, manifest, map file and LoadExternalModule.' },
-      { id: 'version', label: 'Version & Signing', description: 'Windows version resource and signing metadata.' },
-      { id: 'build', label: 'Build steps', description: 'Pre-build, custom-build and post-build actions.' },
-      { id: 'run', label: 'Run & Debug', description: 'Command line, working directory and DLL host executable.' },
-      { id: 'dependencies', label: 'Dependencies', description: 'Project dependencies and build order.' },
-      { id: 'diagnostics', label: 'Diagnostics', description: 'Build log detail, Problems integration and trace access.' }
+    const settingsPages: SettingsPageMeta[] = [
+      { id: 'overview', label: 'Overview', description: 'Project status and common CVI actions.', group: 'config' },
+      { id: 'project', label: 'Project', description: 'Target type, output path and native .prj storage.', group: 'config' },
+      { id: 'runtime', label: 'Runtime', description: 'CVI runtime support, manifest, map file and LoadExternalModule.', group: 'config' },
+      { id: 'version', label: 'Version & Signing', description: 'Windows version resource and signing metadata.', group: 'config' },
+      { id: 'build', label: 'Build steps', description: 'Pre-build, custom-build and post-build actions.', group: 'config' },
+      { id: 'run', label: 'Run & Debug', description: 'Command line, working directory and DLL host executable.', group: 'config' },
+      { id: 'dependencies', label: 'Dependencies', description: 'Project build order (applies across all configurations).', group: 'global', scopeBadge: 'Project' },
+      { id: 'diagnostics', label: 'Diagnostics', description: 'Build log detail, Problems integration and trace access.', group: 'global', scopeBadge: 'Workspace' }
     ];
     const defaultPageId = initialPage && settingsPages.some((p) => p.id === initialPage) ? initialPage : 'overview';
     const defaultPageMeta = settingsPages.find((p) => p.id === defaultPageId) ?? settingsPages[0];
-    const pageNavigation = settingsPages.map((page) => `<button type="button" class="page-tab ${page.id === defaultPageId ? 'active' : ''}" data-settings-page-target="${escapeHtml(page.id)}" title="${escapeHtml(page.description)}">${escapeHtml(page.label)}</button>`).join('');
+    const renderNavButton = (page: SettingsPageMeta): string => {
+      const badge = page.scopeBadge ? `<span class="nav-pill">${escapeHtml(page.scopeBadge)}</span>` : '';
+      return `<button type="button" class="page-tab ${page.id === defaultPageId ? 'active' : ''}" data-settings-page-target="${escapeHtml(page.id)}" title="${escapeHtml(page.description)}"><span>${escapeHtml(page.label)}</span>${badge}</button>`;
+    };
+    const configNavHtml = settingsPages.filter((p) => p.group === 'config').map(renderNavButton).join('');
+    const globalNavHtml = settingsPages.filter((p) => p.group === 'global').map(renderNavButton).join('');
+    const pageNavigation = `<div class="nav-group"><div class="nav-group-title">Configuration Settings</div>${configNavHtml}</div><div class="nav-group nav-group-global"><div class="nav-group-title">Project &amp; Workspace</div>${globalNavHtml}</div>`;
     const settingsPageMetadata = safeScriptJson(settingsPages);
         return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>CVI Project Settings</title>
+<html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>CVI Target Settings</title>
 <style>
-:root{color-scheme:light dark;--cvi-sticky-offset:190px}
+:root{color-scheme:light dark;--cvi-sticky-offset:110px}
 *{box-sizing:border-box}
-body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:20px;max-width:1440px;margin:auto}
-h1{margin:0 0 4px;font-size:26px}h2{font-size:17px;margin:0 0 13px;display:flex;align-items:center;gap:7px}h3{font-size:14px;margin:0 0 10px}.muted,.subtitle{color:var(--vscode-descriptionForeground);line-height:1.45}.path{font-family:var(--vscode-editor-font-family);font-size:12px;overflow-wrap:anywhere;margin-top:4px;color:var(--vscode-descriptionForeground)}code{font-family:var(--vscode-editor-font-family)}
-.settings-sticky-header{position:sticky;top:0;z-index:8;background:var(--vscode-editor-background);isolation:isolate;margin-bottom:14px;border-bottom:1px solid var(--vscode-panel-border);box-shadow:0 5px 12px rgba(0,0,0,.08)}
-.toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:10px 0;background:var(--vscode-editor-background)}.toolbar .actions,.actions{display:flex;gap:8px;flex-wrap:wrap}.toolbar .field{min-width:230px}.actions.bottom{justify-content:flex-end;margin-top:16px}
-.save-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--vscode-descriptionForeground);padding:4px 10px;border-radius:12px;background:var(--vscode-badge-background,rgba(255,255,255,0.07))}
-.save-status.saving{color:var(--vscode-editorWarning-foreground,#cca700)}
-.save-status-bottom{font-size:12px;color:var(--vscode-descriptionForeground)}
-.page-nav{display:flex;gap:4px;overflow-x:auto;overflow-y:hidden;padding:6px 0 8px;scrollbar-width:thin;background:var(--vscode-editor-background)}.page-tab{flex:0 0 auto;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--vscode-descriptionForeground);padding:8px 11px;border-radius:4px 4px 0 0;font-weight:600}.page-tab:hover{background:var(--vscode-toolbar-hoverBackground);color:var(--vscode-foreground)}.page-tab.active{border-bottom-color:var(--vscode-textLink-foreground);background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
-.settings-nav{display:grid;grid-template-columns:minmax(220px,1fr) minmax(220px,340px) minmax(180px,auto);gap:10px;align-items:center;padding:8px 0 12px;background:var(--vscode-editor-background)}.page-context{display:flex;flex-direction:column;gap:2px;min-width:0}.page-context strong{font-size:13px}.page-context span{font-size:11px;color:var(--vscode-descriptionForeground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dirty{font-size:12px;color:var(--vscode-descriptionForeground);white-space:nowrap}.dirty.changed{color:var(--vscode-editorWarning-foreground);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{grid-column:1/-1;border:1px solid var(--vscode-panel-border);border-radius:7px;background:var(--vscode-sideBar-background);padding:16px;min-width:0;scroll-margin-top:var(--cvi-sticky-offset)}.card.page-hidden,.card.filter-hidden{display:none!important}.wide{grid-column:1/-1}.fields,.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.field,label.field{display:flex;flex-direction:column;gap:5px;margin-top:0;font-weight:600}.field.wide{grid-column:1/-1}.section-body{padding-top:0}.settings-subsection{border-top:1px solid var(--vscode-panel-border);margin-top:14px;padding-top:12px}.settings-subsection:first-child{border-top:0;margin-top:0;padding-top:0}
+body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:18px 22px;max-width:1440px;margin:auto}
+h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-0.01em}h2{font-size:15px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:7px}h3{font-size:13px;font-weight:600;margin:0 0 9px}.muted,.subtitle{color:var(--vscode-descriptionForeground);line-height:1.45;font-size:12px}.path{font-family:var(--vscode-editor-font-family);font-size:11.5px;overflow-wrap:anywhere;margin-top:3px;color:var(--vscode-descriptionForeground)}code{font-family:var(--vscode-editor-font-family)}
+.settings-header{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--vscode-panel-border)}
+.header-title{display:flex;flex-direction:column;min-width:0;flex:1 1 340px}.header-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.project-badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--vscode-badge-background,rgba(128,128,128,.18));color:var(--vscode-badge-foreground,var(--vscode-foreground))}
+.scope-card{display:flex;flex-direction:column;gap:4px;min-width:270px;max-width:380px;flex:0 1 320px;padding:8px 11px;border:1px solid var(--vscode-panel-border);border-radius:6px;background:var(--vscode-sideBar-background);transition:opacity .15s ease}
+.scope-card label.field{font-size:11.5px;font-weight:600;gap:4px}.scope-card.scope-disabled{opacity:.58}.scope-hint{font-size:11px;color:var(--vscode-descriptionForeground)}
+.settings-shell{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;align-items:start}
+.settings-sidebar{position:sticky;top:14px;display:flex;flex-direction:column;gap:12px;padding:10px;border:1px solid var(--vscode-panel-border);border-radius:8px;background:var(--vscode-sideBar-background)}
+.nav-group{display:flex;flex-direction:column;gap:3px}.nav-group-global{margin-top:4px;padding-top:10px;border-top:1px solid var(--vscode-panel-border)}
+.nav-group-title{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--vscode-descriptionForeground);padding:2px 8px 5px}
+.page-nav{display:flex;flex-direction:column;gap:4px}
+.page-tab{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;border-left:3px solid transparent;background:transparent;color:var(--vscode-foreground);opacity:.82;padding:8px 10px;border-radius:4px;font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;transition:background .12s ease,opacity .12s ease}
+.page-tab:hover{background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.12));opacity:1}
+.page-tab.active{opacity:1;font-weight:600;border-left-color:var(--vscode-textLink-foreground,#3794ff);background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
+.nav-pill{font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;border:1px solid currentColor;opacity:.72;flex-shrink:0}
+.settings-main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.page-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--vscode-panel-border);border-radius:7px;background:var(--vscode-sideBar-background)}
+.page-context{display:flex;flex-direction:column;gap:2px;min-width:0}.page-context strong{font-size:15px;font-weight:600}.page-context span{font-size:12px;color:var(--vscode-descriptionForeground)}
+.scope-pill{font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--vscode-panel-border);background:var(--vscode-editor-background);color:var(--vscode-descriptionForeground);white-space:nowrap}
+.scope-pill.global-scope{border-color:var(--vscode-textLink-foreground,#3794ff);color:var(--vscode-textLink-foreground,#3794ff)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{grid-column:1/-1;border:1px solid var(--vscode-panel-border);border-radius:7px;background:var(--vscode-sideBar-background);padding:16px;min-width:0;scroll-margin-top:var(--cvi-sticky-offset)}.card.page-hidden{display:none!important}.wide{grid-column:1/-1}.fields,.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.field,label.field{display:flex;flex-direction:column;gap:5px;margin-top:0;font-weight:600;font-size:12.5px}.field.wide{grid-column:1/-1}.section-body{padding-top:0}.settings-subsection{border-top:1px solid var(--vscode-panel-border);margin-top:14px;padding-top:12px}.settings-subsection:first-child{border-top:0;margin-top:0;padding-top:0}
 .control-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.control-group{border:1px solid var(--vscode-panel-border);border-radius:5px;padding:11px;background:var(--vscode-editorWidget-background)}.control-group h3{font-size:13px;margin:0 0 9px}.control-group .actions{gap:6px}.control-group button{font-size:12px;padding:6px 9px}
-textarea,input,select{width:100%;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,transparent);padding:7px 8px;font:inherit;border-radius:2px}textarea{min-height:92px;resize:vertical;font-family:var(--vscode-editor-font-family);font-size:12px}input:focus,select:focus,textarea:focus,button:focus{outline:1px solid var(--vscode-focusBorder);outline-offset:1px}
+textarea,input,select{width:100%;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,transparent);padding:7px 8px;font:inherit;border-radius:3px}textarea{min-height:92px;resize:vertical;font-family:var(--vscode-editor-font-family);font-size:12px}input:focus,select:focus,textarea:focus,button:focus{outline:1px solid var(--vscode-focusBorder);outline-offset:1px}
 .dependency{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;padding:7px 0;border-bottom:1px solid var(--vscode-panel-border)}.dependency input,.check input{width:auto;grid-row:1/3;margin:0 6px 0 0}.dependency small{color:var(--vscode-descriptionForeground);overflow-wrap:anywhere}.check{display:block;margin:7px 0;font-weight:400}.notice{margin-top:12px;border:1px solid var(--vscode-panel-border);background:var(--vscode-textBlockQuote-background);padding:10px;border-radius:5px;color:var(--vscode-descriptionForeground);line-height:1.45}.pill-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.pill{border:1px solid var(--vscode-panel-border);border-radius:999px;padding:4px 9px;font-size:12px;color:var(--vscode-descriptionForeground)}
-button{border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-background);color:var(--vscode-button-foreground);padding:7px 11px;border-radius:3px;cursor:pointer;font:inherit}button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}button:not(.page-tab):hover{background:var(--vscode-button-hoverBackground)}select:disabled,input:disabled,textarea:disabled,button:disabled{opacity:.35!important;background-color:rgba(0,0,0,.45)!important;color:rgba(255,255,255,.28)!important;border-color:rgba(255,255,255,.08)!important;cursor:not-allowed!important}.field:has(:disabled),label:has(:disabled),.disabled-zone,.disabled-sub-block,.disabled-control-zone{opacity:.40!important;color:rgba(255,255,255,.30)!important}.path-control{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:5px;align-items:end}.path-control input{min-width:0}.browse{display:flex;align-items:center;justify-content:center;padding:6px;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-color:var(--vscode-button-border,transparent)}.browse svg{width:16px;height:16px;fill:currentColor}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions.bottom{position:sticky;bottom:10px;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:6px;padding:11px 14px;border:1px solid var(--vscode-panel-border);border-radius:8px;background:var(--vscode-editorWidget-background,var(--vscode-sideBar-background));box-shadow:0 4px 14px rgba(0,0,0,.22)}
+.save-status-bottom{font-size:12px;color:var(--vscode-descriptionForeground)}
+.save-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:162px;padding:9px 20px;border-radius:5px;font-size:13px;font-weight:600;border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;transition:background .15s ease,transform .08s ease}
+.save-button:hover{background:var(--vscode-button-secondaryHoverBackground,var(--vscode-button-hoverBackground))}
+.save-button:active{transform:translateY(1px)}
+.save-button.is-dirty,.save-button.is-saving{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
+.save-button.is-dirty:hover,.save-button.is-saving:hover{background:var(--vscode-button-hoverBackground)}
+.save-button-dot{width:8px;height:8px;border-radius:50%;background:var(--vscode-testing-iconPassed,#4caf50);flex-shrink:0}
+.save-button.is-dirty .save-button-dot,.save-button.is-saving .save-button-dot{background:var(--vscode-editorWarning-foreground,#cca700)}
+.save-button.is-error .save-button-dot{background:var(--vscode-errorForeground,#f44336)}
+button{border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-background);color:var(--vscode-button-foreground);padding:7px 11px;border-radius:3px;cursor:pointer;font:inherit}button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}button:not(.page-tab):not(.save-button):hover{background:var(--vscode-button-hoverBackground)}select:disabled,input:disabled,textarea:disabled,button:disabled{opacity:.35!important;background-color:rgba(0,0,0,.45)!important;color:rgba(255,255,255,.28)!important;border-color:rgba(255,255,255,.08)!important;cursor:not-allowed!important}.field:has(:disabled),label:has(:disabled),.disabled-zone,.disabled-sub-block,.disabled-control-zone{opacity:.40!important;color:rgba(255,255,255,.30)!important}.path-control{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:5px;align-items:end}.path-control input{min-width:0}.browse{display:flex;align-items:center;justify-content:center;padding:6px;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-color:var(--vscode-button-border,transparent)}.browse svg{width:16px;height:16px;fill:currentColor}
 body:not(.settings-js-ready) [data-settings-section]:not([data-settings-page="${escapeHtml(defaultPageId)}"]){display:none!important}
 .target-dll,.target-exe,.target-static,.target-nonlib{display:none}body[data-target="Dynamic Link Library"] .target-dll{display:block}body[data-target="Executable"] .target-exe{display:block}body[data-target="Static Library"] .target-static{display:block}body:not([data-target="Static Library"]) .target-nonlib{display:block}.target-note{margin-top:8px;padding:8px 10px;border-left:3px solid var(--vscode-textLink-foreground);background:var(--vscode-textBlockQuote-background);color:var(--vscode-descriptionForeground);line-height:1.45}
 .module-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.module-list{margin-top:10px;border:1px solid var(--vscode-panel-border);border-radius:4px;min-height:48px;max-height:220px;overflow:auto;background:var(--vscode-input-background)}.module-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:7px 8px;border-bottom:1px solid var(--vscode-panel-border);font-family:var(--vscode-editor-font-family);font-size:12px}.module-row:last-child{border-bottom:0}.module-remove{padding:3px 8px;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}.empty-modules{padding:9px;color:var(--vscode-descriptionForeground);font-family:var(--vscode-font-family)}.warning{color:var(--vscode-editorWarning-foreground)}.conditional-note{display:none}.disabled-zone .conditional-note{display:block}.disabled-zone .section-body{opacity:.62}.disabled-zone summary{opacity:.78}.sub-block{margin-top:11px;padding:12px;border:1px solid var(--vscode-panel-border);border-radius:5px;background:var(--vscode-editor-background)}.sub-block:first-child{margin-top:0}.nested-controls{padding-left:22px}.compact-field{display:grid!important;grid-template-columns:auto 84px;align-items:center;gap:8px;margin:0!important}.compact-field select{margin:0}.disabled-sub-block .nested-controls{opacity:.58}.disabled-control-zone{opacity:.58}.export-headers.disabled-sub-block{opacity:.58}.export-headers.disabled-sub-block .conditional-note{display:block}.dialog-backdrop{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.42)}.dialog-card{width:min(430px,calc(100vw - 32px));border:1px solid var(--vscode-panel-border);border-radius:7px;background:var(--vscode-editorWidget-background,var(--vscode-editor-background));box-shadow:0 8px 28px rgba(0,0,0,.38);padding:16px}.dialog-card h3{margin:0 0 13px}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:15px}.hidden{display:none!important}
-@media(max-width:900px){body{padding:14px}.grid,.fields,.two{grid-template-columns:1fr}.wide{grid-column:auto}.settings-sticky-header{position:static;box-shadow:none}.toolbar{align-items:flex-start;flex-direction:column}.settings-nav{grid-template-columns:1fr}.page-context span{white-space:normal}.compact-field{grid-template-columns:1fr}}
+.save-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--vscode-descriptionForeground);padding:4px 10px;border-radius:12px;background:var(--vscode-badge-background,rgba(255,255,255,0.07))}.save-status.saving{color:var(--vscode-editorWarning-foreground,#cca700)}
+@media(max-width:860px){body{padding:14px}.settings-shell{grid-template-columns:1fr}.settings-sidebar{position:static}.page-nav{flex-direction:row;flex-wrap:wrap}.page-tab{width:auto;flex:1 1 150px;border-left:0;border-bottom:2px solid transparent}.page-tab.active{border-left-color:transparent;border-bottom-color:var(--vscode-textLink-foreground,#3794ff)}.grid,.fields,.two{grid-template-columns:1fr}.wide{grid-column:auto}.compact-field{grid-template-columns:1fr}.actions.bottom{position:static}}
 </style></head>
 <body data-target="${escapeHtml(target.targetType)}">
-<h1>CVI Project Settings</h1><div class="subtitle">${escapeHtml(ref.name)} · edited configuration: <strong>${escapeHtml(scopeLabel(mode))}</strong></div><div class="path">${escapeHtml(ref.absolutePath)}</div>
-<div id="settingsStickyHeader" class="settings-sticky-header">
-  <div class="toolbar"><div><label class="field">Edited build configuration<select id="configurationScope">${scopeOptions(mode, customConfigs)}</select></label><div class="muted">${mode === 'all' ? 'The entered values will be applied to all standard and custom configurations.' : `Only ${escapeHtml(scopeLabel(mode))} will be modified.`}</div></div><div class="actions"><span id="saveStatus" class="save-status"><span class="codicon codicon-check"></span> Saved</span></div></div>
-  <nav id="pageNav" class="page-nav" aria-label="Settings pages">${pageNavigation}</nav>
-  <div id="settingsNavigation" class="settings-nav"><input id="settingsFilter" type="search" placeholder="Filter settings on this page…" aria-label="Filter current settings page"><select id="sectionNav" aria-label="Jump to a section"><option value="">Jump to a section…</option></select><div class="page-context"><strong id="pageTitle">${escapeHtml(defaultPageMeta.label)}</strong><span id="pageDescription">${escapeHtml(defaultPageMeta.description)}</span><span id="dirtyState" class="dirty">Saved state</span></div></div>
-</div>
-<div class="grid">
-<section id="section-control" data-settings-section data-settings-page="overview" data-settings-title="Control center" class="card wide"><h2>Project control center</h2><div class="control-grid"><div class="control-group"><h3>Build and run</h3><div class="actions"><button data-command="labwindowsCvi.build">Build</button><button data-command="labwindowsCvi.rebuild">Rebuild</button><button data-command="labwindowsCvi.clean">Clean</button><button data-command="labwindowsCvi.run">Run</button><button data-command="labwindowsCvi.debugWithVsCode">Debug</button></div></div><div class="control-group"><h3>CVI native tools</h3><div class="actions"><button data-command="labwindowsCvi.configureInstallation">CVI path</button></div></div><div class="control-group"><h3>IntelliSense</h3><div class="actions"><button data-command="labwindowsCvi.syncCppTools">Sync</button><button data-command="labwindowsCvi.diagnoseCppTools">Diagnose</button></div></div><div class="control-group"><h3>Diagnostics</h3><div class="actions"><button data-command="labwindowsCvi.showBuildProblems">Problems</button><button data-command="labwindowsCvi.showFullBuildTrace">Build Trace</button></div></div></div><div class="notice">This editor is organized by thematic pages. Use the page bar for broad areas and <code>Jump to a section...</code> for local navigation.</div></section>
-<section id="section-native-storage" data-settings-section data-settings-page="project" data-settings-title="Native project storage" class="card wide"><h2>Native project storage</h2><p class="muted">Native target settings and build actions are stored directly in the selected CVI <code>.prj</code> configuration; run options and project build dependencies (<code>[Build Dependencies xxxx]</code>) are stored natively in the <code>.cws</code> workspace. A timestamped backup is created before every native write.</p><div class="pill-row"><span class="pill">Project: ${escapeHtml(ref.name)}</span><span class="pill">Scope: ${escapeHtml(scopeLabel(mode))}</span><span class="pill">Target: ${escapeHtml(target.targetType)}</span></div></section>
-<section id="section-target" data-settings-section data-settings-page="project" data-settings-title="Target and output" class="card wide"><h2>Target and output</h2><div class="fields"><label class="field">Target type<select id="targetType">${targetOption('Executable', target.targetType)}${targetOption('Dynamic Link Library', target.targetType)}${targetOption('Static Library', target.targetType)}</select></label>${pathField('Output file', 'outputPath', target.outputPath)}</div><p class="muted">The output path applies to ${escapeHtml(scopeLabel(mode))} and is stored in the native CVI project file.</p><div class="target-note target-exe">Executable target: run/debug command-line options and executable metadata are active.</div><div class="target-note target-dll">DLL target: builds <code>.dll</code> and import library <code>.lib</code> outputs. Run options use an external host executable.</div><div class="target-note target-static">Static library target: runtime, DLL and executable launch options are not used.</div></section>
+<header class="settings-header">
+  <div class="header-title">
+    <div class="header-title-row"><h1>CVI Target Settings</h1><span class="project-badge">${escapeHtml(ref.name)}</span></div>
+    <div id="headerSubtitle" class="subtitle">Configuration: <strong id="headerScopeLabel">${escapeHtml(scopeLabel(mode))}</strong></div>
+    <div class="path">${escapeHtml(ref.absolutePath)}</div>
+  </div>
+  <div id="scopeCard" class="scope-card">
+    <label class="field">Edited build configuration<select id="configurationScope">${scopeOptions(mode, customConfigs)}</select></label>
+    <div id="scopeHint" class="scope-hint">${mode === 'all' ? 'Entered values apply to all standard and custom configurations.' : `Editing ${escapeHtml(scopeLabel(mode))} configuration only.`}</div>
+  </div>
+</header>
+<div class="settings-shell">
+  <aside class="settings-sidebar" aria-label="Target settings categories">
+    <nav id="pageNav" class="page-nav" aria-label="Settings pages">${pageNavigation}</nav>
+  </aside>
+  <main class="settings-main">
+    <div id="pageBanner" class="page-banner">
+      <div class="page-context"><strong id="pageTitle">${escapeHtml(defaultPageMeta.label)}</strong><span id="pageDescription">${escapeHtml(defaultPageMeta.description)}</span></div>
+      <span id="scopeStatusPill" class="scope-pill">${escapeHtml(scopeLabel(mode))}</span>
+    </div>
+    <div class="grid">
+<section id="section-control" data-settings-section data-settings-page="overview" data-settings-title="Control center" class="card wide"><h2>Project control center</h2><div class="control-grid"><div class="control-group"><h3>Build and run</h3><div class="actions"><button data-command="labwindowsCvi.build">Build</button><button data-command="labwindowsCvi.rebuild">Rebuild</button><button data-command="labwindowsCvi.clean">Clean</button><button data-command="labwindowsCvi.run">Run</button><button data-command="labwindowsCvi.debugWithVsCode">Debug</button></div></div><div class="control-group"><h3>CVI native tools</h3><div class="actions"><button data-command="labwindowsCvi.configureInstallation">CVI path</button></div></div><div class="control-group"><h3>IntelliSense</h3><div class="actions"><button data-command="labwindowsCvi.syncCppTools">Sync</button><button data-command="labwindowsCvi.diagnoseCppTools">Diagnose</button></div></div><div class="control-group"><h3>Diagnostics</h3><div class="actions"><button data-command="labwindowsCvi.showBuildProblems">Problems</button><button data-command="labwindowsCvi.showFullBuildTrace">Build Trace</button></div></div></div><div class="notice">Use the navigation sidebar on the left to switch settings categories. Pages under <strong>Project &amp; Workspace</strong> apply independently of the selected build configuration.</div></section>
+<section id="section-native-storage" data-settings-section data-settings-page="project" data-settings-title="Native project storage" class="card wide"><h2>Native project storage</h2><p class="muted">Native target settings and build actions are stored directly in the selected CVI <code>.prj</code> configuration; run options and project build dependencies (<code>[Build Dependencies xxxx]</code>) are stored natively in the <code>.cws</code> workspace. A timestamped backup is created before every native write.</p><div class="pill-row"><span class="pill">Project: ${escapeHtml(ref.name)}</span><span class="pill">Scope: <span id="nativeStorageScope">${escapeHtml(scopeLabel(mode))}</span></span><span class="pill">Target: ${escapeHtml(target.targetType)}</span></div></section>
+<section id="section-target" data-settings-section data-settings-page="project" data-settings-title="Target and output" class="card wide"><h2>Target and output</h2><div class="fields"><label class="field">Target type<select id="targetType">${targetOption('Executable', target.targetType)}${targetOption('Dynamic Link Library', target.targetType)}${targetOption('Static Library', target.targetType)}</select></label>${pathField('Output file', 'outputPath', target.outputPath)}</div><p class="muted">The output path applies to <span id="targetOutputScope">${escapeHtml(scopeLabel(mode))}</span> and is stored in the native CVI project file.</p><div class="target-note target-exe">Executable target: run/debug command-line options and executable metadata are active.</div><div class="target-note target-dll">DLL target: builds <code>.dll</code> and import library <code>.lib</code> outputs. Run options use an external host executable.</div><div class="target-note target-static">Static library target: runtime, DLL and executable launch options are not used.</div></section>
 <section id="section-target-creation" data-settings-section data-settings-page="runtime" data-settings-title="Target creation options" class="card wide target-nonlib"><h2>Target creation options</h2><div class="section-body"><div class="two"><label class="field target-exe">Application title<input id="applicationTitle" value="${escapeHtml(target.applicationTitle)}"></label><div class="target-exe">${pathField('Application icon file', 'iconFile', target.iconFile)}</div>${selectField('Run-time support', 'runtimeSupport', target.runtimeSupport, RUNTIME_SUPPORT_OPTIONS)}${selectField('Run-time engine binding', 'runtimeBinding', target.runtimeBinding, runtimeBindingOptions)}${selectField('Generate help from source', 'generateSourceDocumentation', target.generateSourceDocumentation, SOURCE_DOCUMENTATION_OPTIONS)}<div id="manifestPathRow">${pathField('Manifest file', 'manifestPath', target.manifestPath)}</div></div><div class="inline"><label class="check"><input id="manifestEmbed" type="checkbox" ${checked(target.manifestEmbed)}> Embed manifest</label><label class="check"><input id="embedProjectUirs" type="checkbox" ${checked(target.embedProjectUirs)}> Embed project .UIRs</label><label class="check"><input id="generateMapFile" type="checkbox" ${checked(target.generateMapFile)}> Generate map file</label><label class="check target-exe"><input id="createConsoleApplication" type="checkbox" ${checked(target.createConsoleApplication)}> Create console application</label><label class="check"><input id="embedTimestamp" type="checkbox" ${checked(target.embedTimestamp)}> Embed timestamp</label></div></div></section>
 <section id="loadExternalModuleSection" data-settings-section data-settings-page="runtime" data-settings-title="LoadExternalModule options" class="card wide target-nonlib"><h2>LoadExternalModule options</h2><div class="section-body"><p class="muted warning">Compatibility option retained by CVI. Enable the option, then add <code>.lib</code> or <code>.obj</code> modules. The preview is saved in the native <code>[Modules Forced Into Executable]</code> section.</p><p class="muted warning conditional-note">Unavailable when run-time support is set to Instrument driver only.</p><label class="check"><input id="usingLoadExternalModule" type="checkbox" ${checked(target.usingLoadExternalModule)}> Enable LoadExternalModule</label><input id="forcedModules" type="hidden" value="${escapeHtml(target.forcedModules.join('\n'))}"><div class="module-toolbar"><button id="addForcedModules" class="secondary" type="button">Add files to ${target.targetType === 'Dynamic Link Library' ? 'DLL' : 'executable'}…</button><button id="addForcedModuleName" class="secondary" type="button">Add module name…</button></div><div id="forcedModulesPreview" class="module-list"></div></div></section>
 <section id="section-version" data-settings-section data-settings-page="version" data-settings-title="Version information" class="card wide"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap;"><h2 style="margin:0;">Version information</h2><div style="display:flex;gap:8px;"><button id="expandMacrosBtn" class="secondary" type="button" title="Hold down or click to preview expanded macro values; release or click again to restore %xxxxxx strings">Expand Macros (Preview)</button><button id="macroReferenceBtn" class="secondary" type="button" title="View available version substitution macros">Macro Reference…</button></div></div><div id="macroExpandToast" class="save-status saving hidden" style="margin-bottom:10px;"></div><div class="section-body two">${textField('Numeric file version', 'numericFileVersion', target.versionInfo.numericFileVersion)}${textField('Numeric product version', 'numericProductVersion', target.versionInfo.numericProductVersion)}${textField('Comments', 'versionComments', target.versionInfo.comments)}${textField('Company name', 'companyName', target.versionInfo.companyName)}${textField('File description', 'fileDescription', target.versionInfo.fileDescription)}${textField('File version', 'fileVersion', target.versionInfo.fileVersion)}${textField('Internal name', 'internalName', target.versionInfo.internalName)}${textField('Legal copyright', 'legalCopyright', target.versionInfo.legalCopyright)}${textField('Legal trademarks', 'legalTrademarks', target.versionInfo.legalTrademarks)}${textField('Original filename', 'originalFilename', target.versionInfo.originalFilename)}${textField('Private build', 'privateBuild', target.versionInfo.privateBuild)}${textField('Product name', 'productName', target.versionInfo.productName)}${textField('Product version', 'productVersion', target.versionInfo.productVersion)}${textField('Special build', 'specialBuild', target.versionInfo.specialBuild)}</div></section>
@@ -402,58 +659,148 @@ body:not(.settings-js-ready) [data-settings-section]:not([data-settings-page="${
 <section id="section-signing" data-settings-section data-settings-page="version" data-settings-title="Signing information" class="card wide target-nonlib"><h2>Signing information</h2><div class="section-body"><label class="check"><input id="signEnabled" type="checkbox" ${checked(target.signing.enabled)}> Sign target</label><div id="signingDetailsBlock" class="nested-controls"><label class="check"><input id="signDebugBuild" type="checkbox" ${checked(target.signing.signDebugBuild)}> Sign debug build</label><div class="two">${textField('Certificate store', 'signStore', target.signing.store)}${textField('Certificate', 'signCertificate', target.signing.certificate)}${textField('Timestamp URL', 'signTimestampUrl', target.signing.timestampUrl)}${textField('Description URL', 'signDescriptionUrl', target.signing.descriptionUrl)}</div></div></div></section>
 <section id="section-build-actions" data-settings-section data-settings-page="build" data-settings-title="Build actions" class="card wide"><h2>Build actions</h2><div class="section-body two"><label class="field">Pre-build actions<textarea id="preBuildActions">${escapeHtml(settings.preBuildActions.join('\n'))}</textarea></label><label class="field">Custom build actions<textarea id="customBuildActions">${escapeHtml(settings.customBuildActions.join('\n'))}</textarea></label><label class="field wide">Post-build actions<textarea id="postBuildActions">${escapeHtml(settings.postBuildActions.join('\n'))}</textarea></label></div></section>
 <section id="runOptionsSection" data-settings-section data-settings-page="run" data-settings-title="Run and debug command line" class="card wide target-nonlib"><h2>Run and debug command line</h2><div class="fields">${textField('Command line arguments','arguments',settings.run.arguments,'--option value')}${pathField('Working directory','workingDirectory',settings.run.workingDirectory)}${textField('Environment options','environmentOptions',settings.run.environmentOptions,'NAME=value;OTHER=value')}<div id="externalProcessPathRow" class="target-dll">${pathField('External executable for DLL debugging','externalProcessPath',settings.run.externalProcessPath)}</div></div><p class="muted target-dll">DLL targets are not launched directly. These fields are used when an external host executable loads the DLL.</p></section>
-<section id="section-dependencies" data-settings-section data-settings-page="dependencies" data-settings-title="Project dependencies and build order" class="card wide"><h2>Project dependencies and build order</h2><p class="muted">Checked projects are built before ${escapeHtml(ref.name)}.</p>${dependencies}</section>
+<section id="section-dependencies" data-settings-section data-settings-page="dependencies" data-settings-title="Project dependencies and build order" class="card wide"><h2>Project dependencies and build order</h2><p class="muted">Checked projects are built before ${escapeHtml(ref.name)} (applies to every configuration of ${escapeHtml(ref.name)}).</p>${dependencies}</section>
 <section id="section-log" data-settings-section data-settings-page="diagnostics" data-settings-title="Build logs and Problems" class="card wide"><h2>Build logs and Problems</h2><div class="fields">${selectField('Build log detail', 'buildLogDetail', buildLogDetail, logDetailOptions)}</div><p class="muted">The main <code>LabWindows/CVI</code> channel is the structured human-readable build report. Full raw commands, stdout, stderr, exit codes and timings remain available in <code>LabWindows/CVI Build Trace</code>. Build diagnostics are also sent to <code>View → Problems</code> when CVI/compiler output can be parsed.</p><div class="actions"><button data-command="labwindowsCvi.showBuildProblems">Show Build Problems</button><button data-command="labwindowsCvi.showFullBuildTrace">Show Full Build Trace</button></div></section>
-</div><div class="actions bottom"><span class="save-status-bottom"><span class="codicon codicon-check"></span> Auto-save enabled — changes save automatically</span></div>
+    </div>
+    <div class="actions bottom">
+      <span id="saveHint" class="save-status-bottom">Auto-save enabled · click Save Now to flush changes immediately</span>
+      <button type="button" id="saveNowButton" class="save-button" title="Save all changes immediately">
+        <span class="save-button-dot" aria-hidden="true"></span>
+        <span id="saveButtonLabel">Saved</span>
+      </button>
+    </div>
+  </main>
+</div>
 <script>
 const vscode=(window.__cviVsCodeApi||(window.__cviVsCodeApi=acquireVsCodeApi()));document.body.classList.add('settings-js-ready');const settingsPages=${settingsPageMetadata};const el=(id)=>document.getElementById(id);const val=(id)=>el(id)?.value||'';const flag=(id)=>!!el(id)?.checked;const lines=(id)=>val(id).replaceAll(String.fromCharCode(13),'').split(String.fromCharCode(10)).map(v=>v.trim()).filter(Boolean);let forcedModules=${JSON.stringify(target.forcedModules)};
 const bindingOptions={"Executable":${JSON.stringify(EXE_RUNTIME_BINDING_OPTIONS)},"Dynamic Link Library":${JSON.stringify(DLL_RUNTIME_BINDING_OPTIONS)},"Static Library":[]};
-const pageButtons=[...document.querySelectorAll('[data-settings-page-target]')];const sections=[...document.querySelectorAll('[data-settings-section]')];const sectionNav=el('sectionNav');const settingsFilter=el('settingsFilter');const pageTitle=el('pageTitle');const pageDescription=el('pageDescription');const dirtyState=el('dirtyState');let webviewState=(vscode&&typeof vscode.getState==='function'?vscode.getState():{})||{};let initialTargetPage=${initialPage ? JSON.stringify(initialPage) : 'null'};let activePage=(initialTargetPage&&settingsPages.some(page=>page.id===initialTargetPage))?initialTargetPage:(settingsPages.some(page=>page.id===webviewState.activePage)?webviewState.activePage:'overview');
+const pageButtons=[...document.querySelectorAll('[data-settings-page-target]')];const sections=[...document.querySelectorAll('[data-settings-section]')];const pageTitle=el('pageTitle');const pageDescription=el('pageDescription');const scopeCard=el('scopeCard');const scopeSelect=el('configurationScope');const scopeHint=el('scopeHint');const scopeStatusPill=el('scopeStatusPill');const headerScopeLabel=el('headerScopeLabel');let currentScopeLabel=${safeScriptJson(scopeLabel(mode))};let webviewState=(vscode&&typeof vscode.getState==='function'?vscode.getState():{})||{};let initialTargetPage=${initialPage ? JSON.stringify(initialPage) : 'null'};let activePage=(initialTargetPage&&settingsPages.some(page=>page.id===initialTargetPage))?initialTargetPage:(settingsPages.some(page=>page.id===webviewState.activePage)?webviewState.activePage:'overview');
 let saveTimer = null;
-const saveStatus = el('saveStatus');
-const setSaveState = (state) => {
-  if (saveStatus) {
-    if (state === 'saving') {
-      saveStatus.className = 'save-status saving';
-      saveStatus.textContent = 'Saving…';
+const saveNowButton = el('saveNowButton');
+const saveButtonLabel = el('saveButtonLabel');
+const saveHint = el('saveHint');
+const setSaveState = (state, errorMsg) => {
+  if (saveNowButton) {
+    saveNowButton.classList.remove('is-dirty', 'is-saving', 'is-error');
+    if (state === 'dirty') {
+      saveNowButton.classList.add('is-dirty');
+      if (saveButtonLabel) saveButtonLabel.textContent = 'Save Now';
+    } else if (state === 'saving') {
+      saveNowButton.classList.add('is-saving');
+      if (saveButtonLabel) saveButtonLabel.textContent = 'Saving…';
+    } else if (state === 'error') {
+      saveNowButton.classList.add('is-error');
+      if (saveButtonLabel) saveButtonLabel.textContent = 'Retry Save';
     } else {
-      saveStatus.className = 'save-status';
-      saveStatus.textContent = 'Saved';
+      if (saveButtonLabel) saveButtonLabel.textContent = 'Saved';
     }
   }
-  if (dirtyState) {
-    dirtyState.textContent = state === 'saving' ? 'Saving…' : 'Saved';
-    dirtyState.classList.toggle('changed', state === 'saving');
+  if (saveHint) {
+    if (state === 'dirty') saveHint.textContent = 'Pending edits — auto-saving shortly or click Save Now';
+    else if (state === 'saving') saveHint.textContent = 'Saving settings to project/workspace…';
+    else if (state === 'error') saveHint.textContent = errorMsg ? ('Save failed: ' + errorMsg) : 'Save failed — click Retry Save';
+    else saveHint.textContent = 'Auto-save enabled · click button to save immediately';
   }
 };
 const triggerAutoSave = (immediate = false) => {
-  setSaveState('saving');
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   if (immediate) {
+    setSaveState('saving');
     vscode.postMessage(collectBuildParameters());
   } else {
+    setSaveState('dirty');
     saveTimer = setTimeout(() => {
+      saveTimer = null;
+      setSaveState('saving');
       vscode.postMessage(collectBuildParameters());
     }, 350);
   }
 };
-const markDirty=()=>{triggerAutoSave(false);};
-const markSaved=()=>{setSaveState('saved');};
-const populateSections=()=>{if(!sectionNav)return;sectionNav.innerHTML='<option value="">Jump to a section…</option>';sections.filter(section=>section.dataset.settingsPage===activePage&&!section.classList.contains('page-hidden')&&!section.classList.contains('filter-hidden')).forEach(section=>{const option=document.createElement('option');option.value=section.id;option.textContent=section.dataset.settingsTitle||section.id;sectionNav.appendChild(option);});};
-const applyFilter=()=>{const query=(settingsFilter?.value||'').trim().toLowerCase();sections.forEach(section=>{const belongs=section.dataset.settingsPage===activePage;section.classList.toggle('page-hidden',!belongs);const text=((section.dataset.settingsTitle||'')+' '+section.textContent).toLowerCase();section.classList.toggle('filter-hidden',belongs&&!!query&&!text.includes(query));});populateSections();};
-const activatePage=(pageId,scrollToTop=false)=>{const meta=settingsPages.find(page=>page.id===pageId)||settingsPages[0];activePage=meta.id;pageButtons.forEach(button=>{const selected=button.dataset.settingsPageTarget===activePage;button.classList.toggle('active',selected);button.setAttribute('aria-current',selected?'page':'false');});if(pageTitle)pageTitle.textContent=meta.label;if(pageDescription)pageDescription.textContent=meta.description;webviewState={...webviewState,activePage};if(vscode&&typeof vscode.setState==='function')vscode.setState(webviewState);vscode.postMessage({type:'pageChanged',page:activePage});applyFilter();if(scrollToTop)document.getElementById('settingsStickyHeader')?.scrollIntoView({block:'start'});};
+saveNowButton?.addEventListener('click', () => triggerAutoSave(true));
+const updateScopePresentation = (meta) => {
+  const isGlobal = meta && meta.group === 'global';
+  if (scopeSelect) scopeSelect.disabled = !!isGlobal;
+  if (scopeCard) scopeCard.classList.toggle('scope-disabled', !!isGlobal);
+  if (scopeHint) {
+    if (isGlobal) {
+      scopeHint.textContent = meta.id === 'diagnostics'
+        ? 'Diagnostics settings apply globally to the VS Code workspace.'
+        : 'Dependencies apply to every build configuration of this project.';
+    } else {
+      scopeHint.textContent = val('configurationScope') === 'all'
+        ? 'Entered values apply to all standard and custom configurations.'
+        : ('Editing ' + currentScopeLabel + ' configuration only.');
+    }
+  }
+  if (scopeStatusPill) {
+    scopeStatusPill.classList.toggle('global-scope', !!isGlobal);
+    scopeStatusPill.textContent = isGlobal
+      ? (meta.id === 'diagnostics' ? 'Workspace-wide setting' : 'Project-wide (all configurations)')
+      : ('Editing: ' + currentScopeLabel);
+  }
+};
+const applyPageVisibility = () => {
+  sections.forEach(section => {
+    const belongs = section.dataset.settingsPage === activePage;
+    section.classList.toggle('page-hidden', !belongs);
+  });
+};
+const activatePage = (pageId, scrollToTop = false) => {
+  const meta = settingsPages.find(page => page.id === pageId) || settingsPages[0];
+  activePage = meta.id;
+  pageButtons.forEach(button => {
+    const selected = button.dataset.settingsPageTarget === activePage;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-current', selected ? 'page' : 'false');
+  });
+  if (pageTitle) pageTitle.textContent = meta.label;
+  if (pageDescription) pageDescription.textContent = meta.description;
+  updateScopePresentation(meta);
+  webviewState = { ...webviewState, activePage };
+  if (vscode && typeof vscode.setState === 'function') vscode.setState(webviewState);
+  vscode.postMessage({ type: 'pageChanged', page: activePage });
+  applyPageVisibility();
+  if (scrollToTop) window.scrollTo({ top: 0, behavior: 'auto' });
+};
 const replaceOptions=(id,options)=>{const select=el(id);if(!select)return;const previous=select.value;select.innerHTML='';const values=[...options];if(previous&&!values.some(v=>v[0]===previous))values.push([previous,previous+' (existing value)']);for(const option of values){const node=document.createElement('option');node.value=option[0];node.textContent=option[1];if(option[0]===previous)node.selected=true;select.appendChild(node);}};
 const isInstrumentDriverOnly=()=>val('runtimeSupport')==='Instrument Driver Support Only';const updateForcedModuleControls=()=>{const unavailable=isInstrumentDriverOnly();const enabled=!unavailable&&flag('usingLoadExternalModule');const zone=el('loadExternalModuleSection');if(zone){zone.classList.toggle('disabled-zone',unavailable);zone.setAttribute('aria-disabled',String(unavailable));}if(el('usingLoadExternalModule'))el('usingLoadExternalModule').disabled=unavailable;for(const id of ['addForcedModules','addForcedModuleName'])if(el(id))el(id).disabled=!enabled;for(const button of document.querySelectorAll('.module-remove'))button.disabled=!enabled;const targetLabel=val('targetType')==='Dynamic Link Library'?'DLL':'executable';if(el('addForcedModules'))el('addForcedModules').textContent='Add files to '+targetLabel+'…';};
 const disableField=(id,disabled)=>{const node=el(id);if(node)node.disabled=disabled;};const disableBrowse=(field,disabled)=>{const button=document.querySelector('[data-browse-field="'+field+'"]');if(button)button.disabled=disabled;};const toggleDisabledZone=(id,disabled)=>{const zone=el(id);if(zone){zone.classList.toggle('disabled-control-zone',disabled);zone.setAttribute('aria-disabled',String(disabled));}};const updateTargetCreationControls=()=>{const manifestEnabled=flag('manifestEmbed');disableField('manifestPath',!manifestEnabled);disableBrowse('manifestPath',!manifestEnabled);toggleDisabledZone('manifestPathRow',!manifestEnabled);};const updateSigningControls=()=>{const enabled=flag('signEnabled');toggleDisabledZone('signingDetailsBlock',!enabled);for(const id of ['signDebugBuild','signStore','signCertificate','signTimestampUrl','signDescriptionUrl'])disableField(id,!enabled);};const updateExecutableCommandLineControls=()=>{const dll=val('targetType')==='Dynamic Link Library';disableField('externalProcessPath',!dll);disableBrowse('externalProcessPath',!dll);toggleDisabledZone('externalProcessPathRow',!dll);};
 const renderForcedModules=()=>{forcedModules=[...new Set(forcedModules.map(v=>String(v).trim()).filter(Boolean))];if(el('forcedModules'))el('forcedModules').value=forcedModules.join(String.fromCharCode(10));const host=el('forcedModulesPreview');if(!host)return;host.innerHTML='';if(!forcedModules.length){const empty=document.createElement('div');empty.className='empty-modules';empty.textContent='No module is currently included.';host.appendChild(empty);updateForcedModuleControls();return;}forcedModules.forEach((value,index)=>{const row=document.createElement('div');row.className='module-row';const label=document.createElement('span');label.textContent=value;label.title=value;const remove=document.createElement('button');remove.type='button';remove.className='module-remove';remove.textContent='Remove';remove.addEventListener('click',()=>{forcedModules.splice(index,1);renderForcedModules();triggerAutoSave(true);});row.append(label,remove);host.appendChild(row);});updateForcedModuleControls();};
-const updateTargetControls=()=>{document.body.dataset.target=val('targetType');replaceOptions('runtimeBinding',bindingOptions[val('targetType')]||[]);updateForcedModuleControls();updateTargetCreationControls();updateSigningControls();updateExecutableCommandLineControls();applyFilter();};
-document.querySelectorAll('[data-browse-field]').forEach(button=>button.addEventListener('click',()=>vscode.postMessage({type:'browse',field:button.dataset.browseField})));const pageNavHost=el('pageNav')||document;pageNavHost.addEventListener('click',(event)=>{const target=event.target&&event.target.closest?event.target.closest('[data-settings-page-target]'):null;if(!target)return;const page=target.dataset.settingsPageTarget;if(!page)return;event.preventDefault();event.stopPropagation();activatePage(page,true);});document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>vscode.postMessage({type:'command',command:button.dataset.command})));sectionNav?.addEventListener('change',()=>{const id=sectionNav.value;if(id)document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'});sectionNav.value='';});settingsFilter?.addEventListener('input',applyFilter);
-document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]), textarea').forEach(node=>{node.addEventListener('input',()=>triggerAutoSave(false));node.addEventListener('blur',()=>triggerAutoSave(true));});
+const updateTargetControls=()=>{document.body.dataset.target=val('targetType');replaceOptions('runtimeBinding',bindingOptions[val('targetType')]||[]);updateForcedModuleControls();updateTargetCreationControls();updateSigningControls();updateExecutableCommandLineControls();applyPageVisibility();};
+document.querySelectorAll('[data-browse-field]').forEach(button=>button.addEventListener('click',()=>vscode.postMessage({type:'browse',field:button.dataset.browseField})));const pageNavHost=el('pageNav')||document;pageNavHost.addEventListener('click',(event)=>{const target=event.target&&event.target.closest?event.target.closest('[data-settings-page-target]'):null;if(!target)return;const page=target.dataset.settingsPageTarget;if(!page)return;event.preventDefault();event.stopPropagation();activatePage(page,true);});document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>vscode.postMessage({type:'command',command:button.dataset.command})));
+document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]), textarea').forEach(node=>{node.addEventListener('input',()=>triggerAutoSave(false));node.addEventListener('blur',()=>{if(saveTimer)triggerAutoSave(true);});});
 document.querySelectorAll('input[type="checkbox"], input[type="radio"], select:not(#configurationScope)').forEach(node=>node.addEventListener('change',()=>triggerAutoSave(true)));
 el('targetType')?.addEventListener('change',()=>{updateTargetControls();triggerAutoSave(true);});el('configurationScope')?.addEventListener('change',()=>vscode.postMessage({type:'changeScope',scope:val('configurationScope'),page:activePage}));el('runtimeSupport')?.addEventListener('change',()=>{updateForcedModuleControls();triggerAutoSave(true);});el('manifestEmbed')?.addEventListener('change',()=>{updateTargetCreationControls();triggerAutoSave(true);});el('usingLoadExternalModule')?.addEventListener('change',()=>{updateForcedModuleControls();triggerAutoSave(true);});el('signEnabled')?.addEventListener('change',()=>{updateSigningControls();triggerAutoSave(true);});el('addForcedModules')?.addEventListener('click',()=>vscode.postMessage({type:'browseForcedModules'}));el('addForcedModuleName')?.addEventListener('click',()=>vscode.postMessage({type:'promptForcedModuleName'}));el('macroReferenceBtn')?.addEventListener('click',()=>el('macroReferenceDialog')?.classList.remove('hidden'));el('closeMacroRefDialog')?.addEventListener('click',()=>el('macroReferenceDialog')?.classList.add('hidden'));el('macroReferenceDialog')?.addEventListener('click',(event)=>{if(event.target===el('macroReferenceDialog'))el('macroReferenceDialog')?.classList.add('hidden');});let macroOriginals=null;let isPreviewingMacros=false;let previewCountdownTimer=null;const startMacroPreview=()=>{if(isPreviewingMacros)return;const currentMode=val('configurationScope')||'Debug';const is64=currentMode.endsWith('64');const isRelease=currentMode.toLowerCase().includes('release');const arch=is64?'x64':'x86';const relDbg=isRelease?'release':'debug';const outputPath=val('outputPath');const filename=outputPath?outputPath.replace(/\\\\/g,'/').split('/').pop():(${safeScriptJson(ref.name)}+'.exe');const basename=filename.indexOf('.')>0?filename.substring(0,filename.lastIndexOf('.')):filename;const appTitle=val('applicationTitle').trim()||basename;const compName=val('companyName').trim();const fileVer=val('numericFileVersion')||'1,0,0,0';const prodVer=val('numericProductVersion')||'1,0,0,0';const fParts=fileVer.split(/[,.]/).map(s=>s.trim());const pParts=prodVer.split(/[,.]/).map(s=>s.trim());const now=new Date();const Y=String(now.getFullYear());const y=String(now.getFullYear()%100).padStart(2,'0');const m=String(now.getMonth()+1);const d=String(now.getDate());const user=${safeScriptJson(process.env.USERNAME||process.env.USER||'')};const configname=currentMode.startsWith('custom:')?currentMode.slice(7):currentMode;const expand=(str)=>{if(!str||!str.includes('%'))return str;return str.replace(/%company/g,compName).replace(/%application/g,appTitle).replace(/%basename/g,basename).replace(/%filename/g,filename).replace(/%user/g,user).replace(/%configname/g,configname).replace(/%rel_dbg/g,relDbg).replace(/%arch/g,arch).replace(/%f1/g,fParts[0]||'0').replace(/%f2/g,fParts[1]||'0').replace(/%f3/g,fParts[2]||'0').replace(/%f4/g,fParts[3]||'0').replace(/%p1/g,pParts[0]||'0').replace(/%p2/g,pParts[1]||'0').replace(/%p3/g,pParts[2]||'0').replace(/%p4/g,pParts[3]||'0').replace(/%cvi_year/g,'2020').replace(/%cvi_ver/g,'20.0.0').replace(/%Y/g,Y).replace(/%y/g,y).replace(/%m/g,m).replace(/%d/g,d);};const fields=['versionComments','fileDescription','fileVersion','internalName','legalCopyright','legalTrademarks','originalFilename','privateBuild','productName','productVersion','specialBuild'];macroOriginals={};let count=0;for(const f of fields){const node=el(f);if(node){macroOriginals[f]=node.value;if(node.value&&node.value.includes('%')){node.value=expand(node.value);node.style.borderColor='var(--vscode-focusBorder,#007acc)';count++;}}}isPreviewingMacros=true;const toast=el('macroExpandToast');if(toast){toast.textContent=count>0?('[Preview Mode] Showing expanded values for '+count+' field'+(count===1?'':'s')+'. Release or click again to restore %xxxxxx.'):'[Preview Mode] No %xxxxxx strings found.';toast.classList.remove('hidden');}};const endMacroPreview=()=>{if(!isPreviewingMacros||!macroOriginals)return;if(previewCountdownTimer){clearTimeout(previewCountdownTimer);previewCountdownTimer=null;}for(const f in macroOriginals){const node=el(f);if(node){node.value=macroOriginals[f];node.style.borderColor='';}}macroOriginals=null;isPreviewingMacros=false;const toast=el('macroExpandToast');if(toast){toast.textContent='Restored %xxxxxx macro strings.';setTimeout(()=>toast.classList.add('hidden'),1500);}};const expandBtn=el('expandMacrosBtn');expandBtn?.addEventListener('pointerdown',startMacroPreview);expandBtn?.addEventListener('pointerup',endMacroPreview);expandBtn?.addEventListener('pointerleave',endMacroPreview);expandBtn?.addEventListener('click',()=>{if(!isPreviewingMacros){startMacroPreview();previewCountdownTimer=setTimeout(endMacroPreview,3500);}else{endMacroPreview();}});
-window.addEventListener('message',(event)=>{const message=event.data;if(message?.type==='activatePage'&&typeof message.page==='string'){activatePage(message.page,true);}if(message?.type==='saved'){setSaveState('saved');}if(message?.type==='setField'&&el(message.field)){el(message.field).value=message.value||'';triggerAutoSave(true);}if(message?.type==='appendForcedModules'&&Array.isArray(message.values)){forcedModules.push(...message.values);renderForcedModules();triggerAutoSave(true);}});
+window.addEventListener('message',(event)=>{
+  const message=event.data;
+  if(message?.type==='activatePage'&&typeof message.page==='string'){activatePage(message.page,true);}
+  if(message?.type==='saved'){setSaveState('saved');}
+  if(message?.type==='saveError'){setSaveState('error',message.message);}
+  if(message?.type==='setField'&&el(message.field)){el(message.field).value=message.value||'';triggerAutoSave(true);}
+  if(message?.type==='appendForcedModules'&&Array.isArray(message.values)){forcedModules.push(...message.values);renderForcedModules();triggerAutoSave(true);}
+  if(message?.type==='updateConfigurations'&&Array.isArray(message.options)&&scopeSelect){
+    const prev=message.selectedScope||scopeSelect.value;
+    scopeSelect.innerHTML='';
+    for(const opt of message.options){
+      const node=document.createElement('option');
+      node.value=opt.id;
+      node.textContent=opt.label;
+      if(opt.id===prev)node.selected=true;
+      scopeSelect.appendChild(node);
+    }
+    if(typeof message.scopeLabel==='string'){
+      currentScopeLabel=message.scopeLabel;
+      if(headerScopeLabel)headerScopeLabel.textContent=currentScopeLabel;
+      const nsScope=el('nativeStorageScope');if(nsScope)nsScope.textContent=currentScopeLabel;
+      const toScope=el('targetOutputScope');if(toScope)toScope.textContent=currentScopeLabel;
+      const meta=settingsPages.find(page=>page.id===activePage)||settingsPages[0];
+      updateScopePresentation(meta);
+    }
+    if(typeof message.buildLogDetail==='string'&&el('buildLogDetail')){el('buildLogDetail').value=message.buildLogDetail;}
+  }
+});
 const collectBuildParameters=()=>({type:'save',scope:val('configurationScope'),page:activePage,targetType:val('targetType'),buildLogDetail:val('buildLogDetail'),settings:{preBuildActions:lines('preBuildActions'),customBuildActions:lines('customBuildActions'),postBuildActions:lines('postBuildActions'),dependencies:[...document.querySelectorAll('[data-dependency]:checked')].map(e=>e.dataset.dependency),run:{arguments:val('arguments'),workingDirectory:val('workingDirectory'),environmentOptions:val('environmentOptions'),externalProcessPath:val('externalProcessPath')}},nativeTarget:{targetType:val('targetType'),outputPath:val('outputPath'),applicationTitle:val('applicationTitle'),iconFile:val('iconFile'),runtimeSupport:val('runtimeSupport'),runtimeBinding:val('runtimeBinding'),generateSourceDocumentation:val('generateSourceDocumentation'),manifestEmbed:flag('manifestEmbed'),manifestPath:val('manifestPath'),embedProjectUirs:flag('embedProjectUirs'),generateMapFile:flag('generateMapFile'),createConsoleApplication:flag('createConsoleApplication'),embedTimestamp:flag('embedTimestamp'),usingLoadExternalModule:flag('usingLoadExternalModule'),forcedModules:lines('forcedModules'),versionInfo:{numericFileVersion:val('numericFileVersion'),numericProductVersion:val('numericProductVersion'),comments:val('versionComments'),companyName:val('companyName'),fileDescription:val('fileDescription'),fileVersion:val('fileVersion'),internalName:val('internalName'),legalCopyright:val('legalCopyright'),legalTrademarks:val('legalTrademarks'),originalFilename:val('originalFilename'),privateBuild:val('privateBuild'),productName:val('productName'),productVersion:val('productVersion'),specialBuild:val('specialBuild')},signing:{enabled:flag('signEnabled'),store:val('signStore'),certificate:val('signCertificate'),timestampUrl:val('signTimestampUrl'),descriptionUrl:val('signDescriptionUrl'),signDebugBuild:flag('signDebugBuild')}}});
-renderForcedModules();updateTargetControls();activatePage(activePage,false);
+renderForcedModules();updateTargetControls();activatePage(activePage,false);setSaveState('saved');
 </script></body></html>`;
   }
 }

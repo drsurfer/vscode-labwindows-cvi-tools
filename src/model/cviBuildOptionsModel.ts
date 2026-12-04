@@ -600,6 +600,28 @@ export function removeCustomBuildConfig(projectPath: string, configName: string)
 }
 
 /**
+ * Resolved build configuration descriptor for a primary or dependency CVI project.
+ */
+export interface EffectiveDependencyBuildConfig {
+  mode: CviBuildMode;
+  customName?: string;
+  isCustom: boolean;
+  is64Bit: boolean;
+  isRelease: boolean;
+  isFallbackStandard: boolean;
+}
+
+/**
+ * Converts bitness and Debug/Release booleans into the corresponding standard `CviBuildMode`.
+ */
+export function standardModeFromFlags(is64Bit: boolean, isRelease: boolean): CviBuildMode {
+  if (is64Bit) {
+    return isRelease ? 'release64' : 'debug64';
+  }
+  return isRelease ? 'release' : 'debug';
+}
+
+/**
  * Resolves `{ isDebug, is64 }` from a base build mode and optional custom CVI configuration name.
  */
 export function resolveBuildConfigFlags(
@@ -619,4 +641,78 @@ export function resolveBuildConfigFlags(
     }
   }
   return { isDebug, is64 };
+}
+
+/**
+ * Resolves the effective build configuration for a project in a dependency chain:
+ * - Primary project uses the requested/active custom or standard configuration directly.
+ * - Dependency projects built under an active custom configuration search their own `.prj` for
+ *   a custom configuration matching the same name (case-insensitive), bitness (`is64Bit`), and
+ *   release mode (`isRelease`). If none matches, they fall back to the standard configuration
+ *   with the same bitness and Debug/Release mode.
+ */
+export function resolveDependencyBuildConfiguration(params: {
+  projectPath: string;
+  isPrimaryProject: boolean;
+  baseMode: CviBuildMode;
+  customConfig?: string;
+  is64Bit?: boolean;
+  isRelease?: boolean;
+  customConfigsOverride?: CviCustomBuildConfig[];
+}): EffectiveDependencyBuildConfig {
+  const is64Bit = params.is64Bit ?? params.baseMode.toLowerCase().endsWith('64');
+  const isRelease = params.isRelease ?? params.baseMode.toLowerCase().startsWith('release');
+  const standardMode = standardModeFromFlags(is64Bit, isRelease);
+  const trimmedCustom = params.customConfig?.trim() ?? '';
+
+  if (!trimmedCustom) {
+    return {
+      mode: standardMode,
+      isCustom: false,
+      is64Bit,
+      isRelease,
+      isFallbackStandard: false
+    };
+  }
+
+  if (params.isPrimaryProject) {
+    return {
+      mode: standardMode,
+      customName: trimmedCustom,
+      isCustom: true,
+      is64Bit,
+      isRelease,
+      isFallbackStandard: false
+    };
+  }
+
+  try {
+    const customs = params.customConfigsOverride ?? parseCustomBuildConfigs(params.projectPath);
+    const matching = customs.find(
+      (c) =>
+        c.name.toLowerCase() === trimmedCustom.toLowerCase() &&
+        Boolean(c.is64Bit) === is64Bit &&
+        Boolean(c.isRelease) === isRelease
+    );
+    if (matching) {
+      return {
+        mode: standardMode,
+        customName: matching.name,
+        isCustom: true,
+        is64Bit,
+        isRelease,
+        isFallbackStandard: false
+      };
+    }
+  } catch {
+    // Fall back to standard matching configuration if dependency .prj cannot be inspected.
+  }
+
+  return {
+    mode: standardMode,
+    isCustom: false,
+    is64Bit,
+    isRelease,
+    isFallbackStandard: true
+  };
 }

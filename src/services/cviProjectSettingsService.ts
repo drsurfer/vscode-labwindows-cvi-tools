@@ -80,11 +80,26 @@ export class CviProjectSettingsService {
     return normalized;
   }
 
-  setSettings(projectRef: CviWorkspaceProjectRef, settings: CviProjectBuildSettings, mode: CviBuildMode = this.buildMode): void {
+  /**
+   * Persists project build settings natively into `.prj` build action sections and `.cws`
+   * workspace dependency / run sections, selectively skipping unchanged groups when requested.
+   */
+  setSettings(
+    projectRef: CviWorkspaceProjectRef,
+    settings: CviProjectBuildSettings,
+    mode: CviBuildMode = this.buildMode,
+    options?: { updateActions?: boolean; updateDependencies?: boolean; updateRun?: boolean }
+  ): void {
     const normalized = normalizeSettings(settings);
-    this.parser.setProjectBuildActions(projectRef.absolutePath, mode, normalized);
+    const updateActions = options?.updateActions !== false;
+    const updateDependencies = options?.updateDependencies !== false;
+    const updateRun = options?.updateRun !== false;
+
+    if (updateActions) {
+      this.parser.setProjectBuildActions(projectRef.absolutePath, mode, normalized);
+    }
     const workspace = this.workspaces.currentWorkspace;
-    if (workspace && path.extname(workspace.path).toLowerCase() === '.cws' && projectRef.index >= 1) {
+    if (updateDependencies && workspace && path.extname(workspace.path).toLowerCase() === '.cws' && projectRef.index >= 1) {
       const depIndices = normalized.dependencies
         .map((key) => {
           const normKey = key.replace(/\\/g, '/').toLowerCase();
@@ -93,8 +108,12 @@ export class CviProjectSettingsService {
         .filter((idx): idx is number => typeof idx === 'number' && idx >= 1);
       this.parser.setWorkspaceBuildDependencies(workspace.path, projectRef.index, depIndices);
     }
-    this.setCwsRunSettings(projectRef, normalized.run, mode);
-    this.traceOutput?.appendLine(`[CVI] Project build settings saved natively: ${projectRef.name}`);
+    if (updateRun) {
+      this.setCwsRunSettings(projectRef, normalized.run, mode);
+    }
+    if (updateActions || updateDependencies || updateRun) {
+      this.traceOutput?.appendLine(`[CVI] Project build settings saved natively: ${projectRef.name}`);
+    }
   }
 
   private hasNonEmptyNativeDependencies(workspacePath: string, projectIndex: number): boolean {

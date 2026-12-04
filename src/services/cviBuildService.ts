@@ -5,7 +5,7 @@ import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
-import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
+import { resolveBuildConfigFlags, resolveDependencyBuildConfiguration, standardModeFromFlags } from '../model/cviBuildOptionsModel';
 import { CviInstallation, CviWorkspace } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
@@ -361,6 +361,9 @@ export class CviBuildService {
     }
   }
 
+  /**
+   * Executes a Legacy (`compile.exe`) build across the dependency-ordered workspace projects.
+   */
   private async executeBuild(
     rebuild: boolean,
     ref: CviWorkspaceProjectRef,
@@ -369,8 +372,8 @@ export class CviBuildService {
     singleProjectOnly = false
   ): Promise<boolean> {
     const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-    const configLabel = formatConfigurationLabel(this.buildMode, customConfig);
-    const report = this.beginOutput(`${rebuild ? 'Rebuild' : 'Build'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`, true, ref.name, configLabel, 'Build Status');
+    const shortConfigLabel = formatCviShortConfigLabel(this.buildMode, customConfig);
+    const report = this.beginOutput(`${rebuild ? 'Rebuild' : 'Build'} ${ref.name}${singleProjectOnly ? ' (Project only)' : ''}`, true, path.basename(ref.absolutePath), shortConfigLabel, 'Build Status');
     let success = false;
     let failedAt = '';
     try {
@@ -389,7 +392,8 @@ export class CviBuildService {
       if (autoDebugLibraries) {
         let anyChanged = false;
         for (const item of order) {
-          const { isDebug, is64 } = resolveBuildConfigFlags(item.absolutePath, this.buildMode, customConfig);
+          const effective = this.resolveProjectEffectiveBuildConfig(item, ref);
+          const { isDebug, is64 } = resolveBuildConfigFlags(item.absolutePath, effective.mode, effective.customName);
           const result = this.parser.synchronizeProjectLibraries(item.absolutePath, isDebug, is64);
           if (result.changed) {
             anyChanged = true;
@@ -702,6 +706,10 @@ export class CviBuildService {
     }
   }
 
+  /**
+   * Opens the Batch Build modal letting the user select standard and custom configurations from
+   * the project `.prj`, choose Build/Rebuild/Clean, and execute them sequentially.
+   */
   async batchBuildModal(projectRef?: CviWorkspaceProjectRef): Promise<void> {
     if (guardBuildWhileDebugging('run batch build', this.output)) {
       return;
@@ -724,27 +732,25 @@ export class CviBuildService {
       { label: 'Release64 (R64)', description: '64-bit Release configuration', mode: 'release64' }
     ];
 
-    // 2. Read the .prj file to find custom configurations
+    // 2. Discover custom configurations from native .prj sections ([Custom Build Config N] / legacy [Build Config N])
     try {
-      const prjContent = fs.readFileSync(ref.absolutePath, 'utf-8');
-      const customRegex = /^\[Build Config \d+ (.+)\]$/gm;
-      const standardConfigs = ['Debug', 'Release', 'Debug64', 'Release64'];
-      let match;
-      
-      while ((match = customRegex.exec(prjContent)) !== null) {
-        const configName = match[1].trim();
-        // Add to the list only the configurations that are not already among the standard ones
-        if (!standardConfigs.includes(configName)) {
-          modeItems.push({
-            label: `Custom: ${configName}`,
-            description: `Custom build configuration from .prj`,
-            mode: 'release', // Fallback base mode, will be ignored by -config
-            isCustom: true,
-            customName: configName
-          });
+      const standardSet = new Set(['debug', 'release', 'debug64', 'release64']);
+      const customs = this.parser.getCustomConfigurations(ref.absolutePath);
+      for (const custom of customs) {
+        const configName = custom.name.trim();
+        if (!configName || standardSet.has(configName.toLowerCase())) {
+          continue;
         }
+        const baseMode = standardModeFromFlags(Boolean(custom.is64Bit), Boolean(custom.isRelease));
+        modeItems.push({
+          label: `Custom: ${configName}`,
+          description: `Custom build configuration (${custom.is64Bit ? '64-bit' : '32-bit'} ${custom.isRelease ? 'Release' : 'Debug'})`,
+          mode: baseMode,
+          isCustom: true,
+          customName: configName
+        });
       }
-    } catch (e) {
+    } catch {
       this.output.appendLine(`[CVI] Could not parse custom configs from ${ref.absolutePath}`);
     }
 
@@ -808,15 +814,20 @@ export class CviBuildService {
         async (progress) => {
           for (let i = 0; i < selected.length; i++) {
             const item = selected[i];
-            const configLabel = item.isCustom ? item.customName! : item.mode.toUpperCase();
+            const configDisplayName = formatCviShortConfigLabel(item.mode, item.isCustom ? item.customName : undefined);
+            const batchVerb = actionChoice.action === 'clean'
+              ? 'cleaning'
+              : actionChoice.action === 'rebuild'
+                ? 'rebuilding'
+                : 'building';
             if (i > 0) {
               this.output.appendLine('');
               this.traceOutput.appendLine('');
             }
-            progress.report({ message: `[${i + 1}/${selected.length}] ${configLabel}...` });
-            this.traceOutput.appendLine(`--- [Batch ${actionChoice.label}] Setting build mode to: ${configLabel} ---`);
+            progress.report({ message: `[${i + 1}/${selected.length}] ${configDisplayName}...` });
+            this.traceOutput.appendLine(`--- [Batch ${actionChoice.label}] Setting build mode to: ${configDisplayName} ---`);
             
-            this.output.appendLine(`${actionChoice.label} ${configLabel}`);
+            this.output.appendLine(`Batch ${batchVerb} configuration: ${configDisplayName} =========`);
             
             // set the base buildMode
             await vscode.workspace.getConfiguration('labwindowsCvi').update('buildMode', item.mode, vscode.ConfigurationTarget.Workspace);
@@ -845,8 +856,8 @@ export class CviBuildService {
               if (this._abortRequested) {
                 return;
               }
-              this.output.appendLine(`\n[CVI] !!! Batch ${actionChoice.label} aborted: failed on ${configLabel} !!!`);
-              vscode.window.showErrorMessage(`LabWindows/CVI: Batch ${actionChoice.label} failed on ${configLabel} configuration.`);
+              this.output.appendLine(`\n[CVI] !!! Batch ${actionChoice.label} aborted: failed on ${configDisplayName} !!!`);
+              vscode.window.showErrorMessage(`LabWindows/CVI: Batch ${actionChoice.label} failed on ${configDisplayName} configuration.`);
               return;
             }
             successCount++;
@@ -999,8 +1010,8 @@ export class CviBuildService {
         },
         async () => {
           const customConfig = options?.configOverride?.trim() || vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-          const configLabel = formatConfigurationLabel(this.buildMode, customConfig);
-          const report = this.beginOutput(`Compile ${baseName}`, !silent, baseName, configLabel, 'Build Status');
+          const shortConfigLabel = formatCviShortConfigLabel(this.buildMode, customConfig);
+          const report = this.beginOutput(`Compile ${baseName}`, !silent, baseName, shortConfigLabel, 'Build Status');
           let success = false;
           let resultDiagnostics: ParsedCviDiagnostic[] = [];
           let combinedOutput = '';
@@ -1041,7 +1052,7 @@ export class CviBuildService {
               action: 'compileFile',
               projectPath: ref.absolutePath,
               filePath: resolvedPath,
-              configuration: configLabel,
+              configuration: shortConfigLabel,
               output: combinedOutput || (success ? `${baseName} compiled successfully.` : 'Compilation failed.'),
               diagnostics: resultDiagnostics.map((d) => ({
                 severity: d.severity,
@@ -1224,6 +1235,9 @@ export class CviBuildService {
     await this.openInCvi(panelPath, this.workspaces.currentWorkspace, true);
   }
 
+  /**
+   * Initializes structured build report state, clears Output/Trace channels, and prints the header.
+   */
   private beginOutput(
     label: string,
     isLegacy = false,
@@ -1253,8 +1267,11 @@ export class CviBuildService {
 
     if (isLegacy) {
       const targetLabel = projectName ? `${projectName}` : label;
-      const effectiveConfig = configLabel || formatConfigurationLabel(this.buildMode);
-      this.output.appendLine(`${headerVerb} (${targetLabel}, ${effectiveConfig})`);
+      const effectiveConfig = configLabel || formatCviShortConfigLabel(this.buildMode);
+      const headerLine = headerVerb === 'Build Status'
+        ? `Building ${targetLabel}  [${effectiveConfig}]`
+        : `${headerVerb} (${targetLabel}, ${effectiveConfig})`;
+      this.output.appendLine(headerLine);
 
       const detail = this.logDetail();
       this.traceOutput.appendLine('='.repeat(80));
@@ -1405,58 +1422,56 @@ export class CviBuildService {
     return installation;
   }
 
+  /**
+   * Resolves the effective Legacy build configuration for a project in a dependency chain,
+   * using the shared dependency custom configuration / standard fallback resolver.
+   */
   resolveProjectEffectiveBuildConfig(
     item: CviWorkspaceProjectRef,
     activeRef?: CviWorkspaceProjectRef
   ): { mode: CviBuildMode; customName?: string; displayLabel: string } {
     const config = vscode.workspace.getConfiguration('labwindowsCvi');
     const activeCustom = config.get<string>('customBuildConfiguration', '').trim();
-    const baseMode = this.buildMode;
-    const is64Bit = baseMode.toLowerCase().endsWith('64');
-    const isRelease = baseMode.toLowerCase().startsWith('release');
-    const standardLabel = modeDescription(baseMode);
-
-    if (!activeCustom) {
-      return { mode: baseMode, displayLabel: standardLabel };
-    }
-
     const currentActive = activeRef ?? this.workspaces.activeProjectRef;
     const isActive = currentActive
       ? item.absolutePath.toLowerCase() === currentActive.absolutePath.toLowerCase()
       : true;
 
-    if (isActive) {
-      return {
-        mode: baseMode,
-        customName: activeCustom,
-        displayLabel: `${activeCustom} (${standardLabel})`
-      };
-    }
+    const primaryFlags = resolveBuildConfigFlags(
+      currentActive?.absolutePath ?? item.absolutePath,
+      this.buildMode,
+      activeCustom || undefined
+    );
+    const primaryIs64 = primaryFlags.is64;
+    const primaryIsRelease = !primaryFlags.isDebug;
 
-    // For secondary projects: check if a custom config with same name, bitness, and mode exists
-    try {
-      const customs = this.parser.getCustomConfigurations(item.absolutePath);
-      const matching = customs.find(
-        (c) =>
-          c.name.toLowerCase() === activeCustom.toLowerCase() &&
-          c.is64Bit === is64Bit &&
-          c.isRelease === isRelease
-      );
-      if (matching) {
-        return {
-          mode: baseMode,
-          customName: matching.name,
-          displayLabel: `${matching.name} (${standardLabel})`
-        };
+    let customConfigsOverride;
+    if (!isActive && activeCustom) {
+      try {
+        customConfigsOverride = this.parser.getCustomConfigurations(item.absolutePath);
+      } catch {
+        customConfigsOverride = [];
       }
-    } catch {
-      // Ignore parsing errors on secondary projects
     }
 
-    // Otherwise, build secondary project using its standard configuration matching same bitness & mode
+    const resolved = resolveDependencyBuildConfiguration({
+      projectPath: item.absolutePath,
+      isPrimaryProject: isActive,
+      baseMode: this.buildMode,
+      customConfig: activeCustom || undefined,
+      is64Bit: primaryIs64,
+      isRelease: primaryIsRelease,
+      customConfigsOverride
+    });
+    const standardLabel = modeDescription(resolved.mode);
+    const displayLabel = resolved.isCustom && resolved.customName
+      ? `${resolved.customName} (${standardLabel})`
+      : (resolved.isFallbackStandard ? `${standardLabel} (Standard fallback)` : standardLabel);
+
     return {
-      mode: baseMode,
-      displayLabel: `${standardLabel} (Standard fallback)`
+      mode: resolved.mode,
+      customName: resolved.customName,
+      displayLabel
     };
   }
 

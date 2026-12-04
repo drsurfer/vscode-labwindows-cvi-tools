@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
-import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
+import { EffectiveDependencyBuildConfig, resolveBuildConfigFlags, resolveDependencyBuildConfiguration } from '../model/cviBuildOptionsModel';
 import { CviNativeTargetSettings } from '../model/cviTargetSettings';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviInstallationService } from './cviInstallationService';
@@ -201,6 +201,10 @@ export class CviDiscreteBuildService {
     }
   }
 
+  /**
+   * Resolves the primary project's build configuration from VS Code settings and any explicit override,
+   * deriving exact bitness and Debug/Release flags from the `.prj` custom configuration when active.
+   */
   private resolveConfiguration(
     projectPath: string,
     configOverride?: string
@@ -248,6 +252,58 @@ export class CviDiscreteBuildService {
     };
   }
 
+  /**
+   * Resolves the effective configuration for a project in a dependency build order:
+   * uses the custom configuration if the dependency defines one with matching name, bitness, and
+   * Debug/Release mode; otherwise falls back to the standard configuration with matching characteristics.
+   */
+  private resolveProjectStepConfiguration(
+    item: CviWorkspaceProjectRef,
+    primaryRef: CviWorkspaceProjectRef,
+    topCfg: {
+      mode: CviBuildMode;
+      customConfig: string;
+      isCustom: boolean;
+      is64: boolean;
+      isRelease: boolean;
+      displayLabel: string;
+      shortLabel: string;
+    }
+  ): EffectiveDependencyBuildConfig & { displayLabel: string; shortLabel: string } {
+    const isPrimary = item.absolutePath.toLowerCase() === primaryRef.absolutePath.toLowerCase();
+    let customConfigsOverride;
+    if (!isPrimary && topCfg.isCustom) {
+      try {
+        customConfigsOverride = this.parser.getCustomConfigurations(item.absolutePath);
+      } catch {
+        customConfigsOverride = [];
+      }
+    }
+    const resolved = resolveDependencyBuildConfiguration({
+      projectPath: item.absolutePath,
+      isPrimaryProject: isPrimary,
+      baseMode: topCfg.mode,
+      customConfig: topCfg.isCustom ? topCfg.customConfig : undefined,
+      is64Bit: topCfg.is64,
+      isRelease: topCfg.isRelease,
+      customConfigsOverride
+    });
+    const standardLabel = modeDescription(resolved.mode);
+    const shortLabel = formatCviShortConfigLabel(resolved.mode, resolved.isCustom ? resolved.customName : undefined);
+    const displayLabel = resolved.isCustom && resolved.customName
+      ? `${resolved.customName} (${standardLabel})`
+      : (resolved.isFallbackStandard ? `${standardLabel} (Standard fallback)` : standardLabel);
+    return {
+      ...resolved,
+      displayLabel,
+      shortLabel
+    };
+  }
+
+  /**
+   * Builds or rebuilds a LabWindows/CVI project and its workspace dependencies in topological order
+   * using generated Ninja build scripts, Clang/CVI resource tools, and pre/custom/post build actions.
+   */
   async build(
     rebuild = false,
     projectRef?: CviWorkspaceProjectRef,
@@ -594,6 +650,10 @@ export class CviDiscreteBuildService {
     }
   }
 
+  /**
+   * Executes the discrete Ninja build pipeline across all dependency-ordered projects,
+   * resolving per-dependency custom or fallback standard configurations before generating Ninja files.
+   */
   private async executeBuild(
     rebuild: boolean,
     ref: CviWorkspaceProjectRef,
@@ -626,16 +686,18 @@ export class CviDiscreteBuildService {
 
     const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
     const topCfg = this.resolveConfiguration(ref.absolutePath, options?.configOverride);
-    const customConfig = topCfg.customConfig;
-    const isCustom = topCfg.isCustom;
-    const mode = topCfg.mode;
-    const is64 = topCfg.is64;
-    const isRelease = topCfg.isRelease;
-    const displayLabel = topCfg.displayLabel;
+    const resolvedConfigs = new Map<string, ReturnType<CviDiscreteBuildService['resolveProjectStepConfiguration']>>();
+    for (const item of order) {
+      resolvedConfigs.set(item.absolutePath.toLowerCase(), this.resolveProjectStepConfiguration(item, ref, topCfg));
+    }
 
     const hostCores = Math.max(1, os.cpus()?.length || 4);
     const workspacePath = this.workspaces.currentWorkspace?.path;
-    const buildOptions = this.parser.getNativeBuildOptions(ref.absolutePath, workspacePath, isCustom ? customConfig : mode);
+    const buildOptions = this.parser.getNativeBuildOptions(
+      ref.absolutePath,
+      workspacePath,
+      topCfg.isCustom ? topCfg.customConfig : topCfg.mode
+    );
     let concurrency = buildOptions.concurrentCompiles;
     if (!concurrency || concurrency < 1 || concurrency > hostCores) {
       concurrency = hostCores;
@@ -646,7 +708,7 @@ export class CviDiscreteBuildService {
     }
     const bar = '='.repeat(80);
     this.traceOutput.appendLine(bar);
-    this.traceOutput.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
+    this.traceOutput.appendLine(` CVI DISCRETE BUILD (NINJA) | ${rebuild ? 'REBUILD' : 'BUILD'} | ${topCfg.displayLabel}${singleProjectOnly ? ' | PROJECT ONLY' : ''}`);
     this.traceOutput.appendLine(` Workspace project order : ${order.map((o) => o.name).join(' -> ')}`);
     this.traceOutput.appendLine(` Ninja Executable        : ${ninjaExe}`);
     this.traceOutput.appendLine(` Parallelism (Ninja -j)  : ${concurrency} thread(s) (Host logical cores: ${hostCores})`);
@@ -657,8 +719,8 @@ export class CviDiscreteBuildService {
     if (autoDebugLibraries) {
       let anyChanged = false;
       for (const item of order) {
-        const { isDebug: isItemDebug, is64: isItem64 } = resolveBuildConfigFlags(item.absolutePath, mode, customConfig);
-        const result = this.parser.synchronizeProjectLibraries(item.absolutePath, isItemDebug, isItem64);
+        const itemCfg = resolvedConfigs.get(item.absolutePath.toLowerCase())!;
+        const result = this.parser.synchronizeProjectLibraries(item.absolutePath, !itemCfg.isRelease, itemCfg.is64Bit);
         if (result.changed) {
           anyChanged = true;
           const msgParts: string[] = [];
@@ -671,7 +733,7 @@ export class CviDiscreteBuildService {
           if (result.convertedPaths.length > 0) {
             msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
           }
-          this.traceOutput.appendLine(`[CVI] Auto libraries sync (${item.name} - ${displayLabel}): ${msgParts.join(' | ')}`);
+          this.traceOutput.appendLine(`[CVI] Auto libraries sync (${item.name} - ${itemCfg.displayLabel}): ${msgParts.join(' | ')}`);
         }
       }
       if (anyChanged) {
@@ -685,7 +747,6 @@ export class CviDiscreteBuildService {
         options.capturedDiagnostics.push(...allDiagnostics);
       }
     };
-    const shortConfigLabel = topCfg.shortLabel;
     let builtProjects = 0;
     let upToDateProjects = 0;
     const emitSummaryFooter = (failedCount: number): void => {
@@ -700,8 +761,17 @@ export class CviDiscreteBuildService {
         return false;
       }
       const item = order[i];
+      const itemCfg = resolvedConfigs.get(item.absolutePath.toLowerCase())!;
+      const mode = itemCfg.mode;
+      const customConfig = itemCfg.customName ?? '';
+      const isCustom = itemCfg.isCustom;
+      const is64 = itemCfg.is64Bit;
+      const isRelease = itemCfg.isRelease;
+      const displayLabel = itemCfg.displayLabel;
+      const shortConfigLabel = itemCfg.shortLabel;
+
       progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
-      emitMain(`Build Status (${path.basename(item.absolutePath)} - ${shortConfigLabel})`);
+      emitMain(`Building ${path.basename(item.absolutePath)}  [${shortConfigLabel}]`);
 
       const project = this.workspaces.getProject(item);
       if (!project) {
@@ -738,6 +808,7 @@ export class CviDiscreteBuildService {
       });
 
       this.traceOutput.appendLine(`--- [${i + 1}/${order.length}] Project: ${item.name} ---`);
+      this.traceOutput.appendLine(`  Config       : ${displayLabel}`);
       this.traceOutput.appendLine(`  Target Path  : ${normTarget}`);
       this.traceOutput.appendLine(`  Output Dir   : ${outputDir}`);
       this.traceOutput.appendLine(`  Target Type  : ${project.targetType}`);
@@ -1037,6 +1108,10 @@ export class CviDiscreteBuildService {
     return true;
   }
 
+  /**
+   * Cleans Ninja build directories and target outputs across the primary project and its
+   * resolved dependencies (respecting per-dependency custom configuration or standard fallback).
+   */
   async clean(projectRef?: CviWorkspaceProjectRef, singleProjectOnly = false): Promise<void> {
     if (guardBuildWhileDebugging('clean (Ninja)', this.output)) {
       return;
@@ -1048,6 +1123,7 @@ export class CviDiscreteBuildService {
     }
 
     const order = singleProjectOnly ? [ref] : this.projectSettings.getBuildOrder(ref);
+    const topCfg = this.resolveConfiguration(ref.absolutePath);
     this.output.show(true);
     let totalRemoved = 0;
     const workspaceRoot = this.workspaces.currentWorkspace?.path
@@ -1055,14 +1131,13 @@ export class CviDiscreteBuildService {
       : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
 
     for (const item of order) {
+      const itemCfg = this.resolveProjectStepConfiguration(item, ref, topCfg);
       const projectDir = path.dirname(item.absolutePath);
-      this.traceOutput.appendLine(`Cleaning build artifacts for ${item.name}`);
+      this.traceOutput.appendLine(`Cleaning build artifacts for ${item.name} (${itemCfg.displayLabel})`);
       totalRemoved += executeExtendedClean(workspaceRoot, projectDir, this.output, item.absolutePath);
 
       // Also remove target output if exists
-      const mode = this.buildMode;
-      const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-      const targetPath = this.parser.getTargetPath(item.absolutePath, customConfig || mode);
+      const targetPath = this.parser.getTargetPath(item.absolutePath, itemCfg.isCustom ? itemCfg.customName! : itemCfg.mode);
       if (targetPath && fs.existsSync(targetPath)) {
         try {
           fs.rmSync(targetPath, { force: true });
@@ -1073,7 +1148,7 @@ export class CviDiscreteBuildService {
 
       const project = this.workspaces.getProject(item);
       if (project?.targetType === 'Static Library' && targetPath) {
-        const is64 = mode === 'debug64' || mode === 'release64';
+        const is64 = itemCfg.is64Bit;
         const msvcSubdir = is64 ? 'msvc64' : 'msvc';
         const msvcDir = path.join(projectDir, msvcSubdir);
         const rootFileName = path.basename(targetPath);

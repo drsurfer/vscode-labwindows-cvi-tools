@@ -474,14 +474,102 @@ describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
 
       await builds.batchBuildModal(projectRef);
 
-      const secondHeaderIdx = mainOut.lines.indexOf('Build RELEASE');
+      const secondHeaderIdx = mainOut.lines.indexOf('Batch building configuration: Release =========');
       assert.ok(secondHeaderIdx > 1, `Expected second configuration header in Output, got: ${JSON.stringify(mainOut.lines)}`);
       assert.strictEqual(mainOut.lines[secondHeaderIdx - 1], '', 'Expected a blank separator line before second batch target in Output');
 
-      const secondTraceIdx = traceOut.lines.findIndex((line: string) => line.includes('Setting build mode to: RELEASE'));
+      const secondTraceIdx = traceOut.lines.findIndex((line: string) => line.includes('Setting build mode to: Release'));
       assert.ok(secondTraceIdx > 0);
       assert.strictEqual(traceOut.lines[secondTraceIdx - 1], '', 'Expected a blank separator line before second batch target in Build Trace');
     } finally {
+      (vscode.window as any).showQuickPick = origQuickPick;
+      (vscode.debug as any).activeDebugSession = origActive;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('batchBuildModal discovers [Custom Build Config N] sections and formats rebuilding/cleaning headers', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-batch-custom-'));
+    const prjPath = path.join(tmpDir, 'CustomApp.prj');
+    const cwsPath = path.join(tmpDir, 'CustomApp.cws');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2600',
+        'Target Type = "Executable"',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 1',
+        '[Custom Build Config 1]',
+        'Config Name = "Profiling64"',
+        'Is 64-Bit = True',
+        'Is Release = False'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      cwsPath,
+      '[Workspace Header]\nVersion = 2600\nNumber of Projects = 1\nActive Project = 1\nProject 0001 = "CustomApp.prj"\n',
+      'utf8'
+    );
+
+    const origActive = vscode.debug.activeDebugSession;
+    const origQuickPick = vscode.window.showQuickPick;
+    const origGetConfiguration = vscode.workspace.getConfiguration;
+    const configValues: Record<string, any> = { buildMode: 'debug', customBuildConfiguration: '', buildEngine: 'ninja' };
+    const seenModes: string[] = [];
+    let capturedCustomPick: any;
+    let pickStep = 0;
+    (vscode.debug as any).activeDebugSession = undefined;
+    (vscode.workspace as any).getConfiguration = () => ({
+      get: (key: string, fallback?: any) => (key in configValues ? configValues[key] : fallback),
+      update: async (key: string, value: any) => {
+        configValues[key] = value;
+      }
+    });
+    (vscode.window as any).showQuickPick = async (items: any[]) => {
+      pickStep++;
+      if (pickStep === 1) {
+        capturedCustomPick = items.find((it) => it.isCustom && it.customName === 'Profiling64');
+        return capturedCustomPick ? [capturedCustomPick] : [];
+      }
+      return items.find((it) => it.action === 'clean');
+    };
+
+    try {
+      const parser = new CviParser();
+      const projectRef = { index: 1, name: 'CustomApp', relativePath: 'CustomApp.prj', absolutePath: prjPath, exists: true };
+      const fakeWorkspaces: any = {
+        currentWorkspace: { path: cwsPath, name: 'CustomApp', activeProjectIndex: 1, projects: [projectRef] },
+        activeProjectRef: projectRef,
+        synchronizeLibrariesForWorkspace: () => undefined,
+        refresh: () => undefined
+      };
+      const mainOut = new MockOutputChannel('LabWindows/CVI') as any;
+      const traceOut = new MockOutputChannel('LabWindows/CVI Build Trace') as any;
+      const builds = new CviBuildService(parser, fakeWorkspaces, {} as any, {} as any, {} as any, mainOut, traceOut, {} as any);
+      builds.setDiscreteBuildService({
+        build: async () => true,
+        clean: async () => {
+          seenModes.push(vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildMode', ''));
+        }
+      } as any);
+
+      await builds.batchBuildModal(projectRef);
+
+      assert.ok(capturedCustomPick, 'Expected Profiling64 custom configuration in Batch Build QuickPick');
+      assert.strictEqual(capturedCustomPick.mode, 'debug64', 'Expected custom config base mode to reflect Is 64-Bit = True, Is Release = False');
+      assert.ok(
+        mainOut.lines.includes('Batch cleaning configuration: Profiling64 ========='),
+        `Expected cleaning batch header, got: ${JSON.stringify(mainOut.lines)}`
+      );
+      assert.strictEqual(seenModes[0], 'debug64', 'Expected batch loop to apply custom config base buildMode debug64');
+    } finally {
+      (vscode.workspace as any).getConfiguration = origGetConfiguration;
       (vscode.window as any).showQuickPick = origQuickPick;
       (vscode.debug as any).activeDebugSession = origActive;
       fs.rmSync(tmpDir, { recursive: true, force: true });
