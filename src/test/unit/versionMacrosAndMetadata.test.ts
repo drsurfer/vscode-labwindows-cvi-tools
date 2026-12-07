@@ -4,7 +4,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { suite, test } from 'node:test';
 import {
+  applyIncrementBitmask,
+  encodeIncrementVersionBitmask,
   expandCviVersionMacros,
+  formatCleanNumericVersionCommas,
   formatNumericVersionDots,
   hasTargetVersionAutoIncrement,
   hasVersionAutoIncrement,
@@ -13,7 +16,8 @@ import {
   normalizeNumericVersionCommas,
   parseNativeTargetSettings,
   parseNumericVersionParts,
-  parseNumericVersionSegments
+  parseNumericVersionSegments,
+  writeNativeTargetSettings
 } from '../../model/cviTargetSettings';
 import { parseCompanyNameFromRc, probeCviCompanyName } from '../../utils/cviCompanyProbe';
 import { parsePeFixedFileVersion, parsePeVersionStringValue, readPeFileVersion } from '../../utils/peVersionReader';
@@ -148,7 +152,12 @@ suite('PE Version Reader, Company Probe, and Numeric Version Auto-Increment Test
     assert.strictEqual(expanded, '1.0.0.0|2.3.4.5||20.0.3.49152');
   });
 
-  test('incrementReleaseTargetVersionFields increments Release numeric versions in .prj without altering Debug', () => {
+  test('incrementReleaseTargetVersionFields increments Release numeric versions via Increment Version Numbers bitmask cleanly without + in .prj', () => {
+    assert.strictEqual(encodeIncrementVersionBitmask('1,0,0+,0+', '1,0,0,0+'), 140);
+    assert.strictEqual(applyIncrementBitmask('1,0,0,0', 140 & 0x0f, '.'), '1.0.0+.0+');
+    assert.strictEqual(applyIncrementBitmask('1,0,0,0', (140 >> 4) & 0x0f, '.'), '1.0.0.0+');
+    assert.strictEqual(formatCleanNumericVersionCommas('1.0+.0.0+'), '1,0,0,0');
+
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-autoinc-prj-'));
     try {
       const prjPath = path.join(tempDir, 'TestApp.prj');
@@ -163,32 +172,96 @@ suite('PE Version Reader, Company Probe, and Numeric Version Auto-Increment Test
           'Config Name = "Debug"',
           'Is 64-Bit = False',
           'Is Release = False',
-          'Numeric File Version = "1,0+,0,0+"',
+          'Numeric File Version = "1,0,0,0"',
           'Numeric Prod Version = "1,0,0,0"',
+          'Increment Version Numbers = 140',
           '',
           '[Default Build Config Release]',
           'Config Name = "Release"',
           'Is 64-Bit = False',
           'Is Release = True',
-          'Numeric File Version = "1,0+,0,0+"',
-          'Numeric Prod Version = "2,0+,1,4+"',
+          'Numeric File Version = "1,0,0,0"',
+          'Numeric Prod Version = "2,0,1,4"',
+          'Increment Version Numbers = 140',
           ''
         ].join('\r\n'),
         'utf8'
       );
 
+      const beforeRel = parseNativeTargetSettings(prjPath, 'release');
+      assert.strictEqual(beforeRel.versionInfo.numericFileVersion, '1,0,0+,0+');
+      assert.strictEqual(beforeRel.versionInfo.numericProductVersion, '2,0,1,4+');
+
       const bump1 = incrementReleaseTargetVersionFields(prjPath, 'release');
       assert.strictEqual(bump1.updated, true);
       assert.strictEqual(bump1.changes.length, 2);
 
-      const releaseSettings1 = parseNativeTargetSettings(prjPath, 'release');
-      assert.strictEqual(releaseSettings1.versionInfo.numericFileVersion, '1,1+,0,1+');
-      assert.strictEqual(releaseSettings1.versionInfo.numericProductVersion, '2,1+,1,5+');
+      const rawPrj = fs.readFileSync(prjPath, 'utf8');
+      assert.ok(rawPrj.includes('Numeric File Version = "1,0,1,1"'), 'Incremented .prj value must remain clean without +');
+      assert.ok(rawPrj.includes('Numeric Prod Version = "2,0,1,5"'), 'Incremented .prj product value must remain clean without +');
+      assert.ok(rawPrj.includes('Increment Version Numbers = 140'), 'Bitmask must remain preserved in .prj');
 
-      const debugSettings = parseNativeTargetSettings(prjPath, 'debug');
-      assert.strictEqual(debugSettings.versionInfo.numericFileVersion, '1,0+,0,0+');
+      const releaseSettings1 = parseNativeTargetSettings(prjPath, 'release');
+      assert.strictEqual(releaseSettings1.versionInfo.numericFileVersion, '1,0,1+,1+');
+      assert.strictEqual(releaseSettings1.versionInfo.numericProductVersion, '2,0,1,5+');
+
+      // Saving via writeNativeTargetSettings stores clean commas and encoded Increment Version Numbers
+      writeNativeTargetSettings(prjPath, 'debug', {
+        ...parseNativeTargetSettings(prjPath, 'debug'),
+        outputPath: path.join(tempDir, 'TestApp_dbg.exe'),
+        versionInfo: {
+          ...parseNativeTargetSettings(prjPath, 'debug').versionInfo,
+          numericFileVersion: '1,2+,3,4',
+          numericProductVersion: '5+,6,7,8'
+        }
+      });
+      const afterWrite = fs.readFileSync(prjPath, 'utf8');
+      assert.ok(afterWrite.includes('Numeric File Version = "1,2,3,4"'));
+      assert.ok(afterWrite.includes('Numeric Prod Version = "5,6,7,8"'));
+      assert.ok(afterWrite.includes('Increment Version Numbers = 18'), 'Expected bit 1 (2) + bit 4 (16) = 18');
+
+      const niSample = path.resolve(__dirname, '../../../ni/Console/User Interface Application.prj');
+      if (fs.existsSync(niSample)) {
+        const sampleRel = parseNativeTargetSettings(niSample, 'release');
+        assert.strictEqual(formatNumericVersionDots(sampleRel.versionInfo.numericFileVersion), '1.0.0+.0+');
+        assert.strictEqual(formatNumericVersionDots(sampleRel.versionInfo.numericProductVersion), '1.0.0.0+');
+      }
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  test('expandCviVersionMacros expands all CVI date/time specifiers, # modifier, fractional seconds, and %% escaping in single pass', () => {
+    const fixed = new Date(2026, 0, 5, 4, 3, 2, 42); // Mon Jan 05 2026 04:03:02.042
+    const ctx = {
+      mode: 'release64',
+      outputPath: 'App64.exe',
+      applicationTitle: 'MyApp',
+      numericFileVersion: '9,8,7,6',
+      numericProductVersion: '4,3,2,1',
+      companyName: '100% Corp',
+      configName: 'Release64',
+      cviYear: '2020',
+      cviVer: '20.0.3.49152',
+      now: fixed
+    };
+
+    assert.strictEqual(
+      expandCviVersionMacros('%Y-%m-%d %H:%M:%S.%f|%2f|%5f|%#S.%#3f', ctx),
+      '2026-01-05 04:03:02.042|04|04200|2.42'
+    );
+    assert.strictEqual(
+      expandCviVersionMacros('%#Y-%#m-%#d %#H:%#I:%#M %I %w %j|%#j %U|%#U %W|%#W %y|%#y', ctx),
+      '2026-1-5 4:4:3 04 1 005|5 01|1 01|1 26|26'
+    );
+    assert.strictEqual(
+      expandCviVersionMacros('%%Y|%%company|%company|%f1.%f2|%p1.%p2 %p|%configname', ctx),
+      `%Y|%company|100% Corp|9.8|4.3 ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', hour12: true }).formatToParts(fixed).find((p) => p.type === 'dayPeriod')?.value ?? 'AM'}|Release64`
+    );
+
+    const localeRes = expandCviVersionMacros('%a|%A|%b|%B|%x|%X|%c|%z|%Z', ctx);
+    const parts = localeRes.split('|');
+    assert.strictEqual(parts.length, 9);
+    assert.ok(parts.every((p, idx) => idx >= 7 || p.length > 0), 'Expected non-empty locale date/time/day/month segments');
   });
 });

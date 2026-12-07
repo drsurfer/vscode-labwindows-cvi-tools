@@ -473,7 +473,7 @@ Sign = False
       assert.ok(!fakePanel.webview.html.includes('id="settingsFilter"'), 'Expected filter search input to be removed');
       assert.ok(!fakePanel.webview.html.includes('id="sectionNav"'), 'Expected jump-to-section select to be removed');
 
-      // Saving dot-separated numeric version with '+' auto-increment markers persists comma-separated CVI format
+      // Saving dot-separated numeric version with '+' auto-increment markers persists clean comma numbers + Increment Version Numbers bitmask
       const updatedBeforeSave = parser.getNativeTargetSettings(prjPath, 'debug');
       const projSettingsForVer = settingsSvc.getSettings(projectRef, 'debug');
       await onMessageHandler?.({
@@ -486,10 +486,13 @@ Sign = False
           versionInfo: { ...updatedBeforeSave.versionInfo, numericFileVersion: '4.5+.6.7+' }
         }
       });
+      const prjAfterVerSave = fs.readFileSync(prjPath, 'utf8');
+      assert.ok(prjAfterVerSave.includes('Numeric File Version = "4,5,6,7"'), 'Expected clean numeric version without + inside .prj');
+      assert.ok(prjAfterVerSave.includes('Increment Version Numbers = 10'), 'Expected Increment Version Numbers bitmask (bit1=2 + bit3=8 = 10) in .prj');
       assert.strictEqual(
         parser.getNativeTargetSettings(prjPath, 'debug').versionInfo.numericFileVersion,
         '4,5+,6,7+',
-        'Expected dot-separated UI numeric version with + markers to persist cleanly in CVI comma format'
+        'Expected parsed UI numeric version to reconstruct + markers from Increment Version Numbers bitmask'
       );
 
       // Simulate external custom config creation while panel is already open

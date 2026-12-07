@@ -188,6 +188,53 @@ export function incrementNumericVersionString(
 }
 
 /**
+ * Formats a numeric version string into clean comma-separated `n,n,n,n` `.prj` format without `+` markers.
+ */
+export function formatCleanNumericVersionCommas(value?: string): string {
+  return parseNumericVersionParts(value).join(',');
+}
+
+/**
+ * Encodes `+` auto-increment markers from numeric File (`bits 0..3`) and Product (`bits 4..7`) versions
+ * into the 8-bit integer stored in native CVI `.prj` `Increment Version Numbers`.
+ */
+export function encodeIncrementVersionBitmask(
+  numericFileVersion?: string,
+  numericProductVersion?: string
+): number {
+  let mask = 0;
+  const fileSegs = parseNumericVersionSegments(numericFileVersion);
+  const prodSegs = parseNumericVersionSegments(numericProductVersion);
+  for (let i = 0; i < 4; i++) {
+    if (fileSegs[i].increment) {
+      mask |= 1 << i;
+    }
+    if (prodSegs[i].increment) {
+      mask |= 1 << (4 + i);
+    }
+  }
+  return mask & 0xff;
+}
+
+/**
+ * Applies a 4-bit auto-increment mask (`bit 0..3`) onto a numeric version string, attaching `+`
+ * to each marked field for in-memory model & UI display.
+ */
+export function applyIncrementBitmask(
+  versionStr: string | undefined,
+  nibbleMask: number,
+  separator: ',' | '.' = ','
+): string {
+  const segments = parseNumericVersionSegments(versionStr);
+  return segments
+    .map((seg, i) => {
+      const increment = seg.increment || Boolean(nibbleMask & (1 << i));
+      return `${seg.value}${increment ? '+' : ''}`;
+    })
+    .join(separator);
+}
+
+/**
  * Normalizes a numeric version string into CVI `.prj` comma-separated `n,n,n,n` format,
  * preserving `+` auto-increment markers.
  */
@@ -215,8 +262,95 @@ export function formatNumericVersionDots(value?: string): string {
     .join('.');
 }
 
+function formatFractionalSeconds(ms: number, precisionRaw: string | undefined, stripZeros: boolean): string {
+  const digits = precisionRaw ? Math.min(20, Math.max(1, parseInt(precisionRaw, 10))) : 3;
+  let raw: string;
+  if (digits >= 3) {
+    raw = String(ms).padStart(3, '0').padEnd(digits, '0');
+  } else {
+    const scale = Math.pow(10, digits);
+    const rounded = Math.min(scale - 1, Math.round((ms / 1000) * scale));
+    raw = String(rounded).padStart(digits, '0');
+  }
+  return stripZeros ? raw.replace(/^0+(?=\d)/, '') : raw;
+}
+
+function formatCviDateTimeSpecifier(
+  specifier: string,
+  stripZeros: boolean,
+  now: Date
+): string {
+  const strip = (val: string): string => (stripZeros ? val.replace(/^0+(?=\d)/, '') : val);
+  const startOfYearUtc = Date.UTC(now.getFullYear(), 0, 1);
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayOfYear1 = Math.floor((todayUtc - startOfYearUtc) / 86_400_000) + 1;
+  const wday = now.getDay();
+  const monWday = (wday + 6) % 7;
+
+  switch (specifier) {
+    case 'H':
+      return strip(String(now.getHours()).padStart(2, '0'));
+    case 'I':
+      return strip(String(((now.getHours() + 11) % 12) + 1).padStart(2, '0'));
+    case 'M':
+      return strip(String(now.getMinutes()).padStart(2, '0'));
+    case 'S':
+      return strip(String(now.getSeconds()).padStart(2, '0'));
+    case 'p':
+      return (
+        new Intl.DateTimeFormat(undefined, { hour: 'numeric', hour12: true })
+          .formatToParts(now)
+          .find((part) => part.type === 'dayPeriod')?.value ?? (now.getHours() >= 12 ? 'PM' : 'AM')
+      );
+    case 'b':
+      return new Intl.DateTimeFormat(undefined, { month: 'short' }).format(now);
+    case 'B':
+      return new Intl.DateTimeFormat(undefined, { month: 'long' }).format(now);
+    case 'm':
+      return strip(String(now.getMonth() + 1).padStart(2, '0'));
+    case 'd':
+      return strip(String(now.getDate()).padStart(2, '0'));
+    case 'j':
+      return strip(String(dayOfYear1).padStart(3, '0'));
+    case 'a':
+      return new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(now);
+    case 'A':
+      return new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(now);
+    case 'w':
+      return String(wday);
+    case 'U':
+      return strip(String(Math.floor((dayOfYear1 - 1 + 7 - wday) / 7)).padStart(2, '0'));
+    case 'W':
+      return strip(String(Math.floor((dayOfYear1 - 1 + 7 - monWday) / 7)).padStart(2, '0'));
+    case 'Y':
+      return String(now.getFullYear());
+    case 'y':
+      return strip(String(now.getFullYear() % 100).padStart(2, '0'));
+    case 'x':
+      return now.toLocaleDateString();
+    case 'X':
+      return now.toLocaleTimeString();
+    case 'c':
+      return now.toLocaleString();
+    case 'z':
+      return (
+        new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+          .formatToParts(now)
+          .find((part) => part.type === 'timeZoneName')?.value ?? ''
+      );
+    case 'Z':
+      return (
+        new Intl.DateTimeFormat(undefined, { timeZoneName: 'long' })
+          .formatToParts(now)
+          .find((part) => part.type === 'timeZoneName')?.value ?? ''
+      );
+    default:
+      return `%${stripZeros ? '#' : ''}${specifier}`;
+  }
+}
+
 /**
- * Expands LabWindows/CVI `%...` substitution macros in a version/target string template.
+ * Expands LabWindows/CVI `%...` substitution macros and date/time specifiers in a single pass.
  */
 export function expandCviVersionMacros(
   template: string,
@@ -230,6 +364,7 @@ export function expandCviVersionMacros(
     configName?: string;
     cviYear?: string;
     cviVer?: string;
+    now?: Date;
   }
 ): string {
   if (!template || !template.includes('%')) {
@@ -250,38 +385,51 @@ export function expandCviVersionMacros(
 
   const fileParts = parseNumericVersionParts(context.numericFileVersion);
   const prodParts = parseNumericVersionParts(context.numericProductVersion);
+  const now = context.now ?? new Date();
 
-  const now = new Date();
-  const year = String(now.getFullYear());
-  const shortYear = String(now.getFullYear() % 100).padStart(2, '0');
-  const month = String(now.getMonth() + 1);
-  const day = String(now.getDate());
+  const namedMacros: Record<string, string> = {
+    company: context.companyName ?? '',
+    application,
+    basename,
+    filename,
+    user: username,
+    configname,
+    rel_dbg: relDbg,
+    arch,
+    cvi_year: cviYear,
+    cvi_ver: cviVer,
+    f1: fileParts[0],
+    f2: fileParts[1],
+    f3: fileParts[2],
+    f4: fileParts[3],
+    p1: prodParts[0],
+    p2: prodParts[1],
+    p3: prodParts[2],
+    p4: prodParts[3]
+  };
 
-  let result = template;
-  result = result.replace(/%company/g, context.companyName ?? '');
-  result = result.replace(/%application/g, application);
-  result = result.replace(/%basename/g, basename);
-  result = result.replace(/%filename/g, filename);
-  result = result.replace(/%user/g, username);
-  result = result.replace(/%configname/g, configname);
-  result = result.replace(/%rel_dbg/g, relDbg);
-  result = result.replace(/%arch/g, arch);
-  result = result.replace(/%f1/g, fileParts[0]);
-  result = result.replace(/%f2/g, fileParts[1]);
-  result = result.replace(/%f3/g, fileParts[2]);
-  result = result.replace(/%f4/g, fileParts[3]);
-  result = result.replace(/%p1/g, prodParts[0]);
-  result = result.replace(/%p2/g, prodParts[1]);
-  result = result.replace(/%p3/g, prodParts[2]);
-  result = result.replace(/%p4/g, prodParts[3]);
-  result = result.replace(/%cvi_year/g, cviYear);
-  result = result.replace(/%cvi_ver/g, cviVer);
-  result = result.replace(/%Y/g, year);
-  result = result.replace(/%y/g, shortYear);
-  result = result.replace(/%m/g, month);
-  result = result.replace(/%d/g, day);
-
-  return result;
+  return template.replace(
+    /%%|%(company|application|basename|filename|user|configname|rel_dbg|arch|cvi_year|cvi_ver|[fp][1-4])|%(#?)([1-9]|1\d|20)?f|%(#?)([HIMSpBbmdjaAwUWYyXxczZ])/g,
+    (
+      match,
+      named?: string,
+      fracHash?: string,
+      fracPrecision?: string,
+      dtHash?: string,
+      dtSpec?: string
+    ) => {
+      if (match === '%%') {
+        return '%';
+      }
+      if (named) {
+        return namedMacros[named] ?? match;
+      }
+      if (dtSpec) {
+        return formatCviDateTimeSpecifier(dtSpec, dtHash === '#', now);
+      }
+      return formatFractionalSeconds(now.getMilliseconds(), fracPrecision, fracHash === '#');
+    }
+  );
 }
 
 /**
@@ -353,6 +501,10 @@ export function parseNativeTargetSettings(projectPath: string, mode: CviBuildMod
   const modules = document.getSection('Modules Forced Into Executable');
   const signing = document.getSection('Signing Info') ?? new IniSection('Signing Info', []);
   const versionValue = (key: string): string => reconstructValue(config, `${key} Ex`) ?? reconstructValue(config, key) ?? '';
+  const rawIncMask = parseInt(unquote(config.get('Increment Version Numbers')) ?? '', 10);
+  const incrementMask = !Number.isNaN(rawIncMask) ? Math.max(0, Math.min(255, rawIncMask)) : 0;
+  const rawNumFileVer = unquote(config.get('Numeric File Version')) ?? '1,0,0,0';
+  const rawNumProdVer = unquote(config.get('Numeric Prod Version')) ?? '1,0,0,0';
   const outputKey = `Executable File_${configSuffix(mode)}`;
   const manifestInfoSec = document.getSection('Manifest Info');
   const manifestEmbedRaw = config.get('Manifest Embed') ?? manifestInfoSec?.get('Embed');
@@ -388,8 +540,8 @@ export function parseNativeTargetSettings(projectPath: string, mode: CviBuildMod
     useSingleHeaderForNiTypeInfo: parseBoolean(config.get('Use Single Header for NI Type Info')),
     singleHeaderNiTypeInfoFile: resolveStoredPath(config, 'Single Header NI Type Info File'),
     versionInfo: {
-      numericFileVersion: unquote(config.get('Numeric File Version')) ?? '1,0,0,0',
-      numericProductVersion: unquote(config.get('Numeric Prod Version')) ?? '1,0,0,0',
+      numericFileVersion: applyIncrementBitmask(rawNumFileVer, incrementMask & 0x0f, ','),
+      numericProductVersion: applyIncrementBitmask(rawNumProdVer, (incrementMask >> 4) & 0x0f, ','),
       comments: versionValue('Comments'),
       companyName: versionValue('Company Name'),
       fileDescription: versionValue('File Description'),
@@ -494,24 +646,34 @@ export function writeNativeTargetSettings(
     : `${Math.floor(prjVerNum / 100)}.${Math.floor((prjVerNum % 100) / 10)}.${prjVerNum % 10}.0`;
   const cviVer = macroOverrides?.cviVer || fallbackCviVer;
 
-  const normalizedFileVer = normalizeNumericVersionCommas(settings.versionInfo.numericFileVersion);
-  const normalizedProdVer = normalizeNumericVersionCommas(settings.versionInfo.numericProductVersion);
+  const incrementMask = encodeIncrementVersionBitmask(
+    settings.versionInfo.numericFileVersion,
+    settings.versionInfo.numericProductVersion
+  );
+  const cleanFileVer = formatCleanNumericVersionCommas(settings.versionInfo.numericFileVersion);
+  const cleanProdVer = formatCleanNumericVersionCommas(settings.versionInfo.numericProductVersion);
 
   const macroContext = {
     mode,
     outputPath: settings.outputPath || resolveStoredPath(createExecutable, `Executable File_${configSuffix(mode)}`),
     applicationTitle: settings.applicationTitle,
-    numericFileVersion: normalizedFileVer,
-    numericProductVersion: normalizedProdVer,
+    numericFileVersion: cleanFileVer,
+    numericProductVersion: cleanProdVer,
     companyName: macroOverrides?.companyName ?? '',
     configName: configSuffix(mode),
     cviYear,
     cviVer
   };
 
-  if (config.has('Numeric File Version') || hasAnyVersionInfo(settings.versionInfo)) {
-    config.set('Numeric File Version', quote(normalizedFileVer));
-    config.set('Numeric Prod Version', quote(normalizedProdVer));
+  if (
+    config.has('Numeric File Version') ||
+    incrementMask > 0 ||
+    config.has('Increment Version Numbers') ||
+    hasAnyVersionInfo(settings.versionInfo)
+  ) {
+    config.set('Numeric File Version', quote(cleanFileVer));
+    config.set('Numeric Prod Version', quote(cleanProdVer));
+    config.set('Increment Version Numbers', String(incrementMask));
     versionPairs.forEach(([key, value]) => {
       const existingEx = reconstructValue(config, `${key} Ex`);
       if (value.includes('%')) {
@@ -550,24 +712,32 @@ export function incrementReleaseTargetVersionFields(
   const config = getProjectModeSection(document, mode);
   const changes: string[] = [];
 
-  const fileBefore = unquote(config.get('Numeric File Version')) ?? '';
-  const fileAfter = fileBefore ? incrementNumericVersionString(fileBefore, ',') : undefined;
-  if (fileAfter && fileAfter !== fileBefore) {
-    config.set('Numeric File Version', quote(fileAfter));
-    changes.push(`Numeric File Version: ${formatNumericVersionDots(fileBefore)} -> ${formatNumericVersionDots(fileAfter)}`);
+  const rawIncMask = parseInt(unquote(config.get('Increment Version Numbers')) ?? '', 10);
+  const storedMask = !Number.isNaN(rawIncMask) ? Math.max(0, Math.min(255, rawIncMask)) : 0;
+
+  const rawFileBefore = unquote(config.get('Numeric File Version')) ?? '1,0,0,0';
+  const rawProdBefore = unquote(config.get('Numeric Prod Version')) ?? '1,0,0,0';
+  const fileWithFlags = applyIncrementBitmask(rawFileBefore, storedMask & 0x0f, ',');
+  const prodWithFlags = applyIncrementBitmask(rawProdBefore, (storedMask >> 4) & 0x0f, ',');
+  const effectiveMask = encodeIncrementVersionBitmask(fileWithFlags, prodWithFlags);
+
+  const fileBumped = incrementNumericVersionString(fileWithFlags, ',');
+  if (fileBumped) {
+    config.set('Numeric File Version', quote(formatCleanNumericVersionCommas(fileBumped)));
+    changes.push(`Numeric File Version: ${formatNumericVersionDots(fileWithFlags)} -> ${formatNumericVersionDots(fileBumped)}`);
   }
 
-  const prodBefore = unquote(config.get('Numeric Prod Version')) ?? '';
-  const prodAfter = prodBefore ? incrementNumericVersionString(prodBefore, ',') : undefined;
-  if (prodAfter && prodAfter !== prodBefore) {
-    config.set('Numeric Prod Version', quote(prodAfter));
-    changes.push(`Numeric Product Version: ${formatNumericVersionDots(prodBefore)} -> ${formatNumericVersionDots(prodAfter)}`);
+  const prodBumped = incrementNumericVersionString(prodWithFlags, ',');
+  if (prodBumped) {
+    config.set('Numeric Prod Version', quote(formatCleanNumericVersionCommas(prodBumped)));
+    changes.push(`Numeric Product Version: ${formatNumericVersionDots(prodWithFlags)} -> ${formatNumericVersionDots(prodBumped)}`);
   }
 
   if (changes.length === 0) {
     return { updated: false, changes: [] };
   }
 
+  config.set('Increment Version Numbers', String(effectiveMask));
   writeText(projectPath, document.toString());
   return { updated: true, changes };
 }
