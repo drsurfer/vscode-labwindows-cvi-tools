@@ -3,8 +3,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CviBuildMode, CviInstallation, CviProject, CviWorkspaceProjectRef } from '../model/types';
 import { CviBuildOptions, CviParser } from '../model/cviParser';
-import { CviNativeTargetSettings } from '../model/cviTargetSettings';
-import { resolveCviVersionProfile } from '../model/cviVersionProfile';
+import {
+  CviNativeTargetSettings,
+  expandTargetVersionFields,
+  parseNumericVersionParts
+} from '../model/cviTargetSettings';
+import { CviVersionProfile, resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { hasFullDevelopmentSystemLicense } from '../utils/cviInstallationDiscovery';
 import { ensureProjectBuildDirectory } from '../utils/pathUtils';
 
@@ -84,13 +88,26 @@ export class CviNinjaGenerator {
     let rcPath = '';
     let rcInputs: { icon?: string; manifestFile?: string; userRc?: string } | undefined;
     if (!isLib) {
+      const versionProfile = resolveCviVersionProfile({
+        installation: options.installation,
+        formatVersion: project.formatVersion,
+        cviDir: project.cviDir
+      }).profile;
+      const manifestPlan = this.resolveManifestPlan(options, targetType, versionProfile);
       const manifestPath = path.join(outputDir, 'manifest.xml');
-      if (options.manifestEmbed !== false && !options.manifestPath) {
-        this.generateManifest(manifestPath);
+      if (manifestPlan.embed && !manifestPlan.customManifestPath) {
+        this.generateManifest(
+          manifestPath,
+          options.installation,
+          options.effectiveConfig.is64Bit,
+          manifestPlan.useSxsManifest,
+          manifestPlan.isDpiUnaware,
+          versionProfile
+        );
       }
 
       rcPath = path.join(outputDir, 'resources.in.rc');
-      rcInputs = this.generateRcFile(rcPath, options);
+      rcInputs = this.generateRcFile(rcPath, options, manifestPlan, versionProfile);
     }
 
     // 3. Generate CC_options.txt & CC_no_dep_options.txt
@@ -115,21 +132,137 @@ export class CviNinjaGenerator {
     return { ninjaFile, intermediateTarget };
   }
 
-  private generateManifest(manifestPath: string): void {
-    const xml =
-      '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3" >\n' +
-      '  <asmv3:application>\n' +
+  /**
+   * Resolves whether a manifest should be embedded, which resource ID (`1` vs `2`) applies,
+   * and whether user custom manifest vs environment default manifest (SxS / CVI 2020 DPI) is used.
+   */
+  private resolveManifestPlan(
+    options: NinjaGenerationOptions,
+    targetType: string,
+    versionProfile: CviVersionProfile
+  ): {
+    embed: boolean;
+    customManifestPath?: string;
+    useSxsManifest: boolean;
+    isDpiUnaware: boolean;
+    resourceId: 1 | 2;
+  } {
+    const isDll = targetType === 'Dynamic Link Library';
+    const targetSettings = this.getEffectiveTargetSettings(options);
+    const bindingLower = (targetSettings?.runtimeBinding ?? '').toLowerCase();
+    const isSxsEntireApp = bindingLower.includes('application') || bindingLower.includes('entire');
+    const isSxsBinding = isSxsEntireApp || bindingLower.includes('side-by-side') || bindingLower.includes('sxs');
+    const resourceId: 1 | 2 = (isDll || (isSxsBinding && !isSxsEntireApp)) ? 2 : 1;
+
+    const customCandidate = options.manifestEmbed === true && options.manifestPath?.trim()
+      ? options.manifestPath.trim()
+      : undefined;
+    if (customCandidate && fs.existsSync(customCandidate)) {
+      return {
+        embed: true,
+        customManifestPath: customCandidate,
+        useSxsManifest: false,
+        isDpiUnaware: false,
+        resourceId
+      };
+    }
+
+    const isCvi2020OrNewer = versionProfile.numericVersion >= 2000;
+    const embedDefault = isSxsBinding || isCvi2020OrNewer || options.manifestEmbed === true;
+    return {
+      embed: embedDefault,
+      useSxsManifest: isSxsBinding,
+      isDpiUnaware: isCvi2020OrNewer || !isSxsBinding,
+      resourceId
+    };
+  }
+
+  /**
+   * Generates the environment default `manifest.xml` inside `.build` combining NI side-by-side
+   * assembly dependencies (for Side-by-side bindings) and the DPI-unaware block from the CVI bin folder.
+   */
+  private generateManifest(
+    manifestPath: string,
+    installation: CviInstallation,
+    is64: boolean,
+    useSxsManifest: boolean,
+    isDpiUnaware: boolean,
+    versionProfile: CviVersionProfile
+  ): void {
+    const binDir = installation?.root ? path.join(installation.root, 'bin') : undefined;
+    const dpiManifestFile = binDir ? path.join(binDir, 'dpi-unaware.manifest') : undefined;
+    const defaultDpiBlock =
+      '  <asmv3:application xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">\n' +
       '    <asmv3:windowsSettings xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">\n' +
       '      <dpiAware>False</dpiAware>\n' +
       '    </asmv3:windowsSettings>\n' +
-      '  </asmv3:application>\n' +
+      '  </asmv3:application>\n';
+
+    if (!useSxsManifest) {
+      let xml =
+        '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3" >\n' +
+        '  <asmv3:application>\n' +
+        '    <asmv3:windowsSettings xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">\n' +
+        '      <dpiAware>False</dpiAware>\n' +
+        '    </asmv3:windowsSettings>\n' +
+        '  </asmv3:application>\n' +
+        '</assembly>\n';
+      if (dpiManifestFile && fs.existsSync(dpiManifestFile)) {
+        try {
+          xml = fs.readFileSync(dpiManifestFile, 'utf-8');
+        } catch { /* fallback to built-in DPI manifest */ }
+      }
+      this.writeFileIfChanged(manifestPath, xml);
+      return;
+    }
+
+    const depFile = binDir ? path.join(binDir, is64 ? 'x64-dependency.manifest' : 'x86-dependency.manifest') : undefined;
+    let dependencyInner = '';
+    if (depFile && fs.existsSync(depFile)) {
+      try {
+        const raw = fs.readFileSync(depFile, 'utf-8');
+        const matches = raw.match(/<dependency>[\s\S]*?<\/dependency>/gi);
+        if (matches?.length) {
+          dependencyInner = matches.map((block) => `  ${block.trim().replace(/\r?\n/g, '\n  ')}`).join('\n') + '\n';
+        }
+      } catch { /* fallback to synthesized dependency XML */ }
+    }
+
+    if (!dependencyInner) {
+      const arch = is64 ? 'amd64' : 'x86';
+      const majorVer = `${Math.floor(versionProfile.numericVersion / 100)}.0.0.49152`;
+      const assemblies = is64
+        ? ['ni.cvi.rte', 'ni.cvi.activex', 'ni.cvi.internet', 'ni.cvi.instrsup', 'ni.cvi.dotnet', 'ni.cvi.analysis', 'ni.cvi.netv', 'ni.cvi.cnetstreams', 'ni.cvi.tdms', 'ni.cvi.omp']
+        : ['ni.cvi.rte', 'ni.cvi.activex', 'ni.cvi.internet', 'ni.cvi.datasocket', 'ni.cvi.instrsup', 'ni.cvi.dotnet', 'ni.cvi.analysis', 'ni.cvi.netv', 'ni.cvi.cnetstreams', 'ni.cvi.tdms', 'ni.cvi.omp', 'ni.cvi.ogl'];
+      dependencyInner = assemblies
+        .map((name) => `  <dependency>\n    <dependentAssembly>\n      <assemblyIdentity type="win32" name="${name}" version="${majorVer}" processorArchitecture="${arch}" publicKeyToken="0f735295e7682ad5" />\n    </dependentAssembly>\n  </dependency>`)
+        .join('\n') + '\n';
+    }
+
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\n' +
+      dependencyInner +
+      (isDpiUnaware ? defaultDpiBlock : '') +
       '</assembly>\n';
     this.writeFileIfChanged(manifestPath, xml);
   }
 
+  /**
+   * Generates `resources.in.rc` containing icon, manifest (`1 24` or `2 24`), embedded `.uir`
+   * resources, `STRINGTABLE` application title (`65535`), and macro-expanded `VS_VERSION_INFO`.
+   */
   private generateRcFile(
     rcPath: string,
-    options: NinjaGenerationOptions
+    options: NinjaGenerationOptions,
+    manifestPlan?: {
+      embed: boolean;
+      customManifestPath?: string;
+      useSxsManifest: boolean;
+      isDpiUnaware: boolean;
+      resourceId: 1 | 2;
+    },
+    resolvedVersionProfile?: CviVersionProfile
   ): { icon?: string; manifestFile?: string; userRc?: string } {
     const { project, projectRef, installation, effectiveConfig, customRcPath, embedProjectUirs, outputDir } = options;
     const projectDir = path.dirname(projectRef.absolutePath);
@@ -147,6 +280,7 @@ export class CviNinjaGenerator {
     const isLib = targetType === 'Static Library';
     const isDll = targetType === 'Dynamic Link Library';
     const isExe = !isLib && !isDll;
+    const escapeRcString = (value: string): string => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
     // Application Icon (only for Executable by default, or if explicitly provided)
     let resolvedIcon: string | undefined;
@@ -169,14 +303,20 @@ export class CviNinjaGenerator {
 
     // Windows Application / DLL Manifest
     let resolvedManifest: string | undefined;
-    if (options.manifestEmbed !== false) {
-      const manifestFile = options.manifestPath && fs.existsSync(options.manifestPath)
-        ? options.manifestPath
+    const effectiveManifestPlan = manifestPlan ?? {
+      embed: options.manifestEmbed !== false,
+      customManifestPath: options.manifestPath,
+      useSxsManifest: false,
+      isDpiUnaware: true,
+      resourceId: (isDll ? 2 : 1) as 1 | 2
+    };
+    if (effectiveManifestPlan.embed) {
+      const manifestFile = effectiveManifestPlan.customManifestPath && fs.existsSync(effectiveManifestPlan.customManifestPath)
+        ? effectiveManifestPlan.customManifestPath
         : path.join(outputDir, 'manifest.xml');
       if (fs.existsSync(manifestFile)) {
         resolvedManifest = manifestFile;
-        const manifestResId = isDll ? 2 : 1;
-        lines.push(`${manifestResId} 24 "${manifestFile.replace(/\\/g, '\\\\')}"`);
+        lines.push(`${effectiveManifestPlan.resourceId} 24 "${manifestFile.replace(/\\/g, '\\\\')}"`);
       }
     }
     lines.push('');
@@ -193,19 +333,42 @@ export class CviNinjaGenerator {
       lines.push('');
     }
 
-    // Stringtable
+    // Stringtable 65535 = Application Title
+    const appTitle = targetSettings?.applicationTitle?.trim() || projectRef.name;
     lines.push('STRINGTABLE DISCARDABLE');
     lines.push('BEGIN');
-    lines.push(`  65535  "${projectRef.name}"`);
+    lines.push(`  65535  "${escapeRcString(appTitle)}"`);
     lines.push('END');
     lines.push('');
 
     // Version Info
     const isDebug = !effectiveConfig.isRelease;
-    const desc = `${projectRef.name} (${effectiveConfig.displayLabel})`;
+    const verProfile = resolvedVersionProfile ?? resolveCviVersionProfile({
+      installation,
+      formatVersion: project.formatVersion,
+      cviDir: project.cviDir
+    }).profile;
+    const cviNum = verProfile.numericVersion || 2000;
+    const cviYear = String(2000 + Math.floor(cviNum / 100));
+    const cviVer = cviNum === 2000
+      ? '20.0.0'
+      : `${Math.floor(cviNum / 100)}.${Math.floor((cviNum % 100) / 10)}.${cviNum % 10}`;
+    const configName = effectiveConfig.customName
+      || (effectiveConfig.is64Bit ? (effectiveConfig.isRelease ? 'Release64' : 'Debug64') : (effectiveConfig.isRelease ? 'Release' : 'Debug'));
+    const expandedVersion = targetSettings?.versionInfo
+      ? expandTargetVersionFields(targetSettings.versionInfo, {
+          mode: effectiveConfig.customName || effectiveConfig.mode,
+          outputPath: options.finalTargetPath,
+          applicationTitle: targetSettings.applicationTitle ?? '',
+          configName,
+          cviYear,
+          cviVer
+        })
+      : undefined;
+
     lines.push('VS_VERSION_INFO VERSIONINFO');
-    lines.push(' FILEVERSION 1,0,0,0');
-    lines.push(' PRODUCTVERSION 1,0,0,0');
+    lines.push(` FILEVERSION ${expandedVersion?.fileVersionTuple ?? '1,0,0,0'}`);
+    lines.push(` PRODUCTVERSION ${expandedVersion?.productVersionTuple ?? '1,0,0,0'}`);
     lines.push(' FILEFLAGSMASK VS_FFI_FILEFLAGSMASK');
     lines.push(` FILEFLAGS ${isDebug ? '0x1L' : '0x0L'}`);
     lines.push(' FILEOS VOS__WINDOWS32');
@@ -217,14 +380,11 @@ export class CviNinjaGenerator {
     lines.push('    BEGIN');
     lines.push('        BLOCK "040904b0"');
     lines.push('        BEGIN');
-    lines.push(`            VALUE "CompanyName", "Megaris s.r.l.\\0"`);
-    lines.push(`            VALUE "FileDescription", "${desc}\\0"`);
-    lines.push(`            VALUE "FileVersion", "1.0\\0"`);
-    lines.push(`            VALUE "InternalName", "${projectRef.name}\\0"`);
-    lines.push(`            VALUE "LegalCopyright", "Copyright 2026\\0"`);
-    lines.push(`            VALUE "OriginalFilename", "${path.basename(options.finalTargetPath)}\\0"`);
-    lines.push(`            VALUE "ProductName", "${projectRef.name}\\0"`);
-    lines.push(`            VALUE "ProductVersion", "1.0\\0"`);
+    if (expandedVersion) {
+      for (const entry of expandedVersion.stringEntries) {
+        lines.push(`            VALUE "${entry.key}", "${escapeRcString(entry.value)}\\0"`);
+      }
+    }
     lines.push('        END');
     lines.push('    END');
     lines.push('    BLOCK "VarFileInfo"');
@@ -721,7 +881,10 @@ export class CviNinjaGenerator {
       return;
     }
 
-    const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`, '-timestamp'];
+    const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`];
+    if (targetSettings?.embedTimestamp !== false) {
+      lines.push('-timestamp');
+    }
     const buildOptions = this.getEffectiveBuildOptions(options);
     const versionProfile = resolveCviVersionProfile({
       installation,
@@ -776,6 +939,9 @@ export class CviNinjaGenerator {
     lines.push(`-dlldeps:${path.join(outputDir, 'dlldependencies.txt')}`);
     lines.push(`-licensing:${path.join(outputDir, 'linkerlicensing.txt')}`);
     lines.push(`-browsedeps:${path.join(outputDir, 'moduledependencies.txt')}`);
+    if (!isDll && targetType === 'Executable' && Boolean(targetSettings?.createConsoleApplication)) {
+      lines.push('-console');
+    }
     lines.push(`-stackreserve:${buildOptions.stackReserve || (is64 ? '1048576' : '250000')}`);
     lines.push(`-stackcommit:${buildOptions.stackCommit || '4096'}`);
 
@@ -808,7 +974,7 @@ export class CviNinjaGenerator {
     }
 
     // Standard CVI and Windows libraries
-    const stdLibs = this.getStandardLibraries(installation, is64);
+    const stdLibs = this.getStandardLibraries(installation, is64, targetSettings?.runtimeSupport);
     for (const lib of stdLibs) {
       if (fs.existsSync(lib)) {
         lines.push(`-more:${lib}`);
@@ -818,7 +984,11 @@ export class CviNinjaGenerator {
     this.writeFileIfChanged(linkOptionsPath, lines.join('\n') + '\n');
   }
 
-  private getStandardLibraries(installation: CviInstallation, is64: boolean): string[] {
+  /**
+   * Returns standard NI CVI runtime libraries and Windows SDK import libraries,
+   * substituting `instrsup_start.lib` / `instrsup.lib` when Instrument Driver Support Only is selected.
+   */
+  private getStandardLibraries(installation: CviInstallation, is64: boolean, runtimeSupport?: string): string[] {
     const root = installation.root;
     const progFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
     const progData = process.env.ProgramData ?? 'C:\\ProgramData';
@@ -829,10 +999,11 @@ export class CviNinjaGenerator {
     const progDataMsvc = path.join(progData, 'National Instruments', label, 'bin', archDir);
     const niSharedMsvc = path.join(niShared, archDir);
     const sdkLib = is64 ? installation.windowsSdkLibPath64 : installation.windowsSdkLibPath32;
+    const isInstrumentDriverOnly = (runtimeSupport ?? '').toLowerCase().includes('instrument driver');
 
     const libs: string[] = [
-      path.join(msvcDir, 'cvistart.lib'),
-      path.join(msvcDir, 'cvi.lib'),
+      path.join(msvcDir, isInstrumentDriverOnly ? 'instrsup_start.lib' : 'cvistart.lib'),
+      path.join(msvcDir, isInstrumentDriverOnly ? 'instrsup.lib' : 'cvi.lib'),
       path.join(msvcDir, 'advanlys.lib'),
       path.join(progDataMsvc, 'advanlys.lib'),
       path.join(msvcDir, 'analysis.lib'),
@@ -1009,10 +1180,15 @@ export class CviNinjaGenerator {
           }
         }
       }
-      if (options.manifestEmbed !== false && !options.manifestPath) {
-        rcCandidates.push(path.join(outputDir, 'manifest.xml'));
+      if (generatedFiles?.rcInputs?.manifestFile) {
+        rcCandidates.push(generatedFiles.rcInputs.manifestFile);
+      } else {
+        const defaultManifest = path.join(outputDir, 'manifest.xml');
+        if (fs.existsSync(defaultManifest)) {
+          rcCandidates.push(defaultManifest);
+        }
       }
-      rcCandidates.push(generatedFiles?.rcInputs?.manifestFile, generatedFiles?.rcInputs?.icon, generatedFiles?.rcInputs?.userRc);
+      rcCandidates.push(generatedFiles?.rcInputs?.icon, generatedFiles?.rcInputs?.userRc);
       const uirDeps = collectExistingEscaped(rcCandidates);
       const uirDepString = uirDeps.length > 0 ? ` | ${uirDeps.join(' ')}` : '';
       lines.push(`build ${resTarget}: compile_rc ${rcSource}${uirDepString}`);
@@ -1420,16 +1596,5 @@ export function resolveCviVersionMacro(installation?: CviInstallation, formatVer
  * Normalizes Version Info string to a 4-segment numeric version (e.g. "1.0.0.0"), stripping any trailing "+" or letters.
  */
 export function cleanNumericVersion(versionStr?: string): string {
-  if (!versionStr) {
-    return '1.0.0.0';
-  }
-  const match = versionStr.match(/\b(\d+(?:\.\d+){1,3})\b/);
-  if (!match) {
-    return '1.0.0.0';
-  }
-  const parts = match[1].split('.');
-  while (parts.length < 4) {
-    parts.push('0');
-  }
-  return parts.slice(0, 4).join('.');
+  return parseNumericVersionParts(versionStr).join('.');
 }

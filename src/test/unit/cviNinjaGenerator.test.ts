@@ -301,7 +301,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
     } catch { /* ignored */ }
   });
 
-  test('honors manifestEmbed = false and custom iconFile', () => {
+  test('honors manifestEmbed = false (ignores user manifest while keeping CVI 2020+ default DPI manifest) and custom iconFile', () => {
     if (!fs.existsSync(testPrjPath)) {
       return;
     }
@@ -309,7 +309,9 @@ describe('CviNinjaGenerator Unit Tests', () => {
     const project = parser.parseProject(testPrjPath);
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_manifest_icon_test_'));
     const dummyIco = path.join(tempDir, 'custom.ico');
+    const customUserManifest = path.join(tempDir, 'user.manifest');
     fs.writeFileSync(dummyIco, 'ico');
+    fs.writeFileSync(customUserManifest, '<assembly/>');
 
     const projectRef: CviWorkspaceProjectRef = {
       index: 0,
@@ -319,7 +321,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
       exists: true
     };
 
-    const dummyInstallation: CviInstallation = {
+    const cvi2020Installation: CviInstallation = {
       root: 'C:\\Program Files (x86)\\National Instruments\\CVI2020',
       label: 'CVI2020',
       source: 'scan'
@@ -328,7 +330,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
     generator.generate({
       projectRef,
       project,
-      installation: dummyInstallation,
+      installation: cvi2020Installation,
       buildMode: 'debug',
       effectiveConfig: {
         mode: 'debug',
@@ -339,16 +341,40 @@ describe('CviNinjaGenerator Unit Tests', () => {
       outputDir: tempDir,
       finalTargetPath: path.join(tempDir, 'out.exe'),
       manifestEmbed: false,
+      manifestPath: customUserManifest,
       iconFile: dummyIco
     });
 
-    const rcContent = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
-    assert.ok(!rcContent.includes('24 "manifest.xml"'), 'manifest must not be embedded when manifestEmbed is false');
-    assert.ok(rcContent.includes('custom.ico'), 'custom icon must be referenced in RC');
-    assert.strictEqual(fs.existsSync(path.join(tempDir, 'manifest.xml')), false, 'manifest.xml should not be generated when embed is false');
+    const rc2020 = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
+    assert.ok(!rc2020.includes('user.manifest'), 'user custom manifest must NOT be embedded when manifestEmbed is false');
+    assert.ok(rc2020.includes('1 24 "') && rc2020.includes('manifest.xml'), 'CVI 2020+ default DPI manifest must still be embedded');
+    assert.ok(rc2020.includes('custom.ico'), 'custom icon must be referenced in RC');
+
+    // On CVI < 2020 (e.g. CVI2019) in Shared mode with manifestEmbed = false, no default manifest is embedded
+    const tempDir2019 = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_manifest_2019_'));
+    const cvi2019Installation: CviInstallation = {
+      root: 'C:\\Program Files (x86)\\National Instruments\\CVI2019',
+      label: 'CVI2019',
+      source: 'scan'
+    };
+    generator.generate({
+      projectRef,
+      project: { ...project, formatVersion: 1900 },
+      installation: cvi2019Installation,
+      buildMode: 'debug',
+      effectiveConfig: { mode: 'debug', displayLabel: 'Debug', is64Bit: false, isRelease: false },
+      outputDir: tempDir2019,
+      finalTargetPath: path.join(tempDir2019, 'out.exe'),
+      manifestEmbed: false,
+      manifestPath: customUserManifest
+    });
+    const rc2019 = fs.readFileSync(path.join(tempDir2019, 'resources.in.rc'), 'utf-8');
+    assert.ok(!rc2019.includes('24 "'), 'CVI 2019 Shared build with manifestEmbed = false must omit manifest resource');
+    assert.strictEqual(fs.existsSync(path.join(tempDir2019, 'manifest.xml')), false);
 
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
+      fs.rmSync(tempDir2019, { recursive: true, force: true });
     } catch { /* ignored */ }
   });
 
@@ -1947,6 +1973,139 @@ describe('CviNinjaGenerator Unit Tests', () => {
           assert.ok(thorDebugOpts.compilerDefines.includes('/DTHOR_DEBUG'), 'Thor_RC4.prj Debug must reconstruct /DTHOR_DEBUG');
           assert.ok(thorDebugOpts.compilerDefines.includes('/DTHOR_CONTROLS_REVX'), 'Thor_RC4.prj Debug must reconstruct /DTHOR_CONTROLS_REVX');
         }
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    test('Executable Runtime options (-console, -timestamp, instrsup*.lib, SxS 1/2 24 manifests) and Version Info RC resources match NI artifacts', () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_runtime_rc_'));
+      try {
+        const fakeCviRoot = path.join(tempDir, 'CVI2020');
+        const msvc64Dir = path.join(fakeCviRoot, 'bin', 'msvc64');
+        fs.mkdirSync(msvc64Dir, { recursive: true });
+        for (const libName of ['cvistart.lib', 'cvi.lib', 'instrsup_start.lib', 'instrsup.lib']) {
+          fs.writeFileSync(path.join(msvc64Dir, libName), 'lib');
+        }
+
+        const prjPath = path.join(tempDir, 'MyApp.prj');
+        fs.writeFileSync(
+          prjPath,
+          [
+            '[Project Header]',
+            'Version = 2000',
+            'Target Type = "Executable"',
+            '[Default Build Config Debug64]',
+            'Config Name = "Debug64"',
+            'Is 64-Bit = True',
+            'Is Release = False',
+            'Application Title = "Custom App Title"',
+            'Runtime Support = "Instrument Driver Support Only"',
+            'Runtime Binding = "Side-by-side"',
+            'Create Console Application = True',
+            'Embed Timestamp = False',
+            'Manifest Embed = False',
+            'Numeric File Version = "2,3,4,5"',
+            'Numeric Prod Version = "6,7,8,9"',
+            'Comments = "Build %configname %arch"',
+            'Company Name = "%company"',
+            'File Description = "%application (%rel_dbg)"',
+            'File Version = "%f1.%f2.%f3.%f4"',
+            'Internal Name = "%basename"',
+            'Legal Copyright = "All rights reserved"',
+            'Original Filename = "%filename"',
+            'Product Name = "Suite"',
+            'Product Version = "%p1.%p2"',
+            '[Create Executable]',
+            'Target Type = "Executable"',
+            `Executable File_Debug64 = "${path.join(tempDir, 'MyApp64.exe').replace(/\\/g, '\\\\')}"`
+          ].join('\n'),
+          'utf8'
+        );
+        const srcFile = path.join(tempDir, 'main.c');
+        fs.writeFileSync(srcFile, 'int main(void) { return 0; }\n', 'utf8');
+
+        const parsedProj = {
+          filePath: prjPath,
+          formatVersion: 2000,
+          targetType: 'Executable',
+          files: [{ type: 'CSource' as const, absolutePath: srcFile, excluded: false, folder: '' }],
+          includePaths: [],
+          userLibraries: [],
+          customBuildActions: []
+        };
+        const projRef: CviWorkspaceProjectRef = { index: 1, name: 'MyApp', relativePath: 'MyApp.prj', absolutePath: prjPath, exists: true };
+        const fakeInst: CviInstallation = {
+          root: fakeCviRoot,
+          label: 'CVI2020',
+          version: '2020',
+          clangExe: 'clang.exe',
+          cvilinkExe: 'cvilink.exe',
+          rcExe: 'rc.exe',
+          source: 'scan'
+        };
+
+        const outExecOnly = path.join(tempDir, 'out_exec_only');
+        const tsSettings = parser.getNativeTargetSettings(prjPath, 'debug64');
+        generator.generate({
+          projectRef: projRef,
+          project: parsedProj as any,
+          installation: fakeInst,
+          buildMode: 'debug64',
+          effectiveConfig: { mode: 'debug64', displayLabel: 'Debug64', is64Bit: true, isRelease: false },
+          outputDir: outExecOnly,
+          finalTargetPath: path.join(tempDir, 'MyApp64.exe'),
+          manifestEmbed: tsSettings.manifestEmbed,
+          manifestPath: tsSettings.manifestPath,
+          targetSettings: tsSettings
+        });
+
+        const linkOpts = fs.readFileSync(path.join(outExecOnly, 'link_options.txt'), 'utf8');
+        assert.ok(!linkOpts.includes('-timestamp'), 'Must omit -timestamp when embedTimestamp is false');
+        assert.ok(linkOpts.includes('\n-console\n'), 'Must pass -console flag when createConsoleApplication is true');
+        assert.ok(linkOpts.includes('instrsup_start.lib'), 'Must link instrsup_start.lib for Instrument Driver Support Only');
+        assert.ok(linkOpts.includes('instrsup.lib'), 'Must link instrsup.lib for Instrument Driver Support Only');
+        assert.ok(!linkOpts.includes('cvistart.lib'), 'Must NOT link cvistart.lib for Instrument Driver Support Only');
+
+        const manifestXml = fs.readFileSync(path.join(outExecOnly, 'manifest.xml'), 'utf8');
+        assert.ok(manifestXml.includes('name="ni.cvi.rte"'), 'Side-by-side manifest must contain NI SxS dependencies');
+        assert.ok(manifestXml.includes('<dpiAware>False</dpiAware>'), 'CVI 2020 Side-by-side manifest must retain DPI-unaware element');
+
+        const rcText = fs.readFileSync(path.join(outExecOnly, 'resources.in.rc'), 'utf8');
+        assert.ok(rcText.includes('2 24 "'), 'Side-by-side (executable only) must use resource ID 2 for manifest');
+        assert.ok(rcText.includes('65535  "Custom App Title"'), 'STRINGTABLE 65535 must use Application Title');
+        assert.ok(rcText.includes('FILEVERSION 2,3,4,5'), 'Must emit comma-separated FILEVERSION');
+        assert.ok(rcText.includes('PRODUCTVERSION 6,7,8,9'), 'Must emit comma-separated PRODUCTVERSION');
+        assert.ok(rcText.includes('VALUE "CompanyName", "(unsupported)\\0"'), '%company must expand to (unsupported)');
+        assert.ok(rcText.includes('VALUE "Comments", "Build Debug64 x64\\0"'), 'Comments must expand macros');
+        assert.ok(rcText.includes('VALUE "FileDescription", "Custom App Title (debug)\\0"'), 'FileDescription must expand %application and %rel_dbg');
+        assert.ok(rcText.includes('VALUE "FileVersion", "2.3.4.5\\0"'), 'FileVersion must expand %f1..%f4');
+        assert.ok(rcText.includes('VALUE "ProductVersion", "6.7\\0"'), 'ProductVersion must expand %p1.%p2');
+        assert.ok(!rcText.includes('Megaris s.r.l.'), 'Must contain zero hardcoded company strings');
+        assert.ok(!rcText.includes('Copyright 2026'), 'Must contain zero hardcoded copyright strings');
+
+        // Also check Side-by-side For Application + embedTimestamp = true uses resource ID 1 24 and -timestamp right after -arch
+        const outEntireApp = path.join(tempDir, 'out_entire_app');
+        generator.generate({
+          projectRef: projRef,
+          project: parsedProj as any,
+          installation: fakeInst,
+          buildMode: 'debug64',
+          effectiveConfig: { mode: 'debug64', displayLabel: 'Debug64', is64Bit: true, isRelease: false },
+          outputDir: outEntireApp,
+          finalTargetPath: path.join(tempDir, 'MyApp64.exe'),
+          manifestEmbed: false,
+          targetSettings: {
+            ...tsSettings,
+            embedTimestamp: true,
+            runtimeBinding: 'Side-by-side For Application'
+          }
+        });
+        const linkEntire = fs.readFileSync(path.join(outEntireApp, 'link_options.txt'), 'utf8').split(/\r?\n/);
+        const archIdx = linkEntire.indexOf('-arch:x64');
+        assert.strictEqual(linkEntire[archIdx + 1], '-timestamp', 'Must emit -timestamp immediately after -arch');
+        const rcEntire = fs.readFileSync(path.join(outEntireApp, 'resources.in.rc'), 'utf8');
+        assert.ok(rcEntire.includes('1 24 "'), 'Side-by-side For Application must use resource ID 1 for manifest');
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }

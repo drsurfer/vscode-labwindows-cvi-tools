@@ -103,6 +103,47 @@ export function hasAnyVersionInfo(info: CviVersionInfoSettings): boolean {
   );
 }
 
+/**
+ * Parses a numeric version string (`n.n.n.n` or `n,n,n,n`) into a 4-part tuple.
+ */
+export function parseNumericVersionParts(value?: string): [string, string, string, string] {
+  const raw = (value ?? '').trim();
+  const match = raw.match(/\b(\d+(?:[.,]\d+){1,3})\b/);
+  if (!match) {
+    return ['1', '0', '0', '0'];
+  }
+  const parts = match[1].split(/[,.]/).map((p) => p.trim()).filter(Boolean);
+  while (parts.length < 4) {
+    parts.push('0');
+  }
+  return [parts[0] || '1', parts[1] || '0', parts[2] || '0', parts[3] || '0'];
+}
+
+/**
+ * Normalizes a numeric version string into CVI `.prj` comma-separated `n,n,n,n` format.
+ */
+export function normalizeNumericVersionCommas(value?: string): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) {
+    return '1,0,0,0';
+  }
+  return parseNumericVersionParts(trimmed).join(',');
+}
+
+/**
+ * Formats a numeric version string with dot separators (`n.n.n.n`) for display and editing.
+ */
+export function formatNumericVersionDots(value?: string): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) {
+    return '1.0.0.0';
+  }
+  return parseNumericVersionParts(trimmed).join('.');
+}
+
+/**
+ * Expands LabWindows/CVI `%...` substitution macros in a version/target string template.
+ */
 export function expandCviVersionMacros(
   template: string,
   context: {
@@ -111,7 +152,7 @@ export function expandCviVersionMacros(
     applicationTitle: string;
     numericFileVersion: string;
     numericProductVersion: string;
-    companyName: string;
+    companyName?: string;
     configName?: string;
     cviYear?: string;
     cviVer?: string;
@@ -133,8 +174,8 @@ export function expandCviVersionMacros(
   const cviYear = context.cviYear || '2020';
   const cviVer = context.cviVer || '20.0.0';
 
-  const fileParts = (context.numericFileVersion || '1,0,0,0').split(/[,.]/).map((p) => p.trim());
-  const prodParts = (context.numericProductVersion || '1,0,0,0').split(/[,.]/).map((p) => p.trim());
+  const fileParts = parseNumericVersionParts(context.numericFileVersion);
+  const prodParts = parseNumericVersionParts(context.numericProductVersion);
 
   const now = new Date();
   const year = String(now.getFullYear());
@@ -143,7 +184,7 @@ export function expandCviVersionMacros(
   const day = String(now.getDate());
 
   let result = template;
-  result = result.replace(/%company/g, context.companyName || '');
+  result = result.replace(/%company/g, '(unsupported)');
   result = result.replace(/%application/g, application);
   result = result.replace(/%basename/g, basename);
   result = result.replace(/%filename/g, filename);
@@ -151,14 +192,14 @@ export function expandCviVersionMacros(
   result = result.replace(/%configname/g, configname);
   result = result.replace(/%rel_dbg/g, relDbg);
   result = result.replace(/%arch/g, arch);
-  result = result.replace(/%f1/g, fileParts[0] ?? '0');
-  result = result.replace(/%f2/g, fileParts[1] ?? '0');
-  result = result.replace(/%f3/g, fileParts[2] ?? '0');
-  result = result.replace(/%f4/g, fileParts[3] ?? '0');
-  result = result.replace(/%p1/g, prodParts[0] ?? '0');
-  result = result.replace(/%p2/g, prodParts[1] ?? '0');
-  result = result.replace(/%p3/g, prodParts[2] ?? '0');
-  result = result.replace(/%p4/g, prodParts[3] ?? '0');
+  result = result.replace(/%f1/g, fileParts[0]);
+  result = result.replace(/%f2/g, fileParts[1]);
+  result = result.replace(/%f3/g, fileParts[2]);
+  result = result.replace(/%f4/g, fileParts[3]);
+  result = result.replace(/%p1/g, prodParts[0]);
+  result = result.replace(/%p2/g, prodParts[1]);
+  result = result.replace(/%p3/g, prodParts[2]);
+  result = result.replace(/%p4/g, prodParts[3]);
   result = result.replace(/%cvi_year/g, cviYear);
   result = result.replace(/%cvi_ver/g, cviVer);
   result = result.replace(/%Y/g, year);
@@ -167,6 +208,59 @@ export function expandCviVersionMacros(
   result = result.replace(/%d/g, day);
 
   return result;
+}
+
+/**
+ * Expands all `VS_VERSION_INFO` numeric tuples and `StringFileInfo` key-value pairs for `.rc` output.
+ */
+export function expandTargetVersionFields(
+  info: CviVersionInfoSettings,
+  context: {
+    mode: CviBuildMode | string;
+    outputPath: string;
+    applicationTitle: string;
+    configName?: string;
+    cviYear?: string;
+    cviVer?: string;
+  }
+): {
+  fileVersionTuple: string;
+  productVersionTuple: string;
+  stringEntries: Array<{ key: string; value: string }>;
+} {
+  const numFileVer = normalizeNumericVersionCommas(info.numericFileVersion);
+  const numProdVer = normalizeNumericVersionCommas(info.numericProductVersion);
+  const macroCtx = {
+    ...context,
+    numericFileVersion: numFileVer,
+    numericProductVersion: numProdVer
+  };
+  const rawPairs: Array<[string, string]> = [
+    ['Comments', info.comments],
+    ['CompanyName', info.companyName],
+    ['FileDescription', info.fileDescription],
+    ['FileVersion', info.fileVersion],
+    ['InternalName', info.internalName],
+    ['LegalCopyright', info.legalCopyright],
+    ['LegalTrademarks', info.legalTrademarks],
+    ['OriginalFilename', info.originalFilename],
+    ['PrivateBuild', info.privateBuild],
+    ['ProductName', info.productName],
+    ['ProductVersion', info.productVersion],
+    ['SpecialBuild', info.specialBuild]
+  ];
+  const stringEntries = rawPairs
+    .map(([key, value]) => ({
+      key,
+      value: expandCviVersionMacros(value ?? '', macroCtx)
+    }))
+    .filter((entry) => entry.value.length > 0);
+
+  return {
+    fileVersionTuple: numFileVer,
+    productVersionTuple: numProdVer,
+    stringEntries
+  };
 }
 
 /**
@@ -311,32 +405,32 @@ export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMod
     ['Product Version', settings.versionInfo.productVersion],
     ['Special Build', settings.versionInfo.specialBuild]
   ];
-  const resolvedCompany = (settings.versionInfo.companyName && !settings.versionInfo.companyName.includes('%company'))
-    ? settings.versionInfo.companyName
-    : (unquote(config.get('Company Name')) && !unquote(config.get('Company Name'))!.includes('%company'))
-      ? unquote(config.get('Company Name'))!
-      : '';
-
   const projectHeader = document.getSection('Project Header');
-  const prjVer = unquote(projectHeader?.get('Version')) ?? '2000';
-  const cviYear = prjVer === '2000' ? '2020' : '2020';
-  const cviVer = prjVer === '2000' ? '20.0.0' : `${Math.floor(parseInt(prjVer, 10) / 100)}.${Math.floor((parseInt(prjVer, 10) % 100) / 10)}.${parseInt(prjVer, 10) % 10}`;
+  const prjVerRaw = unquote(projectHeader?.get('Version')) ?? '2000';
+  const prjVerNum = parseInt(prjVerRaw, 10) || 2000;
+  const cviYear = String(2000 + Math.floor(prjVerNum / 100));
+  const cviVer = prjVerRaw === '2000'
+    ? '20.0.0'
+    : `${Math.floor(prjVerNum / 100)}.${Math.floor((prjVerNum % 100) / 10)}.${prjVerNum % 10}`;
+
+  const normalizedFileVer = normalizeNumericVersionCommas(settings.versionInfo.numericFileVersion);
+  const normalizedProdVer = normalizeNumericVersionCommas(settings.versionInfo.numericProductVersion);
 
   const macroContext = {
     mode,
     outputPath: settings.outputPath || resolveStoredPath(createExecutable, `Executable File_${configSuffix(mode)}`),
     applicationTitle: settings.applicationTitle,
-    numericFileVersion: settings.versionInfo.numericFileVersion,
-    numericProductVersion: settings.versionInfo.numericProductVersion,
-    companyName: resolvedCompany,
+    numericFileVersion: normalizedFileVer,
+    numericProductVersion: normalizedProdVer,
+    companyName: '(unsupported)',
     configName: configSuffix(mode),
     cviYear,
     cviVer
   };
 
   if (config.has('Numeric File Version') || hasAnyVersionInfo(settings.versionInfo)) {
-    config.set('Numeric File Version', quote(settings.versionInfo.numericFileVersion));
-    config.set('Numeric Prod Version', quote(settings.versionInfo.numericProductVersion));
+    config.set('Numeric File Version', quote(normalizedFileVer));
+    config.set('Numeric Prod Version', quote(normalizedProdVer));
     versionPairs.forEach(([key, value]) => {
       const existingEx = reconstructValue(config, `${key} Ex`);
       if (value.includes('%')) {

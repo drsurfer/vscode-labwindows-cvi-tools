@@ -421,9 +421,34 @@ Sign = False
       const parser = new CviParser();
       const output = { appendLine: () => undefined, append: () => undefined, show: () => undefined, clear: () => undefined } as any;
       const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, output, output);
-      const panel = new BuildSettingsPanel(fakeWorkspaces, parser, settingsSvc);
+      const fakeIcoPath = path.join(tempDir, 'app.ico');
+      fs.writeFileSync(fakeIcoPath, Buffer.from([0x00, 0x00, 0x01, 0x00]));
+      parser.setNativeTargetSettings(prjPath, 'debug', {
+        ...parser.getNativeTargetSettings(prjPath, 'debug'),
+        outputPath: path.join(tempDir, 'Demo.exe'),
+        iconFile: fakeIcoPath,
+        versionInfo: {
+          ...parser.getNativeTargetSettings(prjPath, 'debug').versionInfo,
+          numericFileVersion: '2,3,4,5'
+        }
+      });
+
+      const parser2 = parser;
+      const panel = new BuildSettingsPanel(fakeWorkspaces, parser2, settingsSvc);
       panel.show(projectRef);
 
+      assert.ok(fakePanel.webview.html.includes('<h1>Target Settings</h1>'), 'Expected Target Settings title without CVI prefix');
+      assert.ok(!fakePanel.webview.html.includes('project-badge'), 'Expected project badge pill next to title to be removed');
+      assert.ok(!fakePanel.webview.html.includes('id="headerSubtitle"'), 'Expected configuration subtitle line below title to be removed');
+      assert.ok(!fakePanel.webview.html.includes('id="targetType"'), 'Expected targetType selector to be removed');
+      assert.ok(fakePanel.webview.html.includes('data-settings-page-target="application"'), 'Expected Application tab for Executable target');
+      assert.ok(fakePanel.webview.html.includes('Application file'), 'Expected Output file renamed to Application file');
+      assert.ok(fakePanel.webview.html.includes('id="iconPreview"'), 'Expected 32x32 icon preview element');
+      assert.ok(fakePanel.webview.html.includes('data:image/x-icon;base64,'), 'Expected base64 icon data URI for selected icon');
+      assert.ok(fakePanel.webview.html.includes('id="previewSubstitutions"'), 'Expected Preview substitutions checkbox');
+      assert.ok(fakePanel.webview.html.includes('value="2.3.4.5"'), 'Expected numeric file version displayed with dots');
+      assert.ok(fakePanel.webview.html.includes('(TbD: unsupported)'), 'Expected TbD unsupported notes for Help/LoadExternalModule/Signing');
+      assert.ok(fakePanel.webview.html.includes('(unsupported)'), 'Expected unsupported note for Generate map file');
       assert.ok(fakePanel.webview.html.includes('class="settings-sidebar"'), 'Expected vertical left sidebar markup');
       assert.ok(fakePanel.webview.html.includes('id="saveNowButton"'), 'Expected bottom clickable Save button');
       assert.ok(fakePanel.webview.html.includes('data-settings-page-target="misc"'), 'Expected Misc tab in sidebar');
@@ -439,6 +464,25 @@ Sign = False
       assert.ok(fakePanel.webview.html.includes('labwindowsCvi.syncCppTools'), 'Expected IntelliSense Sync command in Misc');
       assert.ok(!fakePanel.webview.html.includes('id="settingsFilter"'), 'Expected filter search input to be removed');
       assert.ok(!fakePanel.webview.html.includes('id="sectionNav"'), 'Expected jump-to-section select to be removed');
+
+      // Saving dot-separated numeric version persists comma-separated CVI format
+      const updatedBeforeSave = parser.getNativeTargetSettings(prjPath, 'debug');
+      const projSettingsForVer = settingsSvc.getSettings(projectRef, 'debug');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'debug',
+        targetType: updatedBeforeSave.targetType,
+        settings: projSettingsForVer,
+        nativeTarget: {
+          ...updatedBeforeSave,
+          versionInfo: { ...updatedBeforeSave.versionInfo, numericFileVersion: '4.5.6.7' }
+        }
+      });
+      assert.strictEqual(
+        parser.getNativeTargetSettings(prjPath, 'debug').versionInfo.numericFileVersion,
+        '4,5,6,7',
+        'Expected dot-separated UI numeric version to persist as CVI comma format'
+      );
 
       // Simulate external custom config creation while panel is already open
       parser.addCustomConfiguration(prjPath, 'FastTest', 'Debug', true, true);

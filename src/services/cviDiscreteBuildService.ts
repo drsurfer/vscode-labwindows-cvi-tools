@@ -794,7 +794,7 @@ export class CviDiscreteBuildService {
       const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, isCustom ? customConfig : mode);
       const embedProjectUirs = Boolean(targetSettings.embedProjectUirs);
       const iconFile = targetSettings.iconFile && fs.existsSync(targetSettings.iconFile) ? targetSettings.iconFile : undefined;
-      const manifestEmbed = targetSettings.manifestEmbed !== false;
+      const manifestEmbed = Boolean(targetSettings.manifestEmbed);
       const manifestPath = targetSettings.manifestPath && fs.existsSync(targetSettings.manifestPath) ? targetSettings.manifestPath : undefined;
 
       const macroContext = createProjectMacroContext({
