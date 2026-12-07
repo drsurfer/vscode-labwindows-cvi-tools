@@ -2076,7 +2076,8 @@ describe('CviNinjaGenerator Unit Tests', () => {
         assert.ok(rcText.includes('65535  "Custom App Title"'), 'STRINGTABLE 65535 must use Application Title');
         assert.ok(rcText.includes('FILEVERSION 2,3,4,5'), 'Must emit comma-separated FILEVERSION');
         assert.ok(rcText.includes('PRODUCTVERSION 6,7,8,9'), 'Must emit comma-separated PRODUCTVERSION');
-        assert.ok(rcText.includes('VALUE "CompanyName", "(unsupported)\\0"'), '%company must expand to (unsupported)');
+        assert.ok(!rcText.includes('VALUE "CompanyName"'), 'Unprobed %company must fall back to empty string and omit empty CompanyName');
+        assert.ok(!rcText.includes('(unsupported)'), 'Must not emit (unsupported) fallback for %company');
         assert.ok(rcText.includes('VALUE "Comments", "Build Debug64 x64\\0"'), 'Comments must expand macros');
         assert.ok(rcText.includes('VALUE "FileDescription", "Custom App Title (debug)\\0"'), 'FileDescription must expand %application and %rel_dbg');
         assert.ok(rcText.includes('VALUE "FileVersion", "2.3.4.5\\0"'), 'FileVersion must expand %f1..%f4');
@@ -2084,12 +2085,16 @@ describe('CviNinjaGenerator Unit Tests', () => {
         assert.ok(!rcText.includes('Megaris s.r.l.'), 'Must contain zero hardcoded company strings');
         assert.ok(!rcText.includes('Copyright 2026'), 'Must contain zero hardcoded copyright strings');
 
-        // Also check Side-by-side For Application + embedTimestamp = true uses resource ID 1 24 and -timestamp right after -arch
+        // Also check Side-by-side For Application + embedTimestamp = true + probed company & 4-part cviVer + '+' version markers
         const outEntireApp = path.join(tempDir, 'out_entire_app');
         generator.generate({
           projectRef: projRef,
           project: parsedProj as any,
-          installation: fakeInst,
+          installation: {
+            ...fakeInst,
+            cviFileVersion: '20.0.3.49152',
+            companyName: 'Acme Test Corp'
+          },
           buildMode: 'debug64',
           effectiveConfig: { mode: 'debug64', displayLabel: 'Debug64', is64Bit: true, isRelease: false },
           outputDir: outEntireApp,
@@ -2098,7 +2103,13 @@ describe('CviNinjaGenerator Unit Tests', () => {
           targetSettings: {
             ...tsSettings,
             embedTimestamp: true,
-            runtimeBinding: 'Side-by-side For Application'
+            runtimeBinding: 'Side-by-side For Application',
+            versionInfo: {
+              ...tsSettings.versionInfo,
+              numericFileVersion: '1,0+,0,0+',
+              comments: '%cvi_ver',
+              fileVersion: '%f1.%f2.%f3.%f4'
+            }
           }
         });
         const linkEntire = fs.readFileSync(path.join(outEntireApp, 'link_options.txt'), 'utf8').split(/\r?\n/);
@@ -2106,6 +2117,10 @@ describe('CviNinjaGenerator Unit Tests', () => {
         assert.strictEqual(linkEntire[archIdx + 1], '-timestamp', 'Must emit -timestamp immediately after -arch');
         const rcEntire = fs.readFileSync(path.join(outEntireApp, 'resources.in.rc'), 'utf8');
         assert.ok(rcEntire.includes('1 24 "'), 'Side-by-side For Application must use resource ID 1 for manifest');
+        assert.ok(rcEntire.includes('VALUE "CompanyName", "Acme Test Corp\\0"'), 'Probed companyName must expand into CompanyName');
+        assert.ok(rcEntire.includes('VALUE "Comments", "20.0.3.49152\\0"'), '4-part PE version must expand into %cvi_ver');
+        assert.ok(rcEntire.includes('FILEVERSION 1,0,0,0'), 'FILEVERSION must strip + auto-increment markers');
+        assert.ok(rcEntire.includes('VALUE "FileVersion", "1.0.0.0\\0"'), '%f1..%f4 must expand pre-increment numbers without +');
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }

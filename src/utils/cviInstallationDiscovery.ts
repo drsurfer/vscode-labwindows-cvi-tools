@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { CviInstallation } from '../model/types';
+import { readPeFileVersion } from './peVersionReader';
 
 function exists(filePath: string | undefined): filePath is string {
   return !!filePath && fs.existsSync(filePath);
@@ -197,14 +198,17 @@ export function describeCviInstallation(root: string, source: CviInstallation['s
   const versionMatch = label.match(/cvi(\d+)/i) ?? normalizedRoot.match(/cvi(\d+)/i);
   const version = versionMatch ? versionMatch[1] : undefined;
   const clangExe = findClang(normalizedRoot);
+  const ideExe = findExecutable(normalizedRoot, ['cvi.exe', 'CVI.exe']);
+  const cviFileVersion = ideExe ? readPeFileVersion(ideExe) : undefined;
   const envTools = getEnvironmentToolchainPaths();
 
   return {
     root: normalizedRoot,
     label,
     version,
+    cviFileVersion,
     compileExe: findExecutable(normalizedRoot, ['compile.exe']),
-    ideExe: findExecutable(normalizedRoot, ['cvi.exe', 'CVI.exe']),
+    ideExe,
     clangCcExe: clangExe ?? findExecutable(normalizedRoot, ['clang.exe', 'clang-cl.exe', 'clang-cc.exe'], true),
     clangExe,
     cvilinkExe: findExecutable(normalizedRoot, ['cvilink.exe']),

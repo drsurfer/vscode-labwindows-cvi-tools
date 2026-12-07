@@ -104,41 +104,115 @@ export function hasAnyVersionInfo(info: CviVersionInfoSettings): boolean {
 }
 
 /**
- * Parses a numeric version string (`n.n.n.n` or `n,n,n,n`) into a 4-part tuple.
+ * Parsed segment of a CVI numeric version field (`value` + optional `+` Release auto-increment flag).
  */
-export function parseNumericVersionParts(value?: string): [string, string, string, string] {
-  const raw = (value ?? '').trim();
-  const match = raw.match(/\b(\d+(?:[.,]\d+){1,3})\b/);
-  if (!match) {
-    return ['1', '0', '0', '0'];
-  }
-  const parts = match[1].split(/[,.]/).map((p) => p.trim()).filter(Boolean);
-  while (parts.length < 4) {
-    parts.push('0');
-  }
-  return [parts[0] || '1', parts[1] || '0', parts[2] || '0', parts[3] || '0'];
+export interface NumericVersionSegment {
+  value: number;
+  increment: boolean;
 }
 
 /**
- * Normalizes a numeric version string into CVI `.prj` comma-separated `n,n,n,n` format.
+ * Parses a numeric version string (`n.n.n.n` or `n,n,n,n`, optionally with `+` markers such as `1.0+.0.0+`)
+ * into 4 structured segments preserving auto-increment flags.
+ */
+export function parseNumericVersionSegments(
+  value?: string
+): [NumericVersionSegment, NumericVersionSegment, NumericVersionSegment, NumericVersionSegment] {
+  const raw = (value ?? '').trim();
+  const tokenMatch =
+    raw.match(/^(\d+\+?(?:\s*[.,]\s*\d+\+?){0,3})$/) ??
+    raw.match(/(\d+\+?(?:\s*[.,]\s*\d+\+?){1,3})/);
+  if (!tokenMatch) {
+    return [
+      { value: 1, increment: false },
+      { value: 0, increment: false },
+      { value: 0, increment: false },
+      { value: 0, increment: false }
+    ];
+  }
+  const parts = tokenMatch[1]
+    .split(/[,.]/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .map((part) => {
+      const m = part.match(/^(\d+)(\+)?$/);
+      return {
+        value: m ? parseInt(m[1], 10) : 0,
+        increment: Boolean(m?.[2])
+      };
+    });
+  while (parts.length < 4) {
+    parts.push({ value: 0, increment: false });
+  }
+  return [parts[0], parts[1], parts[2], parts[3]];
+}
+
+/**
+ * Parses a numeric version string (`n.n.n.n`, `n,n,n,n`, or `1.0+.0.0+`) into a 4-part tuple
+ * of plain pre-increment integer strings (stripping any `+` markers).
+ */
+export function parseNumericVersionParts(value?: string): [string, string, string, string] {
+  return parseNumericVersionSegments(value).map((s) => String(s.value)) as [string, string, string, string];
+}
+
+/**
+ * Returns `true` when any segment of a numeric version string carries a `+` auto-increment marker.
+ */
+export function hasVersionAutoIncrement(value?: string): boolean {
+  return parseNumericVersionSegments(value).some((seg) => seg.increment);
+}
+
+/**
+ * Returns `true` when either numeric file or product version carries a `+` auto-increment marker.
+ */
+export function hasTargetVersionAutoIncrement(info?: Partial<CviVersionInfoSettings>): boolean {
+  return hasVersionAutoIncrement(info?.numericFileVersion) || hasVersionAutoIncrement(info?.numericProductVersion);
+}
+
+/**
+ * Increments every `+`-marked segment by 1 while retaining its `+` suffix (e.g. `1,0+,0,0+` -> `1,1+,0,1+`).
+ * Returns `undefined` when no `+` marker is present.
+ */
+export function incrementNumericVersionString(
+  value?: string,
+  separator: ',' | '.' = ','
+): string | undefined {
+  const segments = parseNumericVersionSegments(value);
+  if (!segments.some((seg) => seg.increment)) {
+    return undefined;
+  }
+  return segments
+    .map((seg) => `${seg.increment ? seg.value + 1 : seg.value}${seg.increment ? '+' : ''}`)
+    .join(separator);
+}
+
+/**
+ * Normalizes a numeric version string into CVI `.prj` comma-separated `n,n,n,n` format,
+ * preserving `+` auto-increment markers.
  */
 export function normalizeNumericVersionCommas(value?: string): string {
   const trimmed = (value ?? '').trim();
   if (!trimmed) {
     return '1,0,0,0';
   }
-  return parseNumericVersionParts(trimmed).join(',');
+  return parseNumericVersionSegments(trimmed)
+    .map((seg) => `${seg.value}${seg.increment ? '+' : ''}`)
+    .join(',');
 }
 
 /**
- * Formats a numeric version string with dot separators (`n.n.n.n`) for display and editing.
+ * Formats a numeric version string with dot separators (`n.n.n.n`) for display and editing,
+ * preserving `+` auto-increment markers.
  */
 export function formatNumericVersionDots(value?: string): string {
   const trimmed = (value ?? '').trim();
   if (!trimmed) {
     return '1.0.0.0';
   }
-  return parseNumericVersionParts(trimmed).join('.');
+  return parseNumericVersionSegments(trimmed)
+    .map((seg) => `${seg.value}${seg.increment ? '+' : ''}`)
+    .join('.');
 }
 
 /**
@@ -172,7 +246,7 @@ export function expandCviVersionMacros(
   const username = process.env.USERNAME || process.env.USER || '';
   const configname = context.configName || configSuffix(String(context.mode));
   const cviYear = context.cviYear || '2020';
-  const cviVer = context.cviVer || '20.0.0';
+  const cviVer = context.cviVer || '20.0.0.0';
 
   const fileParts = parseNumericVersionParts(context.numericFileVersion);
   const prodParts = parseNumericVersionParts(context.numericProductVersion);
@@ -184,7 +258,7 @@ export function expandCviVersionMacros(
   const day = String(now.getDate());
 
   let result = template;
-  result = result.replace(/%company/g, '(unsupported)');
+  result = result.replace(/%company/g, context.companyName ?? '');
   result = result.replace(/%application/g, application);
   result = result.replace(/%basename/g, basename);
   result = result.replace(/%filename/g, filename);
@@ -219,6 +293,7 @@ export function expandTargetVersionFields(
     mode: CviBuildMode | string;
     outputPath: string;
     applicationTitle: string;
+    companyName?: string;
     configName?: string;
     cviYear?: string;
     cviVer?: string;
@@ -228,8 +303,8 @@ export function expandTargetVersionFields(
   productVersionTuple: string;
   stringEntries: Array<{ key: string; value: string }>;
 } {
-  const numFileVer = normalizeNumericVersionCommas(info.numericFileVersion);
-  const numProdVer = normalizeNumericVersionCommas(info.numericProductVersion);
+  const numFileVer = parseNumericVersionParts(info.numericFileVersion).join(',');
+  const numProdVer = parseNumericVersionParts(info.numericProductVersion).join(',');
   const macroCtx = {
     ...context,
     numericFileVersion: numFileVer,
@@ -343,7 +418,12 @@ export function parseNativeTargetSettings(projectPath: string, mode: CviBuildMod
  * Writes per-configuration target settings back to the `.prj` section matching `mode`, using
  * strict configuration lookup and multi-line wrapping for long Version Info values.
  */
-export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMode | string, settings: CviNativeTargetSettings): void {
+export function writeNativeTargetSettings(
+  projectPath: string,
+  mode: CviBuildMode | string,
+  settings: CviNativeTargetSettings,
+  macroOverrides?: { cviVer?: string; companyName?: string }
+): void {
   const document = IniDocument.parse(readText(projectPath));
   const header = document.getSection('Project Header');
   if (!header) {
@@ -409,9 +489,10 @@ export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMod
   const prjVerRaw = unquote(projectHeader?.get('Version')) ?? '2000';
   const prjVerNum = parseInt(prjVerRaw, 10) || 2000;
   const cviYear = String(2000 + Math.floor(prjVerNum / 100));
-  const cviVer = prjVerRaw === '2000'
-    ? '20.0.0'
-    : `${Math.floor(prjVerNum / 100)}.${Math.floor((prjVerNum % 100) / 10)}.${prjVerNum % 10}`;
+  const fallbackCviVer = prjVerRaw === '2000'
+    ? '20.0.0.0'
+    : `${Math.floor(prjVerNum / 100)}.${Math.floor((prjVerNum % 100) / 10)}.${prjVerNum % 10}.0`;
+  const cviVer = macroOverrides?.cviVer || fallbackCviVer;
 
   const normalizedFileVer = normalizeNumericVersionCommas(settings.versionInfo.numericFileVersion);
   const normalizedProdVer = normalizeNumericVersionCommas(settings.versionInfo.numericProductVersion);
@@ -422,7 +503,7 @@ export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMod
     applicationTitle: settings.applicationTitle,
     numericFileVersion: normalizedFileVer,
     numericProductVersion: normalizedProdVer,
-    companyName: '(unsupported)',
+    companyName: macroOverrides?.companyName ?? '',
     configName: configSuffix(mode),
     cviYear,
     cviVer
@@ -455,4 +536,38 @@ export function writeNativeTargetSettings(projectPath: string, mode: CviBuildMod
   config.set('Sign URL', quote(settings.signing.descriptionUrl));
   setBoolean(signing, 'Sign Debug Build', settings.signing.signDebugBuild);
   writeText(projectPath, document.toString());
+}
+
+/**
+ * Increments `+`-marked fields in `Numeric File Version` and `Numeric Prod Version` for the
+ * given Release configuration in `.prj` after a successful build.
+ */
+export function incrementReleaseTargetVersionFields(
+  projectPath: string,
+  mode: CviBuildMode | string
+): { updated: boolean; changes: string[] } {
+  const document = IniDocument.parse(readText(projectPath));
+  const config = getProjectModeSection(document, mode);
+  const changes: string[] = [];
+
+  const fileBefore = unquote(config.get('Numeric File Version')) ?? '';
+  const fileAfter = fileBefore ? incrementNumericVersionString(fileBefore, ',') : undefined;
+  if (fileAfter && fileAfter !== fileBefore) {
+    config.set('Numeric File Version', quote(fileAfter));
+    changes.push(`Numeric File Version: ${formatNumericVersionDots(fileBefore)} -> ${formatNumericVersionDots(fileAfter)}`);
+  }
+
+  const prodBefore = unquote(config.get('Numeric Prod Version')) ?? '';
+  const prodAfter = prodBefore ? incrementNumericVersionString(prodBefore, ',') : undefined;
+  if (prodAfter && prodAfter !== prodBefore) {
+    config.set('Numeric Prod Version', quote(prodAfter));
+    changes.push(`Numeric Product Version: ${formatNumericVersionDots(prodBefore)} -> ${formatNumericVersionDots(prodAfter)}`);
+  }
+
+  if (changes.length === 0) {
+    return { updated: false, changes: [] };
+  }
+
+  writeText(projectPath, document.toString());
+  return { updated: true, changes };
 }

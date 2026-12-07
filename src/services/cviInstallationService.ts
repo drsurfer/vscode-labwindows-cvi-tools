@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviInstallation } from '../model/types';
+import { probeCviCompanyName } from '../utils/cviCompanyProbe';
 import {
   describeCviInstallation,
   hasFullDevelopmentSystemLicense,
@@ -13,12 +14,21 @@ export { hasFullDevelopmentSystemLicense };
 
 const CONFIG_SECTION = 'labwindowsCvi';
 const INSTALLATION_CACHE_TTL_MS = 10_000;
+const COMPANY_BY_INSTALLATION_KEY = 'labwindowsCvi.companyByInstallation';
+
+function normalizeInstallationKey(root: string): string {
+  return path.win32.normalize(root).toLowerCase();
+}
 
 export class CviInstallationService {
   private readonly describeCache = new Map<string, { expiresAt: number; value: CviInstallation }>();
+  private readonly inFlightCompanyProbes = new Map<string, Promise<string | undefined>>();
   private scanCache: { expiresAt: number; value: CviInstallation[] } | undefined;
 
-  constructor(private readonly output: vscode.OutputChannel) {}
+  constructor(
+    private readonly output: vscode.OutputChannel,
+    private readonly context?: vscode.ExtensionContext
+  ) {}
 
   invalidateCache(): void {
     this.describeCache.clear();
@@ -29,14 +39,39 @@ export class CviInstallationService {
     return vscode.workspace.getConfiguration(CONFIG_SECTION);
   }
 
+  private getStoredCompanyMap(): Record<string, string> {
+    return this.context?.globalState.get<Record<string, string>>(COMPANY_BY_INSTALLATION_KEY, {}) ?? {};
+  }
+
+  /**
+   * Returns the persisted `%company` string for `installation` (or `undefined` if not yet probed).
+   */
+  getCompanyName(installation?: CviInstallation): string | undefined {
+    if (!installation) {
+      return undefined;
+    }
+    if (installation.companyName !== undefined) {
+      return installation.companyName;
+    }
+    const stored = this.getStoredCompanyMap()[normalizeInstallationKey(installation.root)];
+    return typeof stored === 'string' ? stored : undefined;
+  }
+
+  private attachPersistedMetadata(installation: CviInstallation): CviInstallation {
+    const companyName = this.getStoredCompanyMap()[normalizeInstallationKey(installation.root)];
+    return typeof companyName === 'string'
+      ? { ...installation, companyName }
+      : installation;
+  }
+
   describe(root: string, source: CviInstallation['source']): CviInstallation {
-    const key = `${source}|${path.win32.normalize(root).toLowerCase()}`;
+    const key = `${source}|${normalizeInstallationKey(root)}`;
     const now = Date.now();
     const cached = this.describeCache.get(key);
     if (cached && now < cached.expiresAt) {
-      return cached.value;
+      return this.attachPersistedMetadata(cached.value);
     }
-    const described = describeCviInstallation(root, source);
+    const described = this.attachPersistedMetadata(describeCviInstallation(root, source));
     this.describeCache.set(key, { expiresAt: now + INSTALLATION_CACHE_TTL_MS, value: described });
     return described;
   }
@@ -49,9 +84,9 @@ export class CviInstallationService {
   scanInstallations(): CviInstallation[] {
     const now = Date.now();
     if (this.scanCache && now < this.scanCache.expiresAt) {
-      return this.scanCache.value;
+      return this.scanCache.value.map((inst) => this.attachPersistedMetadata(inst));
     }
-    const scanned = scanCviInstallations();
+    const scanned = scanCviInstallations().map((inst) => this.attachPersistedMetadata(inst));
     this.scanCache = { expiresAt: now + INSTALLATION_CACHE_TTL_MS, value: scanned };
     return scanned;
   }
@@ -63,9 +98,9 @@ export class CviInstallationService {
     const merged = [...workspace, ...configured, ...scanned];
     const byRoot = new Map<string, CviInstallation>();
     for (const installation of merged) {
-      const key = installation.root.toLowerCase();
+      const key = normalizeInstallationKey(installation.root);
       if (!byRoot.has(key)) {
-        byRoot.set(key, installation);
+        byRoot.set(key, this.attachPersistedMetadata(installation));
       }
     }
     return [...byRoot.values()];
@@ -85,6 +120,76 @@ export class CviInstallationService {
     }
 
     return this.getKnownInstallations()[0];
+  }
+
+  /**
+   * Probes `%company` by compiling a disposable temporary CVI project via `compile.exe`
+   * and persists the result per installation in `context.globalState`.
+   */
+  async probeAndPersistCompanyName(
+    installation: CviInstallation,
+    options?: { showProgress?: boolean }
+  ): Promise<string | undefined> {
+    const key = normalizeInstallationKey(installation.root);
+    const existing = this.inFlightCompanyProbes.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const executeProbe = async (): Promise<string | undefined> => {
+      const run = () => probeCviCompanyName(installation);
+      const result = options?.showProgress
+        ? await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: 'LabWindows/CVI: Detecting installation metadata (%company)...',
+              cancellable: false
+            },
+            run
+          )
+        : await run();
+
+      if (result.ok) {
+        const value = result.companyName ?? '';
+        const updatedMap = {
+          ...this.getStoredCompanyMap(),
+          [key]: value
+        };
+        await this.context?.globalState.update(COMPANY_BY_INSTALLATION_KEY, updatedMap);
+        this.invalidateCache();
+        return value;
+      }
+      if (result.error) {
+        this.output.appendLine(`[CVI] Company probe skipped/failed for ${installation.root}: ${result.error}`);
+      }
+      return undefined;
+    };
+
+    const promise = executeProbe().finally(() => {
+      this.inFlightCompanyProbes.delete(key);
+    });
+    this.inFlightCompanyProbes.set(key, promise);
+    return promise;
+  }
+
+  /**
+   * Warms active installation PE file version metadata at extension startup and probes `%company`
+   * once if no value has been persisted for that installation yet.
+   */
+  async initializeStartupMetadata(workspaceCviDir?: string, onUpdated?: () => void): Promise<void> {
+    const active = this.getActiveInstallation(workspaceCviDir);
+    if (!active) {
+      return;
+    }
+    const storedMap = this.getStoredCompanyMap();
+    const key = normalizeInstallationKey(active.root);
+    if (storedMap[key] !== undefined || !active.compileExe) {
+      return;
+    }
+    const probed = await this.probeAndPersistCompanyName(active, { showProgress: false });
+    if (probed !== undefined) {
+      onUpdated?.();
+    }
   }
 
   async selectInstallation(workspaceCviDir?: string): Promise<CviInstallation | undefined> {
@@ -137,6 +242,9 @@ export class CviInstallationService {
     this.output.appendLine(`[CVI] Selected installation: ${installation.root}`);
     if (!installation.compileExe) {
       vscode.window.showWarningMessage('The selected directory does not expose compile.exe in a known location. Build commands will remain unavailable until the correct installation root is selected.');
+    } else {
+      await this.probeAndPersistCompanyName(installation, { showProgress: true });
+      installation = this.describe(installation.root, installation.source);
     }
     if (!installation.clangCcExe) {
       this.output.appendLine('[CVI] No internal CVI Clang executable detected. Explicit include paths and the dynamic provider will still be used. You can set labwindowsCvi.intelliSenseCompilerPath manually if required.');

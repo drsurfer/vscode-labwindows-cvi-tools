@@ -61,6 +61,8 @@ export interface CviInstallation {
   root: string;
   label: string;
   version?: string;
+  cviFileVersion?: string;
+  companyName?: string;
   compileExe?: string;
   ideExe?: string;
   clangCcExe?: string;

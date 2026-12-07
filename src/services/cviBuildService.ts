@@ -5,6 +5,7 @@ import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { CviBuildMode, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
+import { hasTargetVersionAutoIncrement, incrementReleaseTargetVersionFields } from '../model/cviTargetSettings';
 import { resolveBuildConfigFlags, resolveDependencyBuildConfiguration, standardModeFromFlags } from '../model/cviBuildOptionsModel';
 import { CviInstallation, CviWorkspace } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
@@ -424,7 +425,20 @@ export class CviBuildService {
         const item = order[i];
         progress?.report({ message: `Compiling ${item.name} (${i + 1}/${order.length})...` });
         const cwd = path.dirname(item.absolutePath);
-        const { args: compilerArgs, effective } = this.compilerArgumentsForProject(item, rebuild, ref);
+        const preEffective = this.resolveProjectEffectiveBuildConfig(item, ref);
+        const configScope = preEffective.customName || preEffective.mode;
+        const isReleaseConfig = preEffective.mode === 'release' || preEffective.mode === 'release64';
+        let autoIncrementActive = false;
+        if (isReleaseConfig) {
+          try {
+            const targetSettingsForAutoInc = this.parser.getNativeTargetSettings(item.absolutePath, configScope);
+            autoIncrementActive = hasTargetVersionAutoIncrement(targetSettingsForAutoInc.versionInfo);
+          } catch {
+            // ignore target settings read errors
+          }
+        }
+        const itemRebuild = rebuild || autoIncrementActive;
+        const { args: compilerArgs, effective } = this.compilerArgumentsForProject(item, itemRebuild, ref);
         const effectiveModeForActions = (effective.customName ? `custom:${effective.customName}` : effective.mode) as CviBuildMode;
         const settings = this.projectSettings.getSettings(item, effectiveModeForActions);
         const project = this.workspaces.getProject(item);
@@ -463,9 +477,9 @@ export class CviBuildService {
         this.traceOutput.appendLine(`  Actions   : ${nativeBuildActions ? 'native CVI .prj actions executed by compile.exe' : `extension-managed (Custom: ${settings.customBuildActions.length}, Pre: ${settings.preBuildActions.length}, Post: ${settings.postBuildActions.length})`}`);
         this.traceOutput.appendLine('');
 
-        // In Rebuild mode, clean MUST occur strictly BEFORE any build steps
-        if (rebuild) {
-          this.traceOutput.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+        // In Rebuild mode (or Release auto-increment), clean strictly BEFORE any build steps
+        if (itemRebuild) {
+          this.traceOutput.appendLine(`  [${rebuild ? 'Rebuild' : 'Auto-Increment'}] Cleaning previous build artifacts for ${item.name}...`);
           if (fs.existsSync(outputDir)) {
             try {
               fs.rmSync(outputDir, { recursive: true, force: true });
@@ -538,14 +552,14 @@ export class CviBuildService {
         }
 
         const args: string[] = [item.absolutePath, ...compilerArgs];
-        const result = await this.runCviCompile(installation.compileExe!, args, cwd, `${rebuild ? 'Rebuild' : 'Build'} ${item.name} (${effective.displayLabel})`);
+        const result = await this.runCviCompile(installation.compileExe!, args, cwd, `${itemRebuild ? 'Rebuild' : 'Build'} ${item.name} (${effective.displayLabel})`);
         if (this._abortRequested) {
           this.traceOutput.appendLine('\nBuild cancelled.');
           vscode.window.showInformationMessage('Build cancelled.');
           return false;
         }
         if (!result.success) {
-          failedAt = this.currentReport?.failedAt ?? `${rebuild ? 'Rebuild' : 'Build'} ${item.name}`;
+          failedAt = this.currentReport?.failedAt ?? `${itemRebuild ? 'Rebuild' : 'Build'} ${item.name}`;
           return false;
         }
         report.projectBuilt += 1;
@@ -597,6 +611,20 @@ export class CviBuildService {
             failedAt = `Post-build actions — ${item.name}`;
             this.recordSyntheticFailure(failedAt, 'A post-build action returned a failure status. Check the action output above and the configured command in CVI Project Build Settings.');
             return false;
+          }
+        }
+
+        if (autoIncrementActive) {
+          try {
+            const bump = incrementReleaseTargetVersionFields(item.absolutePath, effective.customName || effective.mode);
+            if (bump.updated) {
+              for (const change of bump.changes) {
+                this.traceOutput.appendLine(`  [Version] Auto-incremented ${change}`);
+              }
+              this.workspaces.refresh();
+            }
+          } catch (err: any) {
+            this.traceOutput.appendLine(`  [!] Warning auto-incrementing version in ${item.name}: ${err?.message || err}`);
           }
         }
       }

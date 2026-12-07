@@ -237,7 +237,12 @@ export class CviParser {
     return undefined;
   }
 
-  expandVersionMacros(projectPath: string, mode: CviBuildMode | string, text: string): string {
+  expandVersionMacros(
+    projectPath: string,
+    mode: CviBuildMode | string,
+    text: string,
+    macroOverrides?: { cviVer?: string; companyName?: string }
+  ): string {
     const document = IniDocument.parse(readText(projectPath));
     const config = getProjectModeSection(document, mode);
     const createExec = document.getSection('Create Executable');
@@ -247,13 +252,16 @@ export class CviParser {
     const cviYear = !Number.isNaN(parsedVersionNum) && parsedVersionNum >= 1300
       ? String(2000 + Math.floor(parsedVersionNum / 100))
       : '2020';
-    const cviVer = versionNum === '2000' ? '20.0.0' : `${Math.floor(parseInt(versionNum, 10) / 100)}.${Math.floor((parseInt(versionNum, 10) % 100) / 10)}.${parseInt(versionNum, 10) % 10}`;
+    const fallbackCviVer = versionNum === '2000'
+      ? '20.0.0.0'
+      : `${Math.floor(parseInt(versionNum, 10) / 100)}.${Math.floor((parseInt(versionNum, 10) % 100) / 10)}.${parseInt(versionNum, 10) % 10}.0`;
+    const cviVer = macroOverrides?.cviVer || fallbackCviVer;
     const outputKey = `Executable File_${configSuffix(mode)}`;
     const outputPath = resolveStoredPath(createExec ?? new IniSection('Create Executable', []), outputKey);
     const applicationTitle = unquote(config.get('Application Title')) ?? '';
     const numericFileVersion = unquote(config.get('Numeric File Version')) ?? '1,0,0,0';
     const numericProductVersion = unquote(config.get('Numeric Prod Version')) ?? '1,0,0,0';
-    const companyName = unquote(config.get('Company Name')) ?? '';
+    const companyName = macroOverrides?.companyName ?? unquote(config.get('Company Name')) ?? '';
 
     return expandCviVersionMacros(text, {
       mode,
@@ -762,8 +770,13 @@ export class CviParser {
     return parseNativeTargetSettings(projectPath, mode);
   }
 
-  setNativeTargetSettings(projectPath: string, mode: CviBuildMode | string, settings: CviNativeTargetSettings): void {
-    writeNativeTargetSettings(projectPath, mode, settings);
+  setNativeTargetSettings(
+    projectPath: string,
+    mode: CviBuildMode | string,
+    settings: CviNativeTargetSettings,
+    macroOverrides?: { cviVer?: string; companyName?: string }
+  ): void {
+    writeNativeTargetSettings(projectPath, mode, settings, macroOverrides);
   }
 
   // --- Build Options Delegation ---

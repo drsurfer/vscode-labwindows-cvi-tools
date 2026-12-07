@@ -446,6 +446,9 @@ Sign = False
       assert.ok(fakePanel.webview.html.includes('id="iconPreview"'), 'Expected 32x32 icon preview element');
       assert.ok(fakePanel.webview.html.includes('data:image/x-icon;base64,'), 'Expected base64 icon data URI for selected icon');
       assert.ok(fakePanel.webview.html.includes('id="previewSubstitutions"'), 'Expected Preview substitutions checkbox');
+      assert.ok(fakePanel.webview.html.includes('@media(max-width:900px)'), 'Expected responsive top-tab breakpoint CSS');
+      assert.ok(fakePanel.webview.html.includes('.nav-group{display:contents}'), 'Expected flattened horizontal tab strip on narrow screens');
+      assert.ok(fakePanel.webview.html.includes('<label for="iconFile">Application icon file</label><div class="icon-row">'), 'Expected inline icon preview aligned cleanly beside path-control');
       assert.ok(fakePanel.webview.html.includes('value="2.3.4.5"'), 'Expected numeric file version displayed with dots');
       assert.ok(fakePanel.webview.html.includes('(TbD: unsupported)'), 'Expected TbD unsupported notes for Help/LoadExternalModule/Signing');
       assert.ok(fakePanel.webview.html.includes('(unsupported)'), 'Expected unsupported note for Generate map file');
@@ -465,7 +468,7 @@ Sign = False
       assert.ok(!fakePanel.webview.html.includes('id="settingsFilter"'), 'Expected filter search input to be removed');
       assert.ok(!fakePanel.webview.html.includes('id="sectionNav"'), 'Expected jump-to-section select to be removed');
 
-      // Saving dot-separated numeric version persists comma-separated CVI format
+      // Saving dot-separated numeric version with '+' auto-increment markers persists comma-separated CVI format
       const updatedBeforeSave = parser.getNativeTargetSettings(prjPath, 'debug');
       const projSettingsForVer = settingsSvc.getSettings(projectRef, 'debug');
       await onMessageHandler?.({
@@ -475,13 +478,13 @@ Sign = False
         settings: projSettingsForVer,
         nativeTarget: {
           ...updatedBeforeSave,
-          versionInfo: { ...updatedBeforeSave.versionInfo, numericFileVersion: '4.5.6.7' }
+          versionInfo: { ...updatedBeforeSave.versionInfo, numericFileVersion: '4.5+.6.7+' }
         }
       });
       assert.strictEqual(
         parser.getNativeTargetSettings(prjPath, 'debug').versionInfo.numericFileVersion,
-        '4,5,6,7',
-        'Expected dot-separated UI numeric version to persist as CVI comma format'
+        '4,5+,6,7+',
+        'Expected dot-separated UI numeric version with + markers to persist cleanly in CVI comma format'
       );
 
       // Simulate external custom config creation while panel is already open

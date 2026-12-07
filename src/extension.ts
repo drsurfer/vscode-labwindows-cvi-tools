@@ -44,7 +44,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const buildTraceOutput = vscode.window.createOutputChannel('LabWindows/CVI Build Trace');
   const buildDiagnostics = vscode.languages.createDiagnosticCollection('labwindowsCviBuild');
   const parser = new CviParser();
-  const installations = new CviInstallationService(output);
+  const installations = new CviInstallationService(output, context);
   const cppTools = new CviCppToolsService(installations, parser, output, buildTraceOutput);
   const templates = new CviTemplateService(context, installations, output);
   const workspaces = new CviWorkspaceService(context, parser, installations, templates, output);
@@ -111,7 +111,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       treeProvider.refresh();
     }
   }));
-  const buildSettings = new BuildSettingsPanel(workspaces, parser, projectSettings);
+  const buildSettings = new BuildSettingsPanel(workspaces, parser, projectSettings, installations);
   const buildOptions = new BuildOptionsPanel(workspaces, parser, cppTools, () => {
     updateToolbarContexts();
   });
@@ -435,6 +435,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const installation = await installations.selectInstallation(workspaces.currentWorkspace?.cviDir);
       if (installation) {
         await cppTools.sync(workspaces.currentWorkspace);
+        buildSettings.update();
         home.update();
       }
     }),
@@ -920,6 +921,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (!disposed && !workspaces.isSwitchingWorkspace && showOnStartup && !isWorkspaceOpen && !workspaces.currentWorkspace) {
     home.showOnStartup();
   }
+
+  void installations.initializeStartupMetadata(workspaces.currentWorkspace?.cviDir, () => {
+    if (!disposed) {
+      buildSettings.update();
+      home.update();
+    }
+  });
 }
 
 function createStatusBarAction(text: string, tooltip: string, command: string, priority: number): vscode.StatusBarItem {

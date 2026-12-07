@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
 import { EffectiveDependencyBuildConfig, resolveBuildConfigFlags, resolveDependencyBuildConfiguration } from '../model/cviBuildOptionsModel';
-import { CviNativeTargetSettings } from '../model/cviTargetSettings';
+import { CviNativeTargetSettings, hasTargetVersionAutoIncrement, incrementReleaseTargetVersionFields } from '../model/cviTargetSettings';
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
@@ -792,6 +792,8 @@ export class CviDiscreteBuildService {
       const settings = this.projectSettings.getSettings(item, effectiveModeForActions);
       const customRcPath = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customRcPath', '').trim() || undefined;
       const targetSettings = this.parser.getNativeTargetSettings(item.absolutePath, isCustom ? customConfig : mode);
+      const autoIncrementActive = isRelease && hasTargetVersionAutoIncrement(targetSettings.versionInfo);
+      const effectiveRebuild = rebuild || autoIncrementActive;
       const embedProjectUirs = Boolean(targetSettings.embedProjectUirs);
       const iconFile = targetSettings.iconFile && fs.existsSync(targetSettings.iconFile) ? targetSettings.iconFile : undefined;
       const manifestEmbed = Boolean(targetSettings.manifestEmbed);
@@ -818,9 +820,9 @@ export class CviDiscreteBuildService {
       this.traceOutput.appendLine(`  Build Steps  : Custom (${settings.customBuildActions.length}) · Pre (${settings.preBuildActions.length}) · Post (${settings.postBuildActions.length})`);
       this.traceOutput.appendLine('');
 
-      // 1. Clean phase: in Rebuild mode, clean MUST occur strictly BEFORE any build steps
-      if (rebuild) {
-        this.traceOutput.appendLine(`  [Rebuild] Cleaning previous build artifacts for ${item.name}...`);
+      // 1. Clean phase: in Rebuild mode (or Release auto-increment), clean before building so version info updates
+      if (effectiveRebuild) {
+        this.traceOutput.appendLine(`  [${rebuild ? 'Rebuild' : 'Auto-Increment'}] Cleaning previous build artifacts for ${item.name}...`);
         if (fs.existsSync(outputDir)) {
           try {
             fs.rmSync(outputDir, { recursive: true, force: true });
@@ -922,7 +924,7 @@ export class CviDiscreteBuildService {
 
       // 4. Pre-build actions: executed after dependency checking and before compilation starts,
       // strictly only if the target needs rebuilding.
-      let needsRebuild = rebuild;
+      let needsRebuild = effectiveRebuild;
       if (!needsRebuild) {
         const dryRun = await this.runNinjaDryRun(ninjaExe, outputDir);
         needsRebuild = dryRun.hasWork;
@@ -975,7 +977,7 @@ export class CviDiscreteBuildService {
         return false;
       }
 
-      const didBuildTarget = rebuild || !isNinjaNoWorkOutput(runResult.stdout, runResult.stderr);
+      const didBuildTarget = effectiveRebuild || !isNinjaNoWorkOutput(runResult.stdout, runResult.stderr);
       if (didBuildTarget) {
         builtProjects++;
       } else {
@@ -1087,6 +1089,20 @@ export class CviDiscreteBuildService {
           showErr(`LabWindows/CVI (Ninja): Post-build actions failed for ${item.name}.`);
           flushCapturedDiagnostics();
           return false;
+        }
+      }
+
+      if (autoIncrementActive) {
+        try {
+          const bump = incrementReleaseTargetVersionFields(item.absolutePath, isCustom ? customConfig : mode);
+          if (bump.updated) {
+            for (const change of bump.changes) {
+              this.traceOutput.appendLine(`  [Version] Auto-incremented ${change}`);
+            }
+            this.workspaces.refresh();
+          }
+        } catch (err: any) {
+          this.traceOutput.appendLine(`  [!] Warning auto-incrementing version in ${item.name}: ${err?.message || err}`);
         }
       }
 

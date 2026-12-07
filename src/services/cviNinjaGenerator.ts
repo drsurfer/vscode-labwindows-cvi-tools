@@ -350,9 +350,11 @@ export class CviNinjaGenerator {
     }).profile;
     const cviNum = verProfile.numericVersion || 2000;
     const cviYear = String(2000 + Math.floor(cviNum / 100));
-    const cviVer = cviNum === 2000
-      ? '20.0.0'
-      : `${Math.floor(cviNum / 100)}.${Math.floor((cviNum % 100) / 10)}.${cviNum % 10}`;
+    const fallbackCviVer = cviNum === 2000
+      ? '20.0.0.0'
+      : `${Math.floor(cviNum / 100)}.${Math.floor((cviNum % 100) / 10)}.${cviNum % 10}.0`;
+    const cviVer = installation?.cviFileVersion || fallbackCviVer;
+    const companyName = installation?.companyName ?? '';
     const configName = effectiveConfig.customName
       || (effectiveConfig.is64Bit ? (effectiveConfig.isRelease ? 'Release64' : 'Debug64') : (effectiveConfig.isRelease ? 'Release' : 'Debug'));
     const expandedVersion = targetSettings?.versionInfo
@@ -360,6 +362,7 @@ export class CviNinjaGenerator {
           mode: effectiveConfig.customName || effectiveConfig.mode,
           outputPath: options.finalTargetPath,
           applicationTitle: targetSettings.applicationTitle ?? '',
+          companyName,
           configName,
           cviYear,
           cviVer
