@@ -924,8 +924,8 @@ const startMacroPreview=()=>{
   const appTitle=val('applicationTitle').trim()||basename;
   const fileVer=val('numericFileVersion')||'1.0.0.0';
   const prodVer=val('numericProductVersion')||'1.0.0.0';
-  const fParts=fileVer.split(/[,.]/).map(s=>s.replace(/\+/g,'').trim());
-  const pParts=prodVer.split(/[,.]/).map(s=>s.replace(/\+/g,'').trim());
+  const fParts=fileVer.split(/[,.]/).map(s=>s.split('+').join('').trim());
+  const pParts=prodVer.split(/[,.]/).map(s=>s.split('+').join('').trim());
   const now=new Date();const Y=String(now.getFullYear());const y=String(now.getFullYear()%100).padStart(2,'0');const m=String(now.getMonth()+1);const d=String(now.getDate());
   const user=${safeScriptJson(process.env.USERNAME||process.env.USER||'')};
   const companyNameValue=${safeScriptJson(macroEnv.companyName)};

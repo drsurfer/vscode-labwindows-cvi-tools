@@ -4,6 +4,7 @@ import '../setup';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as vm from 'vm';
 import { CviParser } from '../../model/cviParser';
 
 describe('CviParser Build Actions Unit Tests', () => {
@@ -446,6 +447,10 @@ Sign = False
       assert.ok(fakePanel.webview.html.includes('id="iconPreview"'), 'Expected 32x32 icon preview element');
       assert.ok(fakePanel.webview.html.includes('data:image/x-icon;base64,'), 'Expected base64 icon data URI for selected icon');
       assert.ok(fakePanel.webview.html.includes('id="previewSubstitutions"'), 'Expected Preview substitutions checkbox');
+      const scriptMatch = fakePanel.webview.html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch && scriptMatch[1], 'Expected inline <script> inside Target Settings webview');
+      assert.doesNotThrow(() => new vm.Script(scriptMatch[1]), 'Target Settings webview script must compile with zero JS syntax errors');
+      assert.ok(scriptMatch[1].includes("split('+')"), 'Expected safe backslash-free + stripping in webview script');
       assert.ok(fakePanel.webview.html.includes('@media(max-width:900px)'), 'Expected responsive top-tab breakpoint CSS');
       assert.ok(fakePanel.webview.html.includes('.nav-group{display:contents}'), 'Expected flattened horizontal tab strip on narrow screens');
       assert.ok(fakePanel.webview.html.includes('<label for="iconFile">Application icon file</label><div class="icon-row">'), 'Expected inline icon preview aligned cleanly beside path-control');
