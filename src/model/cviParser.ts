@@ -363,8 +363,14 @@ export class CviParser {
         }
       }
     }
-    const configuredValues = collectConfiguredRunValues(document);
+    const seenSectionNames = new Set<string>();
     for (const section of document.sections) {
+      const normalizedSection = section.name.trim().toLowerCase();
+      if (normalizedSection && seenSectionNames.has(normalizedSection)) {
+        issues.push(`[${section.name}] appears more than once in workspace.`);
+      }
+      seenSectionNames.add(normalizedSection);
+
       if (/^Default Build Config \d{4} (?:Debug|Release|Debug64|Release64)$/i.test(section.name) || /^DLL Debugging Support \d{4}$/i.test(section.name)) {
         for (const key of ['Working Directory', 'External Process Path']) {
           const value = reconstructValue(section, key);
@@ -377,19 +383,6 @@ export class CviParser {
       if (legacyCommandMatch) {
         if (reconstructValue(section, 'External Process Path') !== undefined) {
           issues.push(`[${section.name}] contains an unexpected External Process Path compatibility key.`);
-        }
-        for (const key of ['Command Line Args', 'Working Directory', 'Environment Options']) {
-          const value = reconstructValue(section, key) ?? '';
-          if (value && configuredValues.get(legacyCommandMatch[1])?.get(key)?.has(value)) {
-            issues.push(`[${section.name}] duplicates per-configuration ${key}.`);
-          }
-        }
-      }
-      const legacyDllMatch = section.name.match(/^DLL Debugging Support (\d{4})$/i);
-      if (legacyDllMatch) {
-        const value = reconstructValue(section, 'External Process Path') ?? '';
-        if (value && configuredValues.get(legacyDllMatch[1])?.get('External Process Path')?.has(value)) {
-          issues.push(`[${section.name}] duplicates a per-configuration External Process Path.`);
         }
       }
     }

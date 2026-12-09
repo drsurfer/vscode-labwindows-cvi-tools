@@ -36,12 +36,19 @@ import { CviPrerequisitesService } from './services/cviPrerequisitesService';
 import { CviDiscreteBuildService, formatCviShortConfigLabel } from './services/cviDiscreteBuildService';
 import { CviTaskProvider } from './services/cviTaskProvider';
 import { registerCviLanguageModelTools } from './services/cviLanguageModelTools';
+import { createAutoScrollingOutputChannel } from './utils/outputAutoScroll';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   let disposed = false;
   context.subscriptions.push({ dispose: () => { disposed = true; } });
-  const output = vscode.window.createOutputChannel('LabWindows/CVI');
-  const buildTraceOutput = vscode.window.createOutputChannel('LabWindows/CVI Build Trace');
+  const output = createAutoScrollingOutputChannel(
+    vscode.window.createOutputChannel('LabWindows/CVI'),
+    context.subscriptions
+  );
+  const buildTraceOutput = createAutoScrollingOutputChannel(
+    vscode.window.createOutputChannel('LabWindows/CVI Build Trace'),
+    context.subscriptions
+  );
   const buildDiagnostics = vscode.languages.createDiagnosticCollection('labwindowsCviBuild');
   const parser = new CviParser();
   const installations = new CviInstallationService(output, context);
