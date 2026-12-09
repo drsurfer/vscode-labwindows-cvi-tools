@@ -1,67 +1,49 @@
-# LabWindows/CVI Tools
+# LabWindows/CVI Tools for Visual Studio Code
 
-A Visual Studio Code extension to manage, build, and debug **National Instruments LabWindows™/CVI™** workspaces and projects directly from VS Code.
-
----
-
-> ### Introduction
->
-> This project was born as an experiment: to explore whether it is genuinely possible to create a modern, productive, and lightweight alternative to the native National Instruments LabWindows/CVI IDE within Visual Studio Code.
->
-> This journey would never have started without discovering the outstanding work of **Jerry Crozet** (author of *JC Tools* / *JC Lib*), to whom we owe immense gratitude for paving the way and proving that modernizing the CVI developer experience was achievable.
->
-> As this is our very first open-source project on GitHub, we don't know yet how far we will be able to go. What is certain is that embarking on this endeavour and bringing it to life would never have been possible without the assistance of modern AI engineering tools supporting us along the way.
+Manage, build, and debug **National Instruments™ LabWindows™/CVI™** workspaces (`.cws`) and projects (`.prj`) natively from Visual Studio Code — without leaving your `.cws` / `.prj` files incompatible with the NI CVI IDE.
 
 ---
 
-## Overview
+> ### About This Project
+>
+> **LabWindows/CVI Tools** started as an experiment to bring modern editor ergonomics, parallel builds, and integrated native debugging to ANSI C development in LabWindows/CVI while preserving 100% round-trip fidelity with native `.cws` and `.prj` files.
+>
+> Special thanks to **Jerry Crozet** (*JC Tools* / *JC Lib*), whose pioneering work proved that a fast, modern CVI workflow inside VS Code was achievable.
 
-**LabWindows/CVI Tools** brings modern developer ergonomics to ANSI C development in NI LabWindows/CVI environments. It enables seamless workspace browsing, automated builds, compiler diagnostics, and integrated debugging without having to manually craft complex `tasks.json` or `launch.json` configurations.
+---
 
-### Key Features
+## Why Use LabWindows/CVI Tools in VS Code?
 
-- **Workspace & Project Management**:
-  - Open, create, and manage `.cws` workspaces and `.prj` projects.
-  - Multi-project workspace support (EXE, DLL, static library).
-  - Manage logical CVI folders, project files, and include/exclude flags.
-  - Discover local CVI installations automatically or define custom toolchain paths.
-
-- **Target Settings & Build Options**:
-  - Native UI dialogs for project Target Settings and compiler Build Options with Safe Mode support.
-  - Complete catalog of all 139 Clang 3.3 compiler warnings with interactive search, enable/disable, and error promotion.
-  - Automatic C/C++ IntelliSense synchronization (c_cpp_properties.json) with project compiler defines and C99 mode.
-
-- **Build Pipeline & Diagnostics**:
-  - Direct execution of `compile.exe` for projects, individual source files, and entire workspaces.
-  - Native build settings synchronization: pre-build, post-build, and custom build steps.
-  - Inline error and warning diagnostics parsed into the VS Code Problems view.
-
-- **Integrated Debugging**:
-  - **VS Code Run & Debug Integration**: Native launch configuration provider (`cvi`) with F5 shortcut support.
-  - **Native GDB Pipeline**: Automated DWARF symbol generation and GDB debug adapter bridge.
-
-- **Editor Helpers & Tools**:
-  - Integrated CVI API & Library Explorer (derived from JC Lib).
-  - CVI-aware editor snippets and Doxygen-ready function headers.
-  - Color value picker supporting `MakeColor(r, g, b)`, hex, RGB integers, and web color codes.
-  - Base conversion utilities (decimal, hex, binary).
+- **Full `.cws` & `.prj` Round-Trip Compatibility:** Open existing NI LabWindows/CVI workspaces and projects directly, edit virtual folders, build configurations, dependencies, and target settings, and keep everything compatible with the NI CVI IDE.
+- **Dual Build Engine (Discrete Ninja + Legacy `compile.exe`):**
+  - **Discrete Ninja Engine:** Drives NI's native toolchain (`clang.exe -cc1`, `rc.exe`, `cvilink.exe`) with multi-core parallelism (`-j`), incremental dependency tracking, Function Panel (`.fp`) recursive resolution, and isolated `.build.<project>/` folders.
+  - **Legacy Driver:** Invokes NI `compile.exe` directly when needed, with concise NI-style primary output (`LabWindows/CVI`) and full raw logs in `LabWindows/CVI Build Trace`.
+  - Supports **Build**, **Rebuild**, **Clean**, **Batch Build** (including custom build configurations), and **Compile File** (`Ctrl+F7`).
+- **Modern Target Settings & Build Options UI:**
+  - Sidebar-driven **Target Settings** (`Application` with live `32×32` icon preview, `Runtime`, `Version & Signing` with live macro **Preview substitutions** and `Increment Version Numbers` Release auto-increment, `Build steps`, `Run & Debug`, `Dependencies`, and `Misc`).
+  - **Build Options** editor featuring the full catalog of **139 Clang 3.3 warnings** with search, enable/disable, and promote-to-error controls.
+  - Automatic **C/C++ IntelliSense** synchronization (`c_cpp_properties.json` + custom configuration provider) with `_CVI_`, NI SDK headers, and project defines.
+- **Native GDB Debugging & Resource Tracking:**
+  - Zero-dependency bundled toolchain (`ninja.exe`, `gdb.exe`, `objcopy.exe`, Python 3.9) — no MSYS2 or manual setup required.
+  - Automatic PE DWARF symbol injection for step-into debugging, `DebugPrintf` / `OutputDebugString` capture, runtime error interception (`ReportUPError`), **Resource & Leak Tracking** (memory, panels, file handles), and live **CPU Stripchart & Thread Monitor**.
+- **Developer Productivity Helpers:**
+  - Integrated **CVI Library & API Explorer** (`JC Lib`), CVI snippets, Doxygen function headers, `MakeColor(r, g, b)` color picker, decimal/hex/binary converter, VS Code Task Provider (`cvi`), `cvi-build` CLI, and GitHub Copilot Language Model Tools.
 
 ---
 
 ## Requirements
 
-- **Visual Studio Code** `^1.90.0`
-- **National Instruments LabWindows/CVI** (e.g. CVI 2013, 2017, 2020 or newer) installed on Windows.
-- *(Recommended for native debugging)*: [C/C++ Extension for VS Code](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools).
+- **Visual Studio Code** `^1.90.0` (Windows)
+- **National Instruments LabWindows/CVI** (`2013`, `2015`/`SP1`, `2017`/`SP1`, `2019`, `2020`, or `2026`) installed on Windows.
+- *(Recommended for native debugging & IntelliSense)*: [C/C++ Extension for VS Code](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools).
 
 ---
 
-## Getting Started
+## Quick Start
 
-1. Open a directory containing your LabWindows/CVI workspace (`.cws`) or project (`.prj`) in VS Code.
-2. Click on the **LabWindows/CVI** icon in the Activity Bar.
-3. The **CVI Workspace** view displays your project structure and build targets.
-4. Use the **CVI Actions** view or status bar items to trigger Build, Rebuild, Run, or Debug commands.
+1. Open a folder containing your `.cws` workspace or `.prj` project in VS Code (or use **Open Workspace or Project...** from the **LabWindows/CVI** sidebar).
+2. Click the **LabWindows/CVI** icon in the Activity Bar to browse projects, virtual folders, and source files.
+3. Use the **Actions** view or the **Status Bar** (`D32`/`R32`/`D64`/`R64`/`Custom`, `EXE`/`DLL`/`LIB`, Build, Run, Debug) to compile, build, and debug with `F5`.
 
 ---
 

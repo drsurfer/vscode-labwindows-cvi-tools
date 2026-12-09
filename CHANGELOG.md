@@ -2,6 +2,70 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.85] - 2026-12-09
+
+### Fixed & Improved
+- **Automatic Bottom Scrolling for Output Channels (`outputAutoScroll.ts`, `extension.ts`)**:
+  - Wrapped both `LabWindows/CVI` and `LabWindows/CVI Build Trace` output channels with `createAutoScrollingOutputChannel()`, updating `selection` and calling `revealRange()` via `onDidChangeTextDocument`, throttled trailing timers, and `onDidChangeVisibleTextEditors` / `show()` hooks so both Ninja and Legacy builds continuously scroll to the latest lines and jump to the bottom when switching to `Build Trace`.
+- **Native `.cws` Compatibility False-Positive Fix (`cviParser.ts`)**:
+  - Removed the false-positive `[Command Line Args xxxx] duplicates per-configuration ...` warning in `inspectWorkspaceCompatibility()` on valid NI CVI `.cws` files that mirror active run settings alongside `[Default Build Config xxxx <mode>]`.
+  - Added genuine duplicate section-header detection (`appears more than once in workspace.`) while retaining checks for missing required sections, unexpected `External Process Path` compatibility keys, and non-CVI path representations.
+
+## [0.0.84] - 2026-12-09
+
+### Added & Fixed
+- **Windows Regional Date/Time Formatting & Macro Casing (`win32Utils.ts`, `cviTargetSettings.ts`)**:
+  - Implemented `formatWindowsLocalDate()`, `formatWindowsLocalTime()`, and `formatWindowsLocalDateTime()` reading Windows Control Panel short/long regional patterns for `%x`, `%X`, and `%c`, and preserved user-visible casing for `%configname` and `%rel_dbg` (including custom configurations).
+- **Single-Backslash RC Include Paths & Full Status Bar (`cviNinjaGenerator.ts`, `extension.ts`)**:
+  - Normalized resource include paths in `resources.in.rc` and completed Status Bar build/run/config/target quick controls alongside custom configuration sync fixes (`cviConfigurationService.ts`, `cviBuildOptionsModel.ts`).
+- **Target Settings Divergence Highlighting (`buildSettingsPanel.ts`)**:
+  - Added divergence detection (`computeTargetSettingsDivergence`) when editing *All Configurations*, highlighting fields whose values differ across configurations while preserving unchanged numeric versions.
+
+## [0.0.83] - 2026-12-07
+
+### Added & Fixed
+- **Complete CVI Date/Time Macro Engine (`cviTargetSettings.ts`, `buildSettingsPanel.ts`)**:
+  - Implemented single-pass macro substitution supporting `%%` escaping, `#` leading-zero removal (`%#S`, `%#m`, etc.), `%nf`/`%f` fractional seconds (`1..20` digits, default `3`), and all CVI absolute date/time specifiers (`%H`, `%I`, `%M`, `%S`, `%p`, `%b`, `%B`, `%m`, `%d`, `%j`, `%a`, `%A`, `%w`, `%U`, `%W`, `%Y`, `%y`, `%x`, `%X`, `%c`, `%z`, `%Z`) across `.rc`/`.prj` generation and WebView **Preview substitutions** (with an expanded **Macro Reference…** dialog).
+- **Native `.prj` `Increment Version Numbers` 8-Bit Mask (`cviTargetSettings.ts`)**:
+  - Encoded/decoded Target Settings `+` auto-increment flags into CVI's native `Increment Version Numbers = <n>` key (`bits 0..3` = File, `bits 4..7` = Product), keeping `Numeric File Version` and `Numeric Prod Version` clean in `.prj` (e.g. `"1,0,0,0"`, `Increment Version Numbers = 140` $\leftrightarrow$ `1.0.0+.0+` / `1.0.0.0+`).
+
+## [0.0.82] - 2026-12-07
+
+### Fixed
+- **Target Settings WebView Script Fix (`buildSettingsPanel.ts`, `cviBuildActions.test.ts`)**:
+  - Fixed a JavaScript `SyntaxError: Invalid regular expression: /+/g` caused by `.replace(/\+/g,'')` inside the TypeScript HTML template literal (replaced with backslash-free `.split('+').join('')`) and added `new vm.Script(...)` validation to unit tests.
+
+## [0.0.81] - 2026-12-07
+
+### Added & Fixed
+- **Responsive Target Settings & Icon Preview Alignment (`buildSettingsPanel.ts`)**:
+  - Switched `.settings-shell` to a stacked vertical layout with a flattened horizontal top tab strip below `900px` (`@media(max-width:900px)`) and centered `#iconPreviewBox` (`34×34` frame) inline with the `Application icon file` input and `Browse…` button.
+- **4-Part PE `%cvi_ver` & Persistent `%company` Probe (`peVersionReader.ts`, `cviCompanyProbe.ts`, `cviInstallationService.ts`, `extension.ts`)**:
+  - Added pure-Node PE `VS_FIXEDFILEINFO` reader (`readPeFileVersion`) acquiring `cvi.exe` 4-part file version (`%cvi_ver`) at startup without spawning subprocesses.
+  - Added on-the-fly `compile.exe` probe (`probeCviCompanyName`) to acquire license `%company` metadata into `context.globalState` (on startup when missing and on every explicit installation selection), automatically cleaning up temporary build directories and falling back to `""` when unavailable.
+- **Release Version `+` Auto-Increment (`cviTargetSettings.ts`, `cviDiscreteBuildService.ts`, `cviBuildService.ts`)**:
+  - Forced Release rebuilds when auto-increment markers are active, emitted pre-increment integer tuples into `FILEVERSION`/`PRODUCTVERSION` and `%f1`–`%f4`/`%p1`–`%p4`, and incremented marked fields only after successful Release builds.
+
+## [0.0.80] - 2026-12-07
+
+### Added & Improved
+- **Executable Target Settings UI & Ninja Runtime/RC Parity (`buildSettingsPanel.ts`, `cviTargetSettings.ts`, `cviNinjaGenerator.ts`)**:
+  - Redesigned **Target Settings** header (`Target Settings` + full project path, removed redundant project pill/config subtitle/`targetType` selector) and split Executable pages into **Application** (with live `32×32` `.ico` preview and `Application title` → `STRINGTABLE 65535`), **Runtime**, **Version & Signing** (**Preview substitutions** + **Macro Reference…** + `(TbD: unsupported)` tags), **Build steps**, **Run & Debug**, **Dependencies**, and **Misc**.
+  - Aligned Ninja `link_options.txt`, `manifest.xml`, and `resources.in.rc` with NI CVI 2020 artifacts (`instrsup_start.lib`/`instrsup.lib`, `-console`, `-timestamp` immediately after `-arch`, `1 24` vs `2 24` SxS manifests, and macro-expanded `VS_VERSION_INFO` without hardcoded defaults).
+
+## [0.0.79] - 2026-12-04
+
+### Fixed & Cleaned Up
+- **Per-Config Target Settings Save Isolation & UI Cleanup (`buildSettingsPanel.ts`, `cviParser.ts`)**:
+  - Added `baselineTarget` / `baselineSettings` diffing in *All Configurations* mode so only modified fields propagate across configurations while preserving per-config `Comments` and custom run/build steps; removed `Overview`, `Native Project Storage`, `build order` references, and redundant scope headers, and renamed `Diagnostics` to `Misc`.
+
+## [0.0.78] - 2026-12-04
+
+### Added & Improved
+- **Sidebar Target Settings, Batch Custom Configs & Dependency Fallback (`buildSettingsPanel.ts`, `cviBuildOptionsModel.ts`, `cviBuildService.ts`, `cviDiscreteBuildService.ts`)**:
+  - Redesigned **Target Settings** with a left vertical category sidebar, live configuration-list syncing when custom configs change externally, and a sticky bottom **Save Now** button.
+  - Added custom build configurations to **Batch Build**, implemented dependency matching by name + bitness + Debug/Release with matching standard-mode fallback (`resolveDependencyBuildConfiguration`), and standardized build headers (`Building <Project.prj>  [<Config>]`, `Batch building configuration: <Config> =========`).
+
 ## [0.0.77] - 2026-12-03
 
 ### Fixed
