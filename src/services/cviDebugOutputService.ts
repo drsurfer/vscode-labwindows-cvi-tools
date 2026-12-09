@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { isCviDebugSession } from './cviDebugSessionState';
+import { formatWindowsLocalTime } from '../utils/win32Utils';
 
 /**
  * Service providing a dedicated "LabWindows/CVI Debug Output" window in VS Code,
@@ -66,7 +67,7 @@ export class CviDebugOutputService implements vscode.Disposable {
           this.outputChannel.clear();
         }
 
-        const now = new Date().toLocaleTimeString();
+        const now = formatWindowsLocalTime(new Date());
         this.outputChannel.appendLine(`--- Session started at ${now}: ${session.name} ---`);
       })
     );
@@ -78,7 +79,7 @@ export class CviDebugOutputService implements vscode.Disposable {
           return;
         }
 
-        const now = new Date().toLocaleTimeString();
+        const now = formatWindowsLocalTime(new Date());
         this.outputChannel.appendLine(`--- Session terminated at ${now} ---\n`);
         this.activeSessionId = undefined;
       })

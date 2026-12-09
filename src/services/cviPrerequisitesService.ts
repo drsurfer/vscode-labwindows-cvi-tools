@@ -9,7 +9,8 @@ import {
   findExecutableOnPath,
   findExecutableInWinGetPackages,
   executeWinGetCommand,
-  downloadAndExtractZipNative
+  downloadAndExtractZipNative,
+  formatWindowsLocalDateTime
 } from '../utils/win32Utils';
 
 export interface CviPrerequisitesReport {
@@ -328,7 +329,7 @@ export class CviPrerequisitesService {
 
     out.appendLine(bar);
     out.appendLine(' LabWindows/CVI Tools — Environment & Prerequisites Analysis');
-    out.appendLine(` Timestamp: ${report.timestamp.toLocaleString()}`);
+    out.appendLine(` Timestamp: ${formatWindowsLocalDateTime(report.timestamp)}`);
     out.appendLine(bar);
     out.appendLine('');
 

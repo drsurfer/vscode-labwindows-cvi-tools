@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviNativeTargetSettings, CviParser } from '../model/cviParser';
+import { configSuffix } from '../model/cviIniUtils';
 import { formatNumericVersionDots } from '../model/cviTargetSettings';
 import { resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { CviBuildMode, CviWorkspaceProjectRef } from '../model/types';
@@ -9,6 +10,7 @@ import { CviInstallationService } from '../services/cviInstallationService';
 import { CviProjectBuildSettings, CviProjectSettingsService } from '../services/cviProjectSettingsService';
 import { CviWorkspaceService } from '../services/cviWorkspaceService';
 import { normalizeRuntimePath } from '../utils/pathUtils';
+import { getWindowsRegionalFormatConfig } from '../utils/win32Utils';
 
 type BuildSettingsScope = CviBuildMode | 'all' | string;
 
@@ -372,7 +374,8 @@ export class BuildSettingsPanel implements vscode.Disposable {
         if (targetTypeChanged || outputPathChanged || dependenciesDirty) {
           this.workspaces.refresh();
         }
-        void this.panel?.webview.postMessage({ type: 'saved' });
+        const divergentFields = isAllScope ? this.collectDivergentFields(this.projectRef) : undefined;
+        void this.panel?.webview.postMessage({ type: 'saved', divergentFields });
       } catch (error) {
         void this.panel?.webview.postMessage({ type: 'saveError', message: error instanceof Error ? error.message : String(error) });
         vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
@@ -415,8 +418,11 @@ export class BuildSettingsPanel implements vscode.Disposable {
         }
         if (target.versionInfo) {
           const vDiff: Record<string, string> = {};
+          const normalizeVersionField = (k: string, val: string): string =>
+            k === 'numericFileVersion' || k === 'numericProductVersion' ? formatNumericVersionDots(val) : val;
           for (const [k, v] of Object.entries(target.versionInfo)) {
-            if (v !== (baselineTarget.versionInfo as unknown as Record<string, string>)[k]) {
+            const baseVal = (baselineTarget.versionInfo as unknown as Record<string, string>)[k];
+            if (normalizeVersionField(k, v) !== normalizeVersionField(k, baseVal)) {
               vDiff[k] = v;
             }
           }
@@ -671,6 +677,37 @@ export class BuildSettingsPanel implements vscode.Disposable {
   }
 
   /**
+   * Collects all per-configuration fields whose values differ across the project's standard and
+   * custom configurations when editing in `All Configurations` mode.
+   */
+  private collectDivergentFields(ref: CviWorkspaceProjectRef): Record<string, string> {
+    const entries: Array<{ label: string; target: CviNativeTargetSettings; settings: CviProjectBuildSettings }> = [];
+    for (const stdMode of ALL_BUILD_MODES) {
+      try {
+        entries.push({
+          label: configSuffix(stdMode),
+          target: this.parser.getNativeTargetSettings(ref.absolutePath, stdMode),
+          settings: this.settings.getSettings(ref, stdMode)
+        });
+      } catch {
+        // Ignore standard mode if absent in .prj
+      }
+    }
+    try {
+      for (const c of this.parser.getCustomConfigurations(ref.absolutePath)) {
+        entries.push({
+          label: c.name,
+          target: this.parser.getNativeTargetSettings(ref.absolutePath, c.name),
+          settings: this.settings.getSettings(ref, `custom:${c.name}`)
+        });
+      }
+    } catch {
+      // Ignore custom configuration read errors
+    }
+    return computeTargetSettingsDivergence(entries);
+  }
+
+  /**
    * Builds the full HTML document for the modern sidebar-driven Target Settings webview and records
    * the baseline settings snapshot so subsequent auto-saves skip untouched `.prj`/`.cws` sections.
    */
@@ -681,6 +718,11 @@ export class BuildSettingsPanel implements vscode.Disposable {
     const effectiveScope = mode === 'all' ? representativeMode : mode;
     const settings = this.settings.getSettings(ref, effectiveScope);
     const target = this.parser.getNativeTargetSettings(ref.absolutePath, effectiveScope);
+    const divergentFields = mode === 'all' ? this.collectDivergentFields(ref) : {};
+    const previewConfigName = mode === 'all'
+      ? configSuffix(representativeMode)
+      : (typeof mode === 'string' && mode.startsWith('custom:') ? mode.slice(7) : configSuffix(String(mode)));
+    const winRegional = getWindowsRegionalFormatConfig();
     const isExecutable = target.targetType === 'Executable';
     const projectDirectory = path.dirname(ref.absolutePath);
     const iconPreviewDataUri = resolveIconDataUri(target.iconFile, projectDirectory);
@@ -756,6 +798,13 @@ textarea,input,select{width:100%;background:var(--vscode-input-background);color
 .unsupported-tag{font-size:11.5px;font-weight:500;color:var(--vscode-descriptionForeground);margin-left:4px}
 .icon-row{display:flex;align-items:center;gap:10px;min-width:0}.icon-row .path-control{flex:1 1 auto;min-width:0}.icon-preview-box{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--vscode-panel-border);border-radius:4px;background:var(--vscode-editor-background);flex-shrink:0}.icon-preview-box img{width:32px;height:32px;display:block;object-fit:contain;image-rendering:auto}
 .macro-preview-active{background:var(--vscode-editorInfo-background,rgba(55,148,255,.16))!important;border-color:var(--vscode-focusBorder,#007acc)!important;cursor:default}
+.field-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.field.field-divergent > label[for="iconFile"]{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.field-divergent{border-radius:5px;padding:6px 8px;margin:-6px -8px;border:1px solid var(--vscode-editorWarning-foreground,#cca700);background:var(--vscode-editorWarning-background,rgba(204,167,0,.10))}
+.field-divergent input,.field-divergent select,.field-divergent textarea{border-color:var(--vscode-editorWarning-foreground,#cca700)!important}
+.divergent-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:10px;font-size:10.5px;font-weight:600;color:var(--vscode-editorWarning-foreground,#cca700);border:1px solid var(--vscode-editorWarning-foreground,#cca700);background:rgba(204,167,0,.12);line-height:1.3;white-space:nowrap}
+label.check.field-divergent{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:7px -8px}
+label.check.field-divergent .divergent-badge{margin-left:auto}
 .actions{display:flex;gap:8px;flex-wrap:wrap}.actions.bottom{position:sticky;bottom:10px;z-index:8;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:6px;padding:11px 14px;border:1px solid var(--vscode-panel-border);border-radius:8px;background:var(--vscode-editorWidget-background,var(--vscode-sideBar-background));box-shadow:0 4px 14px rgba(0,0,0,.22)}
 .save-status-bottom{font-size:12px;color:var(--vscode-descriptionForeground)}
 .save-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:162px;padding:9px 20px;border-radius:5px;font-size:13px;font-weight:600;border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;transition:background .15s ease,transform .08s ease}
@@ -780,7 +829,7 @@ body:not(.settings-js-ready) [data-settings-section]:not([data-settings-page="${
   </div>
   <div id="scopeCard" class="scope-card">
     <label class="field">Edited build configuration<select id="configurationScope">${scopeOptions(mode, customConfigs)}</select></label>
-    <div id="scopeHint" class="scope-hint">${mode === 'all' ? 'Entered values apply to all standard and custom configurations.' : `Editing ${escapeHtml(scopeLabel(mode))} configuration only.`}</div>
+    <div id="scopeHint" class="scope-hint">${mode === 'all' ? (Object.keys(divergentFields).length > 0 ? 'Highlighted fields differ across configurations and stay preserved unless edited.' : 'Entered values apply to all standard and custom configurations.') : `Editing ${escapeHtml(scopeLabel(mode))} configuration only.`}</div>
   </div>
 </header>
 <div class="settings-shell">
@@ -793,12 +842,12 @@ body:not(.settings-js-ready) [data-settings-section]:not([data-settings-page="${
     </div>
     <div class="grid">
 <section id="section-application" data-settings-section data-settings-page="${escapeHtml(appPageId)}" data-settings-title="${isExecutable ? 'Application' : 'Target and output'}" class="card wide"><h2>${isExecutable ? 'Application settings' : 'Target and output'}</h2><div class="stack">${pathField(isExecutable ? 'Application file' : 'Output file', 'outputPath', target.outputPath)}${isExecutable ? textField('Application title', 'applicationTitle', target.applicationTitle) : ''}${isExecutable ? `<div class="field"><label for="iconFile">Application icon file</label><div class="icon-row">${pathControlHtml('Application icon file', 'iconFile', target.iconFile)}<div id="iconPreviewBox" class="icon-preview-box ${iconPreviewDataUri ? '' : 'hidden'}" title="32x32 icon preview"><img id="iconPreview" width="32" height="32" alt="Application icon preview" src="${escapeHtml(iconPreviewDataUri)}"></div></div></div>` : ''}</div></section>
-<section id="section-target-creation" data-settings-section data-settings-page="runtime" data-settings-title="Target creation options" class="card wide target-nonlib"><h2>Runtime options</h2><div class="section-body stack"><div class="two">${selectField('Run-time support', 'runtimeSupport', target.runtimeSupport, RUNTIME_SUPPORT_OPTIONS)}${selectField('Run-time engine binding', 'runtimeBinding', target.runtimeBinding, runtimeBindingOptions)}</div><label class="field"><span>Generate help from source <span class="unsupported-tag">(TbD: unsupported)</span></span><select id="generateSourceDocumentation">${selectOptions(SOURCE_DOCUMENTATION_OPTIONS, target.generateSourceDocumentation)}</select></label><label class="check"><input id="manifestEmbed" type="checkbox" ${checked(target.manifestEmbed)}> Embed manifest</label><div id="manifestPathRow">${pathField('Manifest file', 'manifestPath', target.manifestPath)}</div><div class="stack" style="gap:4px"><label class="check"><input id="embedProjectUirs" type="checkbox" ${checked(target.embedProjectUirs)}> Embed project .UIRs</label><label class="check"><input id="generateMapFile" type="checkbox" ${checked(target.generateMapFile)}> Generate map file <span class="unsupported-tag">(unsupported)</span></label><label class="check target-exe"><input id="createConsoleApplication" type="checkbox" ${checked(target.createConsoleApplication)}> Create console application</label><label class="check"><input id="embedTimestamp" type="checkbox" ${checked(target.embedTimestamp)}> Embed timestamp</label></div></div></section>
+<section id="section-target-creation" data-settings-section data-settings-page="runtime" data-settings-title="Target creation options" class="card wide target-nonlib"><h2>Runtime options</h2><div class="section-body stack"><div class="two">${selectField('Run-time support', 'runtimeSupport', target.runtimeSupport, RUNTIME_SUPPORT_OPTIONS)}${selectField('Run-time engine binding', 'runtimeBinding', target.runtimeBinding, runtimeBindingOptions)}</div><label class="field"><span class="field-heading"><span>Generate help from source <span class="unsupported-tag">(TbD: unsupported)</span></span></span><select id="generateSourceDocumentation">${selectOptions(SOURCE_DOCUMENTATION_OPTIONS, target.generateSourceDocumentation)}</select></label><label class="check"><input id="manifestEmbed" type="checkbox" ${checked(target.manifestEmbed)}> Embed manifest</label><div id="manifestPathRow">${pathField('Manifest file', 'manifestPath', target.manifestPath)}</div><div class="stack" style="gap:4px"><label class="check"><input id="embedProjectUirs" type="checkbox" ${checked(target.embedProjectUirs)}> Embed project .UIRs</label><label class="check"><input id="generateMapFile" type="checkbox" ${checked(target.generateMapFile)}> Generate map file <span class="unsupported-tag">(unsupported)</span></label><label class="check target-exe"><input id="createConsoleApplication" type="checkbox" ${checked(target.createConsoleApplication)}> Create console application</label><label class="check"><input id="embedTimestamp" type="checkbox" ${checked(target.embedTimestamp)}> Embed timestamp</label></div></div></section>
 <section id="loadExternalModuleSection" data-settings-section data-settings-page="runtime" data-settings-title="LoadExternalModule options" class="card wide target-nonlib"><h2>LoadExternalModule options <span class="unsupported-tag">(TbD: unsupported)</span></h2><div class="section-body"><p class="muted warning">Compatibility option retained by CVI. Enable the option, then add <code>.lib</code> or <code>.obj</code> modules. The preview is saved in the native <code>[Modules Forced Into Executable]</code> section.</p><p class="muted warning conditional-note">Unavailable when run-time support is set to Instrument driver only.</p><label class="check"><input id="usingLoadExternalModule" type="checkbox" ${checked(target.usingLoadExternalModule)}> Enable LoadExternalModule</label><input id="forcedModules" type="hidden" value="${escapeHtml(target.forcedModules.join('\n'))}"><div class="module-toolbar"><button id="addForcedModules" class="secondary" type="button">Add files to ${target.targetType === 'Dynamic Link Library' ? 'DLL' : 'executable'}…</button><button id="addForcedModuleName" class="secondary" type="button">Add module name…</button></div><div id="forcedModulesPreview" class="module-list"></div></div></section>
 <section id="section-version" data-settings-section data-settings-page="version" data-settings-title="Version information" class="card wide"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap;"><h2 style="margin:0;">Version information</h2><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;"><label class="check-inline" title="Expand all %... substitution macros in place (read-only preview)"><input id="previewSubstitutions" type="checkbox"> Preview substitutions</label><button id="macroReferenceBtn" class="secondary" type="button" title="View available version substitution macros">Macro Reference…</button></div></div><div class="section-body two">${textField('Numeric file version', 'numericFileVersion', displayNumFileVer, '1.0.0.0', '4-part version (n.n.n.n). Append + to auto-increment on successful Release builds (e.g. 1.0+.0.0+).')}${textField('Numeric product version', 'numericProductVersion', displayNumProdVer, '1.0.0.0', '4-part version (n.n.n.n). Append + to auto-increment on successful Release builds (e.g. 1.0+.0.0+).')}${textField('Comments', 'versionComments', target.versionInfo.comments)}${textField('Company name', 'companyName', target.versionInfo.companyName)}${textField('File description', 'fileDescription', target.versionInfo.fileDescription)}${textField('File version', 'fileVersion', target.versionInfo.fileVersion)}${textField('Internal name', 'internalName', target.versionInfo.internalName)}${textField('Legal copyright', 'legalCopyright', target.versionInfo.legalCopyright)}${textField('Legal trademarks', 'legalTrademarks', target.versionInfo.legalTrademarks)}${textField('Original filename', 'originalFilename', target.versionInfo.originalFilename)}${textField('Private build', 'privateBuild', target.versionInfo.privateBuild)}${textField('Product name', 'productName', target.versionInfo.productName)}${textField('Product version', 'productVersion', target.versionInfo.productVersion)}${textField('Special build', 'specialBuild', target.versionInfo.specialBuild)}</div></section>
-<div id="macroReferenceDialog" class="dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="macroReferenceTitle"><div class="dialog-card" style="max-width:720px;max-height:85vh;overflow-y:auto;"><h3 id="macroReferenceTitle">LabWindows/CVI Version Substitution Macros</h3><p class="muted" style="margin-bottom:12px;">Use these macro variables and date/time format specifiers in version strings. Check <strong>Preview substitutions</strong> to evaluate them in place using current values, or uncheck it to return to templates. Add <code>+</code> to numeric version fields (e.g. <code>1.0.0+.0+</code>) to auto-increment on successful Release builds; prefix numeric date/time specifiers with <code>#</code> (e.g. <code>%#S</code>, <code>%#m</code>) to omit leading zeros.</p><table style="width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;"><thead><tr style="text-align:left;border-bottom:1px solid var(--vscode-widget-border);"><th style="padding:6px;">Macro</th><th style="padding:6px;">Description</th></tr></thead><tbody><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%company</td><td style="padding:4px 6px;">Organization/company name licensed for LabWindows/CVI${macroEnv.companyName ? ` (currently "${escapeHtml(macroEnv.companyName)}")` : ' (currently empty)'}.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%application</td><td style="padding:4px 6px;">The Application title specified in Application settings, or target basename if empty.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%basename</td><td style="padding:4px 6px;">The target filename, without dot and file extension.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%filename</td><td style="padding:4px 6px;">The target filename.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%user</td><td style="padding:4px 6px;">The Windows username of the current user.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%configname</td><td style="padding:4px 6px;">The name of the configuration (e.g. Debug, Release, Test).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%rel_dbg</td><td style="padding:4px 6px;">The configuration mode (release or debug) of the application.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%arch</td><td style="padding:4px 6px;">The bitness (x86 or x64) of the application.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%f1 - %f4</td><td style="padding:4px 6px;">1st through 4th pre-increment fields of numeric file version (e.g. 1, 2, 3, 4 from 1.2.3.4).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%p1 - %p4</td><td style="padding:4px 6px;">1st through 4th pre-increment fields of numeric product version (e.g. 1, 0, 0, 0).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%cvi_year</td><td style="padding:4px 6px;">The year-based version of LabWindows/CVI used to build the project.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%cvi_ver</td><td style="padding:4px 6px;">The numerical version of LabWindows/CVI used to build the project (${escapeHtml(macroEnv.cviVer)}).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%H, %I, %M, %S, %nf, %p</td><td style="padding:4px 6px;">Time fields: 24h hour (00–23), 12h hour (01–12), minute (00–59), second (00–59), fractional seconds (1–20 digits, default 3), AM/PM.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%Y, %y, %m, %b, %B, %d, %j</td><td style="padding:4px 6px;">Date fields: 4-digit year, 2-digit year (00–99), month (01–12 / short / full name), day of month (01–31), day of year (001–366).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%a, %A, %w, %U, %W</td><td style="padding:4px 6px;">Weekday (short / full / 0–6 with Sunday=0) and week of year (00–53, Sunday-first <code>%U</code> or Monday-first <code>%W</code>).</td></tr><tr><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%x, %X, %c, %z, %Z, %%</td><td style="padding:4px 6px;">OS locale date, time, date+time, timezone abbreviation/name, literal <code>%</code>, and <code>%#...</code> to strip leading zeros.</td></tr></tbody></table><div class="dialog-actions" style="margin-top:16px;"><button id="closeMacroRefDialog" type="button">Close</button></div></div></div>
+<div id="macroReferenceDialog" class="dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="macroReferenceTitle"><div class="dialog-card" style="max-width:720px;max-height:85vh;overflow-y:auto;"><h3 id="macroReferenceTitle">LabWindows/CVI Version Substitution Macros</h3><p class="muted" style="margin-bottom:12px;">Use these macro variables and date/time format specifiers in version strings. Check <strong>Preview substitutions</strong> to evaluate them in place using current values, or uncheck it to return to templates. Add <code>+</code> to numeric version fields (e.g. <code>1.0.0+.0+</code>) to auto-increment on successful Release builds; prefix numeric date/time specifiers with <code>#</code> (e.g. <code>%#S</code>, <code>%#m</code>) to omit leading zeros.</p><table style="width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;"><thead><tr style="text-align:left;border-bottom:1px solid var(--vscode-widget-border);"><th style="padding:6px;">Macro</th><th style="padding:6px;">Description</th></tr></thead><tbody><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%company</td><td style="padding:4px 6px;">Organization/company name licensed for LabWindows/CVI${macroEnv.companyName ? ` (currently "${escapeHtml(macroEnv.companyName)}")` : ' (currently empty)'}.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%application</td><td style="padding:4px 6px;">The Application title specified in Application settings, or target basename if empty.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%basename</td><td style="padding:4px 6px;">The target filename, without dot and file extension.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%filename</td><td style="padding:4px 6px;">The target filename.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%user</td><td style="padding:4px 6px;">The Windows username of the current user.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%configname</td><td style="padding:4px 6px;">The name of the configuration (e.g. Debug, Release, Test).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%rel_dbg</td><td style="padding:4px 6px;">The configuration mode (Release or Debug) of the application.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%arch</td><td style="padding:4px 6px;">The bitness (x86 or x64) of the application.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%f1 - %f4</td><td style="padding:4px 6px;">1st through 4th pre-increment fields of numeric file version (e.g. 1, 2, 3, 4 from 1.2.3.4).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%p1 - %p4</td><td style="padding:4px 6px;">1st through 4th pre-increment fields of numeric product version (e.g. 1, 0, 0, 0).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%cvi_year</td><td style="padding:4px 6px;">The year-based version of LabWindows/CVI used to build the project.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%cvi_ver</td><td style="padding:4px 6px;">The numerical version of LabWindows/CVI used to build the project (${escapeHtml(macroEnv.cviVer)}).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%H, %I, %M, %S, %nf, %p</td><td style="padding:4px 6px;">Time fields: 24h hour (00–23), 12h hour (01–12), minute (00–59), second (00–59), fractional seconds (1–20 digits, default 3), AM/PM.</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%Y, %y, %m, %b, %B, %d, %j</td><td style="padding:4px 6px;">Date fields: 4-digit year, 2-digit year (00–99), month (01–12 / short / full name), day of month (01–31), day of year (001–366).</td></tr><tr style="border-bottom:1px solid rgba(128,128,128,0.15);"><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%a, %A, %w, %U, %W</td><td style="padding:4px 6px;">Weekday (short / full / 0–6 with Sunday=0) and week of year (00–53, Sunday-first <code>%U</code> or Monday-first <code>%W</code>).</td></tr><tr><td style="padding:4px 6px;font-family:monospace;font-weight:bold;">%x, %X, %c, %z, %Z, %%</td><td style="padding:4px 6px;">OS locale date, time, date+time, timezone abbreviation/name, literal <code>%</code>, and <code>%#...</code> to strip leading zeros.</td></tr></tbody></table><div class="dialog-actions" style="margin-top:16px;"><button id="closeMacroRefDialog" type="button">Close</button></div></div></div>
 <section id="section-signing" data-settings-section data-settings-page="version" data-settings-title="Signing information" class="card wide target-nonlib"><h2>Signing information <span class="unsupported-tag">(TbD: unsupported)</span></h2><div class="section-body"><label class="check"><input id="signEnabled" type="checkbox" ${checked(target.signing.enabled)}> Sign target</label><div id="signingDetailsBlock" class="nested-controls"><label class="check"><input id="signDebugBuild" type="checkbox" ${checked(target.signing.signDebugBuild)}> Sign debug build</label><div class="two">${textField('Certificate store', 'signStore', target.signing.store)}${textField('Certificate', 'signCertificate', target.signing.certificate)}${textField('Timestamp URL', 'signTimestampUrl', target.signing.timestampUrl)}${textField('Description URL', 'signDescriptionUrl', target.signing.descriptionUrl)}</div></div></div></section>
-<section id="section-build-actions" data-settings-section data-settings-page="build" data-settings-title="Build actions" class="card wide"><h2>Build actions</h2><div class="section-body two"><label class="field">Pre-build actions<textarea id="preBuildActions">${escapeHtml(settings.preBuildActions.join('\n'))}</textarea></label><label class="field">Custom build actions<textarea id="customBuildActions">${escapeHtml(settings.customBuildActions.join('\n'))}</textarea></label><label class="field wide">Post-build actions<textarea id="postBuildActions">${escapeHtml(settings.postBuildActions.join('\n'))}</textarea></label></div></section>
+<section id="section-build-actions" data-settings-section data-settings-page="build" data-settings-title="Build actions" class="card wide"><h2>Build actions</h2><div class="section-body two"><label class="field"><span class="field-heading">Pre-build actions</span><textarea id="preBuildActions">${escapeHtml(settings.preBuildActions.join('\n'))}</textarea></label><label class="field"><span class="field-heading">Custom build actions</span><textarea id="customBuildActions">${escapeHtml(settings.customBuildActions.join('\n'))}</textarea></label><label class="field wide"><span class="field-heading">Post-build actions</span><textarea id="postBuildActions">${escapeHtml(settings.postBuildActions.join('\n'))}</textarea></label></div></section>
 <section id="runOptionsSection" data-settings-section data-settings-page="run" data-settings-title="Run and debug command line" class="card wide target-nonlib"><h2>Run and debug command line</h2><div class="fields">${textField('Command line arguments','arguments',settings.run.arguments,'--option value')}${pathField('Working directory','workingDirectory',settings.run.workingDirectory)}${textField('Environment options','environmentOptions',settings.run.environmentOptions,'NAME=value;OTHER=value')}<div id="externalProcessPathRow" class="target-dll">${pathField('External executable for DLL debugging','externalProcessPath',settings.run.externalProcessPath)}</div></div><p class="muted target-dll">DLL targets are not launched directly. These fields are used when an external host executable loads the DLL.</p></section>
 <section id="section-dependencies" data-settings-section data-settings-page="dependencies" data-settings-title="Project dependencies" class="card wide"><h2>Project dependencies</h2><p class="muted">Checked workspace projects are prerequisites for ${escapeHtml(ref.name)}.</p>${dependencies}</section>
 <section id="section-misc-tools" data-settings-section data-settings-page="misc" data-settings-title="Tools and diagnostics" class="card wide"><h2>Tools &amp; Diagnostics</h2><div class="control-grid"><div class="control-group"><h3>CVI native tools</h3><div class="actions"><button data-command="labwindowsCvi.configureInstallation">CVI path</button></div></div><div class="control-group"><h3>IntelliSense</h3><div class="actions"><button data-command="labwindowsCvi.syncCppTools">Sync</button><button data-command="labwindowsCvi.diagnoseCppTools">Diagnose</button></div></div><div class="control-group"><h3>Diagnostics</h3><div class="actions"><button data-command="labwindowsCvi.showBuildProblems">Problems</button><button data-command="labwindowsCvi.showFullBuildTrace">Build Trace</button></div></div></div></section>
@@ -817,6 +866,11 @@ body:not(.settings-js-ready) [data-settings-section]:not([data-settings-page="${
 const vscode=(window.__cviVsCodeApi||(window.__cviVsCodeApi=acquireVsCodeApi()));document.body.classList.add('settings-js-ready');const settingsPages=${settingsPageMetadata};const el=(id)=>document.getElementById(id);const val=(id)=>el(id)?.value||'';const flag=(id)=>!!el(id)?.checked;const lines=(id)=>val(id).replaceAll(String.fromCharCode(13),'').split(String.fromCharCode(10)).map(v=>v.trim()).filter(Boolean);let forcedModules=${JSON.stringify(target.forcedModules)};
 const bindingOptions={"Executable":${JSON.stringify(EXE_RUNTIME_BINDING_OPTIONS)},"Dynamic Link Library":${JSON.stringify(DLL_RUNTIME_BINDING_OPTIONS)},"Static Library":[]};
 const renderedScope = ${safeScriptJson(mode)};
+const previewBaseMode = ${safeScriptJson(representativeMode)};
+const previewConfigNameValue = ${safeScriptJson(previewConfigName)};
+const winRegional = ${safeScriptJson(winRegional ?? {})};
+let divergentFields = ${safeScriptJson(divergentFields)};
+const divergentInitialValues = {};
 const currentTargetType = ${safeScriptJson(target.targetType)};
 const pageButtons=[...document.querySelectorAll('[data-settings-page-target]')];const sections=[...document.querySelectorAll('[data-settings-section]')];const pageTitle=el('pageTitle');const pageDescription=el('pageDescription');const scopeCard=el('scopeCard');const scopeSelect=el('configurationScope');const scopeHint=el('scopeHint');let currentScopeLabel=${safeScriptJson(scopeLabel(mode))};let webviewState=(vscode&&typeof vscode.getState==='function'?vscode.getState():{})||{};let initialTargetPage=${initialPage ? JSON.stringify(initialPage) : 'null'};let activePage=(initialTargetPage&&settingsPages.some(page=>page.id===initialTargetPage))?initialTargetPage:(settingsPages.some(page=>page.id===webviewState.activePage)?webviewState.activePage:${JSON.stringify(fallbackFirstPage)});
 let saveTimer = null;
@@ -870,7 +924,9 @@ const updateScopePresentation = (meta) => {
       scopeHint.textContent = '';
     } else {
       scopeHint.textContent = renderedScope === 'all'
-        ? 'Entered values apply to all standard and custom configurations.'
+        ? (Object.keys(divergentFields).length > 0
+            ? 'Highlighted fields differ across configurations and stay preserved unless edited.'
+            : 'Entered values apply to all standard and custom configurations.')
         : ('Editing ' + currentScopeLabel + ' configuration only.');
     }
   }
@@ -905,19 +961,78 @@ const renderForcedModules=()=>{forcedModules=[...new Set(forcedModules.map(v=>St
 const updateTargetControls=()=>{document.body.dataset.target=currentTargetType;replaceOptions('runtimeBinding',bindingOptions[currentTargetType]||[]);updateForcedModuleControls();updateTargetCreationControls();updateSigningControls();updateExecutableCommandLineControls();applyPageVisibility();};
 const updateIconPreview=(dataUri)=>{const box=el('iconPreviewBox');const img=el('iconPreview');if(!box||!img)return;if(dataUri){img.src=dataUri;box.classList.remove('hidden');}else{img.removeAttribute('src');box.classList.add('hidden');}};
 document.querySelectorAll('[data-browse-field]').forEach(button=>button.addEventListener('click',()=>vscode.postMessage({type:'browse',field:button.dataset.browseField})));const pageNavHost=el('pageNav')||document;pageNavHost.addEventListener('click',(event)=>{const target=event.target&&event.target.closest?event.target.closest('[data-settings-page-target]'):null;if(!target)return;const page=target.dataset.settingsPageTarget;if(!page)return;event.preventDefault();event.stopPropagation();activatePage(page,true);});document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>vscode.postMessage({type:'command',command:button.dataset.command})));
-document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]), textarea').forEach(node=>{node.addEventListener('input',()=>{if(node.id==='iconFile'){vscode.postMessage({type:'previewIcon',value:val('iconFile')});}triggerAutoSave(false);});node.addEventListener('blur',()=>{if(saveTimer)triggerAutoSave(true);});});
-document.querySelectorAll('input[type="checkbox"]:not(#previewSubstitutions), input[type="radio"], select:not(#configurationScope)').forEach(node=>node.addEventListener('change',()=>triggerAutoSave(true)));
-el('configurationScope')?.addEventListener('change',()=>{if(saveTimer){triggerAutoSave(true);}vscode.postMessage({type:'changeScope',scope:val('configurationScope'),page:activePage});});el('runtimeSupport')?.addEventListener('change',()=>{updateForcedModuleControls();triggerAutoSave(true);});el('manifestEmbed')?.addEventListener('change',()=>{updateTargetCreationControls();triggerAutoSave(true);});el('usingLoadExternalModule')?.addEventListener('change',()=>{updateForcedModuleControls();triggerAutoSave(true);});el('signEnabled')?.addEventListener('change',()=>{updateSigningControls();triggerAutoSave(true);});el('addForcedModules')?.addEventListener('click',()=>vscode.postMessage({type:'browseForcedModules'}));el('addForcedModuleName')?.addEventListener('click',()=>vscode.postMessage({type:'promptForcedModuleName'}));el('macroReferenceBtn')?.addEventListener('click',()=>el('macroReferenceDialog')?.classList.remove('hidden'));el('closeMacroRefDialog')?.addEventListener('click',()=>el('macroReferenceDialog')?.classList.add('hidden'));el('macroReferenceDialog')?.addEventListener('click',(event)=>{if(event.target===el('macroReferenceDialog'))el('macroReferenceDialog')?.classList.add('hidden');});
+const readControlValue = (node) => node ? (node.type === 'checkbox' ? Boolean(node.checked) : String(node.value ?? '').replaceAll(String.fromCharCode(13), '')) : '';
+const getDivergentHost = (node) => node ? (node.closest('label.field, label.check, .field') || node.parentElement) : null;
+const applyDivergentVisual = (id, isDivergent, summary) => {
+  const node = el(id);
+  const host = getDivergentHost(node);
+  if (!node || !host) return;
+  host.classList.toggle('field-divergent', isDivergent);
+  const heading = host.querySelector('.field-heading') || host.querySelector('label[for]');
+  const existingBadge = host.querySelector('.divergent-badge');
+  if (isDivergent) {
+    if (!('divergentTitle' in host.dataset)) {
+      host.dataset.divergentTitle = host.title || '';
+    }
+    if (summary) host.title = summary;
+    if (!existingBadge) {
+      const badge = document.createElement('span');
+      badge.className = 'divergent-badge';
+      badge.textContent = 'Differs by config';
+      if (heading) {
+        heading.appendChild(badge);
+      } else {
+        host.appendChild(badge);
+      }
+    }
+  } else {
+    if ('divergentTitle' in host.dataset) {
+      host.title = host.dataset.divergentTitle || '';
+      delete host.dataset.divergentTitle;
+    }
+    if (existingBadge) existingBadge.remove();
+  }
+};
+const syncDivergentFieldState = (id) => {
+  if (renderedScope !== 'all' || !id || !(id in divergentFields)) return;
+  const node = el(id);
+  if (!node) return;
+  const changed = readControlValue(node) !== divergentInitialValues[id];
+  applyDivergentVisual(id, !changed, divergentFields[id]);
+};
+const initializeDivergentFields = (nextDivergentMap) => {
+  const prevKeys = new Set(Object.keys(divergentFields || {}));
+  divergentFields = nextDivergentMap || {};
+  for (const oldId of prevKeys) {
+    if (!(oldId in divergentFields)) {
+      delete divergentInitialValues[oldId];
+      applyDivergentVisual(oldId, false);
+    }
+  }
+  if (renderedScope !== 'all') return;
+  for (const id of Object.keys(divergentFields)) {
+    const node = el(id);
+    if (node) {
+      divergentInitialValues[id] = readControlValue(node);
+      applyDivergentVisual(id, true, divergentFields[id]);
+    }
+  }
+  const meta = settingsPages.find(page => page.id === activePage) || settingsPages[0];
+  updateScopePresentation(meta);
+};
+document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]), textarea').forEach(node=>{node.addEventListener('input',()=>{if(node.id==='iconFile'){vscode.postMessage({type:'previewIcon',value:val('iconFile')});}syncDivergentFieldState(node.id);triggerAutoSave(false);});node.addEventListener('blur',()=>{if(saveTimer)triggerAutoSave(true);});});
+document.querySelectorAll('input[type="checkbox"]:not(#previewSubstitutions), input[type="radio"], select:not(#configurationScope)').forEach(node=>node.addEventListener('change',()=>{syncDivergentFieldState(node.id);triggerAutoSave(true);}));
+el('configurationScope')?.addEventListener('change',()=>{if(saveTimer){triggerAutoSave(true);}vscode.postMessage({type:'changeScope',scope:val('configurationScope'),page:activePage});});el('runtimeSupport')?.addEventListener('change',()=>{updateForcedModuleControls();syncDivergentFieldState('runtimeSupport');triggerAutoSave(true);});el('manifestEmbed')?.addEventListener('change',()=>{updateTargetCreationControls();syncDivergentFieldState('manifestEmbed');triggerAutoSave(true);});el('usingLoadExternalModule')?.addEventListener('change',()=>{updateForcedModuleControls();syncDivergentFieldState('usingLoadExternalModule');triggerAutoSave(true);});el('signEnabled')?.addEventListener('change',()=>{updateSigningControls();syncDivergentFieldState('signEnabled');triggerAutoSave(true);});el('addForcedModules')?.addEventListener('click',()=>vscode.postMessage({type:'browseForcedModules'}));el('addForcedModuleName')?.addEventListener('click',()=>vscode.postMessage({type:'promptForcedModuleName'}));el('macroReferenceBtn')?.addEventListener('click',()=>el('macroReferenceDialog')?.classList.remove('hidden'));el('closeMacroRefDialog')?.addEventListener('click',()=>el('macroReferenceDialog')?.classList.add('hidden'));el('macroReferenceDialog')?.addEventListener('click',(event)=>{if(event.target===el('macroReferenceDialog'))el('macroReferenceDialog')?.classList.add('hidden');});
 let macroOriginals=null;let isPreviewingMacros=false;
 const macroFields=['versionComments','companyName','fileDescription','fileVersion','internalName','legalCopyright','legalTrademarks','originalFilename','privateBuild','productName','productVersion','specialBuild'];
 const previewCheckbox=el('previewSubstitutions');
 const startMacroPreview=()=>{
   if(isPreviewingMacros)return;
-  const currentMode=renderedScope||'debug';
+  const currentMode=previewBaseMode||'debug';
   const is64=currentMode.endsWith('64');
   const isRelease=currentMode.toLowerCase().includes('release');
   const arch=is64?'x64':'x86';
-  const relDbg=isRelease?'release':'debug';
+  const relDbg=isRelease?'Release':'Debug';
   const outputPath=val('outputPath');
   const filename=outputPath?outputPath.replace(/\\\\/g,'/').split('/').pop():(${safeScriptJson(ref.name)}+'.exe');
   const basename=filename.indexOf('.')>0?filename.substring(0,filename.lastIndexOf('.')):filename;
@@ -931,7 +1046,7 @@ const startMacroPreview=()=>{
   const companyNameValue=${safeScriptJson(macroEnv.companyName)};
   const cviYearValue=${safeScriptJson(macroEnv.cviYear)};
   const cviVerValue=${safeScriptJson(macroEnv.cviVer)};
-  const configname=currentMode.startsWith('custom:')?currentMode.slice(7):currentMode;
+  const configname=previewConfigNameValue||'Debug';
   const namedMap={company:companyNameValue,application:appTitle,basename:basename,filename:filename,user:user,configname:configname,rel_dbg:relDbg,arch:arch,cvi_year:cviYearValue,cvi_ver:cviVerValue,f1:fParts[0]||'0',f2:fParts[1]||'0',f3:fParts[2]||'0',f4:fParts[3]||'0',p1:pParts[0]||'0',p2:pParts[1]||'0',p3:pParts[2]||'0',p4:pParts[3]||'0'};
   const stripLZ=(val,hash)=>hash?val.replace(/^0+(?=[0-9])/,'') : val;
   const doy1=Math.floor((Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(now.getFullYear(),0,1))/86400000)+1;
@@ -955,9 +1070,9 @@ const startMacroPreview=()=>{
     if(spec==='W')return stripLZ(String(Math.floor((doy1-1+7-monWday)/7)).padStart(2,'0'),hash);
     if(spec==='Y')return String(now.getFullYear());
     if(spec==='y')return stripLZ(String(now.getFullYear()%100).padStart(2,'0'),hash);
-    if(spec==='x')return now.toLocaleDateString();
-    if(spec==='X')return now.toLocaleTimeString();
-    if(spec==='c')return now.toLocaleString();
+    if(spec==='x'){if(winRegional&&winRegional.localeName){return new Intl.DateTimeFormat(winRegional.localeName,{year:'numeric',month:'2-digit',day:'2-digit'}).format(now);}return now.toLocaleDateString();}
+    if(spec==='X'){if(winRegional&&winRegional.localeName){return new Intl.DateTimeFormat(winRegional.localeName,{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(now);}return now.toLocaleTimeString();}
+    if(spec==='c'){if(winRegional&&winRegional.localeName){return new Intl.DateTimeFormat(winRegional.localeName,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(now);}return now.toLocaleString();}
     if(spec==='z')return new Intl.DateTimeFormat(undefined,{timeZoneName:'short'}).formatToParts(now).find(p=>p.type==='timeZoneName')?.value||'';
     if(spec==='Z')return new Intl.DateTimeFormat(undefined,{timeZoneName:'long'}).formatToParts(now).find(p=>p.type==='timeZoneName')?.value||'';
     return '%'+(hash?'#':'')+spec;
@@ -996,10 +1111,10 @@ previewCheckbox?.addEventListener('change',()=>{if(previewCheckbox.checked){star
 window.addEventListener('message',(event)=>{
   const message=event.data;
   if(message?.type==='activatePage'&&typeof message.page==='string'){activatePage(message.page,true);}
-  if(message?.type==='saved'){setSaveState('saved');}
+  if(message?.type==='saved'){setSaveState('saved');if(message.divergentFields&&typeof message.divergentFields==='object'){initializeDivergentFields(message.divergentFields);}}
   if(message?.type==='saveError'){setSaveState('error',message.message);}
   if(message?.type==='iconPreview'){updateIconPreview(message.dataUri||'');}
-  if(message?.type==='setField'&&el(message.field)){el(message.field).value=message.value||'';if(message.field==='iconFile'){vscode.postMessage({type:'previewIcon',value:message.value||''});}triggerAutoSave(true);}
+  if(message?.type==='setField'&&el(message.field)){el(message.field).value=message.value||'';if(message.field==='iconFile'){vscode.postMessage({type:'previewIcon',value:message.value||''});}syncDivergentFieldState(message.field);triggerAutoSave(true);}
   if(message?.type==='appendForcedModules'&&Array.isArray(message.values)){forcedModules.push(...message.values);renderForcedModules();triggerAutoSave(true);}
   if(message?.type==='updateConfigurations'&&Array.isArray(message.options)&&scopeSelect){
     const prev=message.selectedScope||scopeSelect.value;
@@ -1024,7 +1139,7 @@ window.addEventListener('message',(event)=>{
   }
 });
 const collectBuildParameters=()=>{if(isPreviewingMacros){endMacroPreview();}return {type:'save',scope:renderedScope,page:activePage,targetType:currentTargetType,buildLogDetail:val('buildLogDetail'),settings:{preBuildActions:lines('preBuildActions'),customBuildActions:lines('customBuildActions'),postBuildActions:lines('postBuildActions'),dependencies:[...document.querySelectorAll('[data-dependency]:checked')].map(e=>e.dataset.dependency),run:{arguments:val('arguments'),workingDirectory:val('workingDirectory'),environmentOptions:val('environmentOptions'),externalProcessPath:val('externalProcessPath')}},nativeTarget:{targetType:currentTargetType,outputPath:val('outputPath'),applicationTitle:val('applicationTitle'),iconFile:val('iconFile'),runtimeSupport:val('runtimeSupport'),runtimeBinding:val('runtimeBinding'),generateSourceDocumentation:val('generateSourceDocumentation'),manifestEmbed:flag('manifestEmbed'),manifestPath:val('manifestPath'),embedProjectUirs:flag('embedProjectUirs'),generateMapFile:flag('generateMapFile'),createConsoleApplication:flag('createConsoleApplication'),embedTimestamp:flag('embedTimestamp'),usingLoadExternalModule:flag('usingLoadExternalModule'),forcedModules:lines('forcedModules'),versionInfo:{numericFileVersion:val('numericFileVersion'),numericProductVersion:val('numericProductVersion'),comments:val('versionComments'),companyName:val('companyName'),fileDescription:val('fileDescription'),fileVersion:val('fileVersion'),internalName:val('internalName'),legalCopyright:val('legalCopyright'),legalTrademarks:val('legalTrademarks'),originalFilename:val('originalFilename'),privateBuild:val('privateBuild'),productName:val('productName'),productVersion:val('productVersion'),specialBuild:val('specialBuild')},signing:{enabled:flag('signEnabled'),store:val('signStore'),certificate:val('signCertificate'),timestampUrl:val('signTimestampUrl'),descriptionUrl:val('signDescriptionUrl'),signDebugBuild:flag('signDebugBuild')}}};};
-renderForcedModules();updateTargetControls();activatePage(activePage,false);setSaveState('saved');
+renderForcedModules();updateTargetControls();initializeDivergentFields(divergentFields);activatePage(activePage,false);setSaveState('saved');
 </script></body></html>`;
   }
 }
@@ -1072,10 +1187,10 @@ function resolveIconDataUri(iconValue: string | undefined, projectDirectory: str
 type SelectOption = readonly [value: string, label: string];
 
 function checked(value: boolean): string { return value ? 'checked' : ''; }
-function textField(label: string, id: string, value: string, placeholder = '', title = ''): string { return `<label class="field"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}<input id="${escapeHtml(id)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}"></label>`; }
+function textField(label: string, id: string, value: string, placeholder = '', title = ''): string { return `<label class="field"${title ? ` title="${escapeHtml(title)}"` : ''}><span class="field-heading">${escapeHtml(label)}</span><input id="${escapeHtml(id)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}"></label>`; }
 function pathControlHtml(label: string, id: string, value: string): string { return `<span class="path-control"><input id="${escapeHtml(id)}" value="${escapeHtml(value)}"><button class="browse" type="button" data-browse-field="${escapeHtml(id)}" title="Browse…" aria-label="Browse ${escapeHtml(label)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.25A1.25 1.25 0 0 1 2.75 2h3.1c.4 0 .77.19 1 .5l.6.8h5.8a1.25 1.25 0 0 1 1.25 1.25v6.7a1.25 1.25 0 0 1-1.25 1.25H2.75a1.25 1.25 0 0 1-1.25-1.25v-8Zm1.25-.1a.1.1 0 0 0-.1.1v1h10.7v-.7a.1.1 0 0 0-.1-.1H6.88l-.95-1.27a.1.1 0 0 0-.08-.03h-3.1Zm-.1 2.25v5.85c0 .06.04.1.1.1h10.5a.1.1 0 0 0 .1-.1V5.4H2.65Z"/></svg></button></span>`; }
-function pathField(label: string, id: string, value: string): string { return `<label class="field">${escapeHtml(label)}${pathControlHtml(label, id, value)}</label>`; }
-function selectField(label: string, id: string, selected: string, options: SelectOption[]): string { return `<label class="field">${escapeHtml(label)}<select id="${escapeHtml(id)}">${selectOptions(options, selected)}</select></label>`; }
+function pathField(label: string, id: string, value: string): string { return `<label class="field"><span class="field-heading">${escapeHtml(label)}</span>${pathControlHtml(label, id, value)}</label>`; }
+function selectField(label: string, id: string, selected: string, options: SelectOption[]): string { return `<label class="field"><span class="field-heading">${escapeHtml(label)}</span><select id="${escapeHtml(id)}">${selectOptions(options, selected)}</select></label>`; }
 function selectOptions(options: SelectOption[], selected: string): string { const values = [...options]; if (selected && !values.some(([value]) => value === selected)) { values.push([selected, `${selected} (existing value)`]); } return values.map(([value, label]) => `<option value="${escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(label)}</option>`).join(''); }
 function escapeHtml(value: string): string { return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
 function stripCodicon(value: string): string { return value.replace(/^\$\([^)]*\)\s*/, ''); }
@@ -1117,3 +1232,70 @@ function outputFilters(targetType: string): Record<string, string[]> { if (targe
 function openFilters(field: string): Record<string, string[]> { switch (field) { case 'iconFile': return { Icons: ['ico'], 'All files': ['*'] }; case 'manifestPath': return { Manifest: ['manifest', 'xml'], 'All files': ['*'] }; case 'externalProcessPath': return { Executables: ['exe'], 'All files': ['*'] }; default: return { 'All files': ['*'] }; } }
 
 function portableModulePath(filePath: string, projectDirectory: string): string { const relative = path.relative(projectDirectory, filePath); if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) { return relative.replace(/\//g, '\\'); } return filePath; }
+
+/**
+ * Computes the map of per-configuration Target Settings control IDs whose values diverge across
+ * the supplied configurations, returning a human-readable per-configuration breakdown for tooltips.
+ */
+export function computeTargetSettingsDivergence(
+  entries: Array<{ label: string; target: CviNativeTargetSettings; settings: CviProjectBuildSettings }>
+): Record<string, string> {
+  if (entries.length <= 1) {
+    return {};
+  }
+  const fields: Array<[string, (e: { target: CviNativeTargetSettings; settings: CviProjectBuildSettings }) => string | boolean]> = [
+    ['outputPath', (e) => e.target.outputPath ?? ''],
+    ['applicationTitle', (e) => e.target.applicationTitle ?? ''],
+    ['iconFile', (e) => e.target.iconFile ?? ''],
+    ['runtimeSupport', (e) => e.target.runtimeSupport ?? ''],
+    ['runtimeBinding', (e) => e.target.runtimeBinding ?? ''],
+    ['generateSourceDocumentation', (e) => e.target.generateSourceDocumentation ?? ''],
+    ['manifestEmbed', (e) => Boolean(e.target.manifestEmbed)],
+    ['manifestPath', (e) => e.target.manifestPath ?? ''],
+    ['embedProjectUirs', (e) => Boolean(e.target.embedProjectUirs)],
+    ['generateMapFile', (e) => Boolean(e.target.generateMapFile)],
+    ['createConsoleApplication', (e) => Boolean(e.target.createConsoleApplication)],
+    ['embedTimestamp', (e) => Boolean(e.target.embedTimestamp)],
+    ['usingLoadExternalModule', (e) => Boolean(e.target.usingLoadExternalModule)],
+    ['numericFileVersion', (e) => formatNumericVersionDots(e.target.versionInfo.numericFileVersion)],
+    ['numericProductVersion', (e) => formatNumericVersionDots(e.target.versionInfo.numericProductVersion)],
+    ['versionComments', (e) => e.target.versionInfo.comments ?? ''],
+    ['companyName', (e) => e.target.versionInfo.companyName ?? ''],
+    ['fileDescription', (e) => e.target.versionInfo.fileDescription ?? ''],
+    ['fileVersion', (e) => e.target.versionInfo.fileVersion ?? ''],
+    ['internalName', (e) => e.target.versionInfo.internalName ?? ''],
+    ['legalCopyright', (e) => e.target.versionInfo.legalCopyright ?? ''],
+    ['legalTrademarks', (e) => e.target.versionInfo.legalTrademarks ?? ''],
+    ['originalFilename', (e) => e.target.versionInfo.originalFilename ?? ''],
+    ['privateBuild', (e) => e.target.versionInfo.privateBuild ?? ''],
+    ['productName', (e) => e.target.versionInfo.productName ?? ''],
+    ['productVersion', (e) => e.target.versionInfo.productVersion ?? ''],
+    ['specialBuild', (e) => e.target.versionInfo.specialBuild ?? ''],
+    ['signEnabled', (e) => Boolean(e.target.signing.enabled)],
+    ['signDebugBuild', (e) => Boolean(e.target.signing.signDebugBuild)],
+    ['signStore', (e) => e.target.signing.store ?? ''],
+    ['signCertificate', (e) => e.target.signing.certificate ?? ''],
+    ['signTimestampUrl', (e) => e.target.signing.timestampUrl ?? ''],
+    ['signDescriptionUrl', (e) => e.target.signing.descriptionUrl ?? ''],
+    ['preBuildActions', (e) => (e.settings.preBuildActions ?? []).join('\n')],
+    ['customBuildActions', (e) => (e.settings.customBuildActions ?? []).join('\n')],
+    ['postBuildActions', (e) => (e.settings.postBuildActions ?? []).join('\n')],
+    ['arguments', (e) => e.settings.run.arguments ?? ''],
+    ['workingDirectory', (e) => e.settings.run.workingDirectory ?? ''],
+    ['environmentOptions', (e) => e.settings.run.environmentOptions ?? ''],
+    ['externalProcessPath', (e) => e.settings.run.externalProcessPath ?? '']
+  ];
+
+  const fmt = (v: string | boolean): string =>
+    typeof v === 'boolean' ? (v ? 'Enabled' : 'Disabled') : (v === '' ? '(empty)' : v);
+
+  const divergent: Record<string, string> = {};
+  for (const [id, getter] of fields) {
+    const values = entries.map((entry) => ({ label: entry.label, val: getter(entry) }));
+    const distinct = new Set(values.map((v) => JSON.stringify(v.val)));
+    if (distinct.size > 1) {
+      divergent[id] = `Differs across configurations:\n${values.map((v) => `• ${v.label}: ${fmt(v.val)}`).join('\n')}\nEdit this field to apply a single value to all configurations.`;
+    }
+  }
+  return divergent;
+}

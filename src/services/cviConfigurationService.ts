@@ -53,29 +53,25 @@ export class CviConfigurationService {
       } as any,
       {
         label: '$(gear) Debug x86',
-        description: 'Standard 32-bit Debug configuration',
-        detail: !currentCustom && currentMode === 'debug' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'debug' ? '✓ Standard 32-bit Debug configuration' : 'Standard 32-bit Debug configuration',
         actionId: 'setActive',
         standardMode: 'debug'
       },
       {
         label: '$(rocket) Release x86',
-        description: 'Standard 32-bit Release configuration',
-        detail: !currentCustom && currentMode === 'release' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'release' ? '✓ Standard 32-bit Release configuration' : 'Standard 32-bit Release configuration',
         actionId: 'setActive',
         standardMode: 'release'
       },
       {
         label: '$(gear) Debug x64',
-        description: 'Standard 64-bit Debug configuration',
-        detail: !currentCustom && currentMode === 'debug64' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'debug64' ? '✓ Standard 64-bit Debug configuration' : 'Standard 64-bit Debug configuration',
         actionId: 'setActive',
         standardMode: 'debug64'
       },
       {
         label: '$(rocket) Release x64',
-        description: 'Standard 64-bit Release configuration',
-        detail: !currentCustom && currentMode === 'release64' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'release64' ? '✓ Standard 64-bit Release configuration' : 'Standard 64-bit Release configuration',
         actionId: 'setActive',
         standardMode: 'release64'
       }
@@ -91,10 +87,10 @@ export class CviConfigurationService {
         const isCurrent = currentCustom.toLowerCase() === c.name.toLowerCase();
         const arch = c.is64Bit ? 'x64' : 'x86';
         const type = c.isRelease ? 'Release' : 'Debug';
+        const desc = `Custom ${arch} ${type} configuration`;
         items.push({
           label: `$(layers) ${c.name}`,
-          description: `Custom ${arch} ${type} configuration`,
-          detail: isCurrent ? '✓ Currently active' : undefined,
+          description: isCurrent ? `✓ ${desc}` : desc,
           actionId: 'setActive',
           customName: c.name
         });
@@ -162,10 +158,11 @@ export class CviConfigurationService {
       isRelease?: boolean;
     }
 
+    const workspacePath = this.workspaces.currentWorkspace?.path;
     const sourceOptions: CopySourceItem[] = [
       {
         label: '$(gear) Debug x64 (Standard 64-bit Debug)',
-        description: 'Inherits 64-bit Debug settings',
+        description: 'Copies 64-bit Debug settings from the current workspace/project',
         isCopy: true,
         value: 'debug64',
         is64: true,
@@ -173,7 +170,7 @@ export class CviConfigurationService {
       },
       {
         label: '$(rocket) Release x64 (Standard 64-bit Release)',
-        description: 'Inherits 64-bit Release settings',
+        description: 'Copies 64-bit Release settings from the current workspace/project',
         isCopy: true,
         value: 'release64',
         is64: true,
@@ -181,7 +178,7 @@ export class CviConfigurationService {
       },
       {
         label: '$(gear) Debug x86 (Standard 32-bit Debug)',
-        description: 'Inherits 32-bit Debug settings',
+        description: 'Copies 32-bit Debug settings from the current workspace/project',
         isCopy: true,
         value: 'debug',
         is64: false,
@@ -189,7 +186,7 @@ export class CviConfigurationService {
       },
       {
         label: '$(rocket) Release x86 (Standard 32-bit Release)',
-        description: 'Inherits 32-bit Release settings',
+        description: 'Copies 32-bit Release settings from the current workspace/project',
         isCopy: true,
         value: 'release',
         is64: false,
@@ -202,7 +199,7 @@ export class CviConfigurationService {
       const mode = c.isRelease ? 'Release' : 'Debug';
       sourceOptions.push({
         label: `$(layers) ${c.name}`,
-        description: `Custom ${arch} ${mode} configuration`,
+        description: `Copies Custom ${arch} ${mode} configuration from the current workspace/project`,
         isCopy: true,
         value: c.name,
         is64: c.is64Bit,
@@ -211,14 +208,14 @@ export class CviConfigurationService {
     }
 
     sourceOptions.push({
-      label: '$(file) Do not copy (create blank configuration with default settings)',
-      description: 'Prompts for target architecture and build mode, with clean CVI defaults',
+      label: '$(sliders) Choose Architecture & Mode...',
+      description: 'Select x64/x86 and Debug/Release and copy matching standard configuration settings',
       isCopy: false
     });
 
     const sourceChoice = await vscode.window.showQuickPick(sourceOptions, {
       title: `New Configuration "${cleanName}" — Select Base Configuration`,
-      placeHolder: 'Select an existing configuration to copy from, or choose blank defaults'
+      placeHolder: 'New configurations always copy settings from the matching workspace configuration'
     });
 
     if (!sourceChoice) return;
@@ -228,7 +225,6 @@ export class CviConfigurationService {
     let baseConfigName: string | undefined = sourceChoice.value;
 
     if (!sourceChoice.isCopy) {
-      // User chose blank configuration: prompt for bitness and mode
       const bitnessChoice = await vscode.window.showQuickPick(
         [
           { label: '$(server) 64-bit (x64)', value: true, description: 'Target 64-bit Windows architecture' },
@@ -245,8 +241,8 @@ export class CviConfigurationService {
 
       const modeChoice = await vscode.window.showQuickPick(
         [
-          { label: '$(bug) Debug', value: false, description: 'Generate debugging symbols, runtime checking enabled' },
-          { label: '$(rocket) Release', value: true, description: 'Compiler optimizations enabled, release symbols' }
+          { label: '$(bug) Debug', value: false, description: 'Copies standard Debug configuration settings' },
+          { label: '$(rocket) Release', value: true, description: 'Copies standard Release configuration settings' }
         ],
         {
           title: `New Configuration "${cleanName}" — Step 4 of 4: Build Mode`,
@@ -256,7 +252,7 @@ export class CviConfigurationService {
 
       if (!modeChoice) return;
       isRelease = modeChoice.value;
-      baseConfigName = undefined;
+      baseConfigName = is64Bit ? (isRelease ? 'release64' : 'debug64') : (isRelease ? 'release' : 'debug');
     }
 
     try {
@@ -265,7 +261,8 @@ export class CviConfigurationService {
         cleanName,
         baseConfigName,
         is64Bit,
-        isRelease
+        isRelease,
+        workspacePath
       );
 
       // Immediately activate new configuration so CVI Actions updates right away
@@ -313,7 +310,7 @@ export class CviConfigurationService {
     if (!targetName?.trim()) return;
 
     try {
-      this.parser.duplicateConfiguration(ref.absolutePath, source.value, targetName.trim());
+      this.parser.duplicateConfiguration(ref.absolutePath, source.value, targetName.trim(), this.workspaces.currentWorkspace?.path);
       await this.setActiveConfiguration(ref, targetName.trim());
       vscode.window.showInformationMessage(`Configuration "${targetName.trim()}" duplicated from "${source.value}" and set as active.`);
     } catch (err) {
@@ -354,7 +351,7 @@ export class CviConfigurationService {
     if (!newName?.trim() || newName.trim() === choice.value) return;
 
     try {
-      this.parser.renameCustomConfiguration(ref.absolutePath, choice.value, newName.trim());
+      this.parser.renameCustomConfiguration(ref.absolutePath, choice.value, newName.trim(), this.workspaces.currentWorkspace?.path);
       const currentCustom = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
       if (currentCustom.toLowerCase() === choice.value.toLowerCase()) {
         await vscode.workspace.getConfiguration('labwindowsCvi').update('customBuildConfiguration', newName.trim(), vscode.ConfigurationTarget.Workspace);
@@ -389,7 +386,7 @@ export class CviConfigurationService {
     if (confirm !== 'Delete') return;
 
     try {
-      this.parser.removeCustomConfiguration(ref.absolutePath, choice.value);
+      this.parser.removeCustomConfiguration(ref.absolutePath, choice.value, this.workspaces.currentWorkspace?.path);
       const currentCustom = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
       if (currentCustom.toLowerCase() === choice.value.toLowerCase()) {
         await vscode.workspace.getConfiguration('labwindowsCvi').update('customBuildConfiguration', '', vscode.ConfigurationTarget.Workspace);

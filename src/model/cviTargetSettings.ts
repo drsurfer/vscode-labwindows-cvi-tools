@@ -2,6 +2,7 @@ import * as path from 'path';
 import { IniDocument, IniSection } from './iniDocument';
 import { CviBuildMode } from './types';
 import { fileNameWithoutExtension, fromCviPath, quote, unquote } from '../utils/pathUtils';
+import { formatWindowsLocalDate, formatWindowsLocalDateTime, formatWindowsLocalTime } from '../utils/win32Utils';
 import {
   readText,
   writeText,
@@ -327,11 +328,11 @@ function formatCviDateTimeSpecifier(
     case 'y':
       return strip(String(now.getFullYear() % 100).padStart(2, '0'));
     case 'x':
-      return now.toLocaleDateString();
+      return formatWindowsLocalDate(now);
     case 'X':
-      return now.toLocaleTimeString();
+      return formatWindowsLocalTime(now);
     case 'c':
-      return now.toLocaleString();
+      return formatWindowsLocalDateTime(now);
     case 'z':
       return (
         new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
@@ -362,6 +363,8 @@ export function expandCviVersionMacros(
     numericProductVersion: string;
     companyName?: string;
     configName?: string;
+    is64Bit?: boolean;
+    isRelease?: boolean;
     cviYear?: string;
     cviVer?: string;
     now?: Date;
@@ -371,10 +374,10 @@ export function expandCviVersionMacros(
     return template;
   }
   const modeStr = String(context.mode);
-  const is64 = modeStr.toLowerCase().endsWith('64');
-  const isRelease = modeStr.toLowerCase().startsWith('release');
+  const is64 = context.is64Bit ?? modeStr.toLowerCase().endsWith('64');
+  const isRelease = context.isRelease ?? modeStr.toLowerCase().startsWith('release');
   const arch = is64 ? 'x64' : 'x86';
-  const relDbg = isRelease ? 'release' : 'debug';
+  const relDbg = isRelease ? 'Release' : 'Debug';
   const filename = path.basename(fromCviPath(context.outputPath));
   const basename = fileNameWithoutExtension(filename);
   const application = context.applicationTitle.trim() || basename;
@@ -443,6 +446,8 @@ export function expandTargetVersionFields(
     applicationTitle: string;
     companyName?: string;
     configName?: string;
+    is64Bit?: boolean;
+    isRelease?: boolean;
     cviYear?: string;
     cviVer?: string;
   }
@@ -653,6 +658,8 @@ export function writeNativeTargetSettings(
   const cleanFileVer = formatCleanNumericVersionCommas(settings.versionInfo.numericFileVersion);
   const cleanProdVer = formatCleanNumericVersionCommas(settings.versionInfo.numericProductVersion);
 
+  const is64Bit = parseBoolean(config.get('Is 64-Bit'), String(mode).toLowerCase().endsWith('64'));
+  const isRelease = parseBoolean(config.get('Is Release'), String(mode).toLowerCase().startsWith('release'));
   const macroContext = {
     mode,
     outputPath: settings.outputPath || resolveStoredPath(createExecutable, `Executable File_${configSuffix(mode)}`),
@@ -660,7 +667,9 @@ export function writeNativeTargetSettings(
     numericFileVersion: cleanFileVer,
     numericProductVersion: cleanProdVer,
     companyName: macroOverrides?.companyName ?? '',
-    configName: configSuffix(mode),
+    configName: unquote(config.get('Config Name')) ?? configSuffix(mode),
+    is64Bit,
+    isRelease,
     cviYear,
     cviVer
   };

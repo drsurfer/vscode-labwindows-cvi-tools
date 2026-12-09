@@ -33,7 +33,7 @@ import { CviThreadTreeProvider } from './providers/cviThreadTreeProvider';
 import { CviCpuStripchartPanel } from './views/cviCpuStripchartPanel';
 import { CviConfigurationService } from './services/cviConfigurationService';
 import { CviPrerequisitesService } from './services/cviPrerequisitesService';
-import { CviDiscreteBuildService } from './services/cviDiscreteBuildService';
+import { CviDiscreteBuildService, formatCviShortConfigLabel } from './services/cviDiscreteBuildService';
 import { CviTaskProvider } from './services/cviTaskProvider';
 import { registerCviLanguageModelTools } from './services/cviLanguageModelTools';
 
@@ -252,7 +252,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     createStatusBarAction('$(play)', 'Run the active target', 'labwindowsCvi.run', 96),
     createStatusBarAction('$(bug)', 'Debug active project (GDB)', 'labwindowsCvi.debugWithVsCode', 95.5),
     createStatusBarAction('$(list-selection)', 'Run Options', 'labwindowsCvi.chooseRunAction', 95),
-    createStatusBarAction('D32', 'Select configuration', 'labwindowsCvi.selectBuildMode', 94),
+    createStatusBarAction('Debug', 'Select configuration', 'labwindowsCvi.selectBuildMode', 94),
     createStatusBarAction('EXE', 'Select target type', 'labwindowsCvi.selectTargetType', 93)
   ];
 
@@ -289,8 +289,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const activeRef = workspaces.activeProjectRef;
     const targetType = activeRef?.exists ? workspaces.getProject(activeRef)?.targetType : undefined;
     const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-    const baseModeText = builds.buildMode === 'debug64' ? 'D64' : builds.buildMode === 'release64' ? 'R64' : builds.buildMode === 'release' ? 'R32' : 'D32';
-    const modeText = customConfig ? (customConfig.length > 7 ? customConfig.slice(0, 6) + '…' : customConfig) : baseModeText;
+    const baseModeText = formatCviShortConfigLabel(builds.buildMode);
+    const modeText = customConfig || baseModeText;
     const targetText = targetType === 'Dynamic Link Library' ? 'DLL' : targetType === 'Static Library' ? 'LIB' : targetType === 'Executable' ? 'EXE' : '---';
     const isExeTarget = targetType === 'Executable';
     const isDebugConfig = isActiveDebugBuildConfig();
@@ -330,7 +330,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     statusBarItems[6].text = modeText;
     statusBarItems[6].tooltip = customConfig
       ? `Custom build configuration: ${customConfig} (base: ${baseModeText}). Click to change.`
-      : `Build mode: ${modeText}. Click to change.`;
+      : `Build configuration: ${modeText}. Click to change.`;
     statusBarItems[7].text = targetText;
     statusBarItems[7].tooltip = `Target type: ${targetText}. Click to change.`;
     const show = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showPersistentStatusBarActions', true);

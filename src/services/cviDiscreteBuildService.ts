@@ -971,6 +971,15 @@ export class CviDiscreteBuildService {
           return false;
         }
         this.publishDiagnostics(allDiagnostics);
+        const combinedOut = `${runResult.stdout}\n${runResult.stderr}`;
+        if (
+          (targetSettings?.runtimeSupport ?? '').toLowerCase().includes('instrument driver') &&
+          /Undefined symbol/i.test(combinedOut)
+        ) {
+          const hint = `Hint: "${shortConfigLabel}" is configured with Runtime Support = "Instrument Driver Support Only" (linking instrsup.lib instead of cvi.lib). Switch Run-time support to "Full run-time engine" in Target Settings -> Runtime if the project uses CVI UI/runtime APIs.`;
+          emitMain(`  [!] ${hint}`);
+          this.traceOutput.appendLine(`[CVI] ${hint}`);
+        }
         emitSummaryFooter(1);
         showErr(`LabWindows/CVI (Ninja): Build failed for ${item.name}.`);
         flushCapturedDiagnostics();

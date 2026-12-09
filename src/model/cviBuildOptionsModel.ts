@@ -55,6 +55,33 @@ export interface CviBuildOptions {
   concurrentCompiles: number;
 }
 
+function resolveCwsFile(projectPath: string, workspacePath?: string): string | undefined {
+  if (workspacePath && fs.existsSync(workspacePath) && path.extname(workspacePath).toLowerCase() === '.cws') {
+    return workspacePath;
+  }
+  const sibling = replaceExtension(projectPath, '.cws');
+  return fs.existsSync(sibling) ? sibling : undefined;
+}
+
+function resolveCwsProjectSuffix(cwsDoc: IniDocument, workspaceFile: string, projectPath: string): string {
+  const cwsHeader = cwsDoc.getSection('Workspace Header');
+  const projectCount = Number(cwsHeader?.get('Number of Projects') ?? '1');
+  let projectIndex = 1;
+  const normPrj = path.normalize(projectPath).toLowerCase();
+  for (let i = 1; i <= projectCount; i++) {
+    const key = `Project ${String(i).padStart(4, '0')}`;
+    const val = unquote(cwsHeader?.get(key));
+    if (val) {
+      const resolved = path.isAbsolute(val) ? val : path.resolve(path.dirname(workspaceFile), val);
+      if (path.normalize(resolved).toLowerCase() === normPrj) {
+        projectIndex = i;
+        break;
+      }
+    }
+  }
+  return String(projectIndex).padStart(4, '0');
+}
+
 export function parseNativeBuildOptions(
   projectPath: string,
   workspacePath: string | undefined,
@@ -69,22 +96,7 @@ export function parseNativeBuildOptions(
   if (workspacePath && fs.existsSync(workspacePath) && path.extname(workspacePath).toLowerCase() === '.cws') {
     try {
       const cwsDoc = IniDocument.parse(readText(workspacePath));
-      const cwsHeader = cwsDoc.getSection('Workspace Header');
-      const projectCount = Number(cwsHeader?.get('Number of Projects') ?? '1');
-      let projectIndex = 1;
-      const normPrj = path.normalize(projectPath).toLowerCase();
-      for (let i = 1; i <= projectCount; i++) {
-        const key = `Project ${String(i).padStart(4, '0')}`;
-        const val = unquote(cwsHeader?.get(key));
-        if (val) {
-          const resolved = path.isAbsolute(val) ? val : path.resolve(path.dirname(workspacePath), val);
-          if (path.normalize(resolved).toLowerCase() === normPrj) {
-            projectIndex = i;
-            break;
-          }
-        }
-      }
-      const suffix = String(projectIndex).padStart(4, '0');
+      const suffix = resolveCwsProjectSuffix(cwsDoc, workspacePath, projectPath);
       const cwsModeSection = cwsDoc.getSection(`Default Build Config ${suffix} ${configSuffix(mode)}`)
         ?? cwsDoc.getSection(`Custom Build Config ${suffix} ${configSuffix(mode)}`);
       if (cwsModeSection) {
@@ -232,22 +244,7 @@ export function writeNativeBuildOptions(
   if (workspacePath && fs.existsSync(workspacePath) && path.extname(workspacePath).toLowerCase() === '.cws') {
     try {
       const cwsDoc = IniDocument.parse(readText(workspacePath));
-      const cwsHeader = cwsDoc.getSection('Workspace Header');
-      const projectCount = Number(cwsHeader?.get('Number of Projects') ?? '1');
-      let projectIndex = 1;
-      const normPrj = path.normalize(projectPath).toLowerCase();
-      for (let i = 1; i <= projectCount; i++) {
-        const key = `Project ${String(i).padStart(4, '0')}`;
-        const val = unquote(cwsHeader?.get(key));
-        if (val) {
-          const resolved = path.isAbsolute(val) ? val : path.resolve(path.dirname(workspacePath), val);
-          if (path.normalize(resolved).toLowerCase() === normPrj) {
-            projectIndex = i;
-            break;
-          }
-        }
-      }
-      const suffix = String(projectIndex).padStart(4, '0');
+      const suffix = resolveCwsProjectSuffix(cwsDoc, workspacePath, projectPath);
       const customSecName = `Custom Build Config ${suffix} ${configSuffix(mode)}`;
       const defaultSecName = `Default Build Config ${suffix} ${configSuffix(mode)}`;
       const sectionName = cwsDoc.getSection(customSecName) ? customSecName : defaultSecName;
@@ -300,7 +297,8 @@ export function addCustomBuildConfig(
   name: string,
   baseConfigName?: string,
   is64Bit?: boolean,
-  isRelease?: boolean
+  isRelease?: boolean,
+  workspacePath?: string
 ): void {
   const document = IniDocument.parse(readText(projectPath));
   const cleanName = name.trim();
@@ -318,8 +316,17 @@ export function addCustomBuildConfig(
   const baseName = path.basename(projectPath, path.extname(projectPath));
   const defaultOutputFileName = `${baseName}${ext}`;
 
-  const effective64 = is64Bit !== undefined ? is64Bit : (baseConfigName ? baseConfigName.endsWith('64') : true);
-  const effectiveRelease = isRelease !== undefined ? isRelease : (baseConfigName ? baseConfigName.toLowerCase().includes('release') : false);
+  const matchedBaseCustom = baseConfigName
+    ? existing.find((c) => c.name.toLowerCase() === baseConfigName.trim().toLowerCase())
+    : undefined;
+  const effective64 = is64Bit !== undefined
+    ? is64Bit
+    : (matchedBaseCustom ? matchedBaseCustom.is64Bit : (baseConfigName ? baseConfigName.toLowerCase().endsWith('64') : true));
+  const effectiveRelease = isRelease !== undefined
+    ? isRelease
+    : (matchedBaseCustom ? matchedBaseCustom.isRelease : (baseConfigName ? baseConfigName.toLowerCase().includes('release') : false));
+  const standardMode = standardModeFromFlags(effective64, effectiveRelease);
+  const effectiveBaseName = baseConfigName?.trim() || standardMode;
 
   let customHeaders = document.getSection('Custom Build Configs');
   if (!customHeaders) {
@@ -335,13 +342,23 @@ export function addCustomBuildConfig(
   const newSectionName = `Custom Build Config ${nextIndex}`;
   const newSection = new IniSection(newSectionName, []);
 
-  if (baseConfigName) {
-    const baseSection = getProjectModeSection(document, baseConfigName);
+  let baseSection: IniSection | undefined;
+  try {
+    baseSection = getProjectModeSection(document, effectiveBaseName, false);
+  } catch {
+    try {
+      baseSection = getProjectModeSection(document, standardMode, false);
+    } catch {
+      baseSection = undefined;
+    }
+  }
+
+  if (baseSection) {
     for (const entry of baseSection.entries()) {
       newSection.set(entry.key, entry.value);
     }
   } else {
-    // Default compiler and linker settings for blank custom configuration
+    // Fallback compiler and linker settings only if the .prj lacks the corresponding standard config section
     newSection.set('Default Calling Convention', quote('cdecl'));
     newSection.set('Optimization Level', quote(effectiveRelease ? 'Optimize for speed (level 2)' : 'No optimizations'));
     newSection.set('Require Prototypes', 'True');
@@ -409,23 +426,40 @@ export function addCustomBuildConfig(
     document.sections.push(newSection);
   }
 
+  // Copy per-config build actions from the matching base/standard configuration
+  const baseActionsSuffix = configSuffix(effectiveBaseName);
+  for (const kind of ['Custom Build Actions', 'Pre-build Actions', 'Post-build Actions']) {
+    const srcActions = document.getSection(`${baseActionsSuffix} ${kind}`)
+      ?? document.getSection(`${configSuffix(standardMode)} ${kind}`);
+    if (srcActions) {
+      const targetSecName = `${cleanName} ${kind}`;
+      if (!document.getSection(targetSecName)) {
+        const cloned = document.ensureSection(targetSecName, 'Signing Info');
+        for (const entry of srcActions.entries()) {
+          cloned.set(entry.key, entry.value);
+        }
+        if (!cloned.lines.some((line) => line.trim() === '')) {
+          cloned.lines.push('');
+        }
+      }
+    }
+  }
+
   // Set or replicate executable file entries in [Create Executable]
   const createExec = document.getSection('Create Executable');
   if (createExec) {
     let copiedAny = false;
-    if (baseConfigName) {
-      const baseKey = `Executable File_${configSuffix(baseConfigName)}`;
-      const basePrefix = baseKey.toLowerCase();
-      for (const entry of [...createExec.entries()]) {
-        const kLower = entry.key.toLowerCase();
-        if (kLower === basePrefix) {
-          createExec.set(`Executable File_${cleanName}`, entry.value);
-          copiedAny = true;
-        } else if (kLower.startsWith(basePrefix + ' ')) {
-          const suffix = entry.key.slice(baseKey.length);
-          createExec.set(`Executable File_${cleanName}${suffix}`, entry.value);
-          copiedAny = true;
-        }
+    const baseKey = `Executable File_${configSuffix(effectiveBaseName)}`;
+    const basePrefix = baseKey.toLowerCase();
+    for (const entry of [...createExec.entries()]) {
+      const kLower = entry.key.toLowerCase();
+      if (kLower === basePrefix) {
+        createExec.set(`Executable File_${cleanName}`, entry.value);
+        copiedAny = true;
+      } else if (kLower.startsWith(basePrefix + ' ')) {
+        const suffix = entry.key.slice(baseKey.length);
+        createExec.set(`Executable File_${cleanName}${suffix}`, entry.value);
+        copiedAny = true;
       }
     }
     if (!copiedAny) {
@@ -438,33 +472,51 @@ export function addCustomBuildConfig(
 
   writeText(projectPath, document.toString());
 
-  // Update companion .cws workspace file if present
-  const cwsPath = replaceExtension(projectPath, '.cws');
-  if (fs.existsSync(cwsPath)) {
+  // Update active workspace .cws file if present, copying settings from the matching standard/base config
+  const cwsFile = resolveCwsFile(projectPath, workspacePath);
+  if (cwsFile) {
     try {
-      const cwsDoc = IniDocument.parse(readText(cwsPath));
-      const cwsSectionName = `Custom Build Config 0001 ${cleanName}`;
+      const cwsDoc = IniDocument.parse(readText(cwsFile));
+      const projSuffix = resolveCwsProjectSuffix(cwsDoc, cwsFile, projectPath);
+      const cwsSectionName = `Custom Build Config ${projSuffix} ${cleanName}`;
       if (!cwsDoc.getSection(cwsSectionName)) {
         const cwsSection = new IniSection(cwsSectionName, []);
-        cwsSection.set('Generate Browse Info', 'False');
-        cwsSection.set('Enable Uninitialized Locals Runtime Warning', 'True');
-        cwsSection.set('Batch Build', 'False');
-        cwsSection.set('Profile', quote('Disabled'));
-        cwsSection.set('Debugging Level', quote('Standard'));
-        cwsSection.set('Execution Trace', quote('Disabled'));
-        cwsSection.set('Command Line Args', quote(''));
-        cwsSection.set('Working Directory', quote(''));
-        cwsSection.set('Environment Options', quote(''));
-        cwsSection.set('External Process Path', quote(''));
-        cwsSection.lines.push('');
+        const baseCwsSuffix = configSuffix(effectiveBaseName);
+        const stdCwsSuffix = configSuffix(standardMode);
+        const srcCwsSection =
+          cwsDoc.getSection(`Default Build Config ${projSuffix} ${baseCwsSuffix}`) ??
+          cwsDoc.getSection(`Custom Build Config ${projSuffix} ${baseCwsSuffix}`) ??
+          cwsDoc.getSection(`Default Build Config ${projSuffix} ${stdCwsSuffix}`);
 
-        const depIdx = cwsDoc.sections.findIndex((s) => s.name.startsWith('Build Dependencies'));
-        if (depIdx >= 0) {
-          cwsDoc.sections.splice(depIdx, 0, cwsSection);
+        if (srcCwsSection) {
+          for (const entry of srcCwsSection.entries()) {
+            cwsSection.set(entry.key, entry.value);
+          }
+          if (!cwsSection.lines.some((line) => line.trim() === '')) {
+            cwsSection.lines.push('');
+          }
+        } else {
+          cwsSection.set('Generate Browse Info', 'False');
+          cwsSection.set('Enable Uninitialized Locals Runtime Warning', 'True');
+          cwsSection.set('Batch Build', 'False');
+          cwsSection.set('Profile', quote('Disabled'));
+          cwsSection.set('Debugging Level', quote('Standard'));
+          cwsSection.set('Execution Trace', quote('Disabled'));
+          cwsSection.set('Command Line Args', quote(''));
+          cwsSection.set('Working Directory', quote(''));
+          cwsSection.set('Environment Options', quote(''));
+          cwsSection.set('External Process Path', quote(''));
+          cwsSection.lines.push('');
+        }
+
+        const depIdx = cwsDoc.sections.findIndex((s) => s.name.toLowerCase().startsWith(`build dependencies ${projSuffix}`));
+        const fallbackDepIdx = depIdx >= 0 ? depIdx : cwsDoc.sections.findIndex((s) => s.name.startsWith('Build Dependencies'));
+        if (fallbackDepIdx >= 0) {
+          cwsDoc.sections.splice(fallbackDepIdx, 0, cwsSection);
         } else {
           cwsDoc.sections.push(cwsSection);
         }
-        writeText(cwsPath, cwsDoc.toString());
+        writeText(cwsFile, cwsDoc.toString());
       }
     } catch {
       // Ignore workspace update error
@@ -472,15 +524,15 @@ export function addCustomBuildConfig(
   }
 }
 
-export function duplicateCustomBuildConfig(projectPath: string, sourceName: string, targetName: string): void {
+export function duplicateCustomBuildConfig(projectPath: string, sourceName: string, targetName: string, workspacePath?: string): void {
   const existing = parseCustomBuildConfigs(projectPath);
   const sourceCustom = existing.find((c) => c.name.toLowerCase() === sourceName.trim().toLowerCase());
   const is64 = sourceCustom ? sourceCustom.is64Bit : sourceName.toLowerCase().endsWith('64');
   const isRel = sourceCustom ? sourceCustom.isRelease : sourceName.toLowerCase().includes('release');
-  addCustomBuildConfig(projectPath, targetName, sourceName, is64, isRel);
+  addCustomBuildConfig(projectPath, targetName, sourceName, is64, isRel, workspacePath);
 }
 
-export function renameCustomBuildConfig(projectPath: string, oldName: string, newName: string): void {
+export function renameCustomBuildConfig(projectPath: string, oldName: string, newName: string, workspacePath?: string): void {
   const document = IniDocument.parse(readText(projectPath));
   const cleanOld = oldName.trim();
   const cleanNew = newName.trim();
@@ -507,6 +559,13 @@ export function renameCustomBuildConfig(projectPath: string, oldName: string, ne
     throw new Error(`Custom configuration "${cleanOld}" was not found.`);
   }
 
+  for (const kind of ['Custom Build Actions', 'Pre-build Actions', 'Post-build Actions']) {
+    const actionSec = document.getSection(`${cleanOld} ${kind}`);
+    if (actionSec) {
+      actionSec.name = `${cleanNew} ${kind}`;
+    }
+  }
+
   const createExec = document.getSection('Create Executable');
   if (createExec) {
     const oldPrefix = `Executable File_${cleanOld}`.toLowerCase();
@@ -527,21 +586,22 @@ export function renameCustomBuildConfig(projectPath: string, oldName: string, ne
   writeText(projectPath, document.toString());
 
   // Update .cws if present
-  const cwsPath = replaceExtension(projectPath, '.cws');
-  if (fs.existsSync(cwsPath)) {
+  const cwsFile = resolveCwsFile(projectPath, workspacePath);
+  if (cwsFile) {
     try {
-      const cwsDoc = IniDocument.parse(readText(cwsPath));
+      const cwsDoc = IniDocument.parse(readText(cwsFile));
+      const projSuffix = resolveCwsProjectSuffix(cwsDoc, cwsFile, projectPath);
       for (const s of cwsDoc.sections) {
-        if (s.name.toLowerCase() === `custom build config 0001 ${cleanOld.toLowerCase()}`) {
-          s.name = `Custom Build Config 0001 ${cleanNew}`;
+        if (s.name.toLowerCase() === `custom build config ${projSuffix} ${cleanOld.toLowerCase()}`) {
+          s.name = `Custom Build Config ${projSuffix} ${cleanNew}`;
         }
       }
-      writeText(cwsPath, cwsDoc.toString());
+      writeText(cwsFile, cwsDoc.toString());
     } catch {}
   }
 }
 
-export function removeCustomBuildConfig(projectPath: string, configName: string): void {
+export function removeCustomBuildConfig(projectPath: string, configName: string, workspacePath?: string): void {
   const document = IniDocument.parse(readText(projectPath));
   const target = configName.trim().toLowerCase();
   const remainingSections: IniSection[] = [];
@@ -554,6 +614,12 @@ export function removeCustomBuildConfig(projectPath: string, configName: string)
         continue;
       }
       customSections.push(section);
+    } else if (
+      section.name.toLowerCase() === `${target} pre-build actions` ||
+      section.name.toLowerCase() === `${target} custom build actions` ||
+      section.name.toLowerCase() === `${target} post-build actions`
+    ) {
+      continue;
     } else {
       remainingSections.push(section);
     }
@@ -585,16 +651,17 @@ export function removeCustomBuildConfig(projectPath: string, configName: string)
   writeText(projectPath, document.toString());
 
   // Update .cws if present
-  const cwsPath = replaceExtension(projectPath, '.cws');
-  if (fs.existsSync(cwsPath)) {
+  const cwsFile = resolveCwsFile(projectPath, workspacePath);
+  if (cwsFile) {
     try {
-      const cwsDoc = IniDocument.parse(readText(cwsPath));
+      const cwsDoc = IniDocument.parse(readText(cwsFile));
+      const projSuffix = resolveCwsProjectSuffix(cwsDoc, cwsFile, projectPath);
       for (const s of [...cwsDoc.sections]) {
-        if (s.name.toLowerCase() === `custom build config 0001 ${target}`) {
+        if (s.name.toLowerCase() === `custom build config ${projSuffix} ${target}`) {
           cwsDoc.removeSection(s.name);
         }
       }
-      writeText(cwsPath, cwsDoc.toString());
+      writeText(cwsFile, cwsDoc.toString());
     } catch {}
   }
 }

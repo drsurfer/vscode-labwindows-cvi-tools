@@ -135,6 +135,11 @@ describe('CviNinjaGenerator Unit Tests', () => {
     const rcContent = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
     assert.ok(rcContent.includes('#include'), 'resources.in.rc must have an #include statement');
     assert.ok(rcContent.includes('my_custom.rc'), 'resources.in.rc must include the custom rc file');
+    const includeLines = rcContent.split(/\r?\n/).filter((line) => line.trim().startsWith('#include'));
+    assert.ok(includeLines.length >= 2, 'Expected winver.h and custom rc #include lines');
+    for (const incLine of includeLines) {
+      assert.ok(!incLine.includes('\\\\'), `Expected single backslashes in #include directive, got: ${incLine}`);
+    }
 
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -2079,7 +2084,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
         assert.ok(!rcText.includes('VALUE "CompanyName"'), 'Unprobed %company must fall back to empty string and omit empty CompanyName');
         assert.ok(!rcText.includes('(unsupported)'), 'Must not emit (unsupported) fallback for %company');
         assert.ok(rcText.includes('VALUE "Comments", "Build Debug64 x64\\0"'), 'Comments must expand macros');
-        assert.ok(rcText.includes('VALUE "FileDescription", "Custom App Title (debug)\\0"'), 'FileDescription must expand %application and %rel_dbg');
+        assert.ok(rcText.includes('VALUE "FileDescription", "Custom App Title (Debug)\\0"'), 'FileDescription must expand %application and %rel_dbg');
         assert.ok(rcText.includes('VALUE "FileVersion", "2.3.4.5\\0"'), 'FileVersion must expand %f1..%f4');
         assert.ok(rcText.includes('VALUE "ProductVersion", "6.7\\0"'), 'ProductVersion must expand %p1.%p2');
         assert.ok(!rcText.includes('Megaris s.r.l.'), 'Must contain zero hardcoded company strings');

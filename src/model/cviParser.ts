@@ -263,6 +263,9 @@ export class CviParser {
     const numericProductVersion = unquote(config.get('Numeric Prod Version')) ?? '1,0,0,0';
     const companyName = macroOverrides?.companyName ?? unquote(config.get('Company Name')) ?? '';
 
+    const is64Bit = parseBoolean(config.get('Is 64-Bit'), String(mode).toLowerCase().endsWith('64'));
+    const isRelease = parseBoolean(config.get('Is Release'), String(mode).toLowerCase().startsWith('release'));
+
     return expandCviVersionMacros(text, {
       mode,
       outputPath,
@@ -270,7 +273,9 @@ export class CviParser {
       numericFileVersion,
       numericProductVersion,
       companyName,
-      configName: configSuffix(mode),
+      configName: unquote(config.get('Config Name')) ?? configSuffix(mode),
+      is64Bit,
+      isRelease,
       cviYear,
       cviVer
     });
@@ -792,20 +797,20 @@ export class CviParser {
     return parseCustomBuildConfigs(projectPath);
   }
 
-  addCustomConfiguration(projectPath: string, name: string, baseConfigName?: string, is64Bit?: boolean, isRelease?: boolean): void {
-    addCustomBuildConfig(projectPath, name, baseConfigName, is64Bit, isRelease);
+  addCustomConfiguration(projectPath: string, name: string, baseConfigName?: string, is64Bit?: boolean, isRelease?: boolean, workspacePath?: string): void {
+    addCustomBuildConfig(projectPath, name, baseConfigName, is64Bit, isRelease, workspacePath);
   }
 
-  duplicateConfiguration(projectPath: string, sourceName: string, targetName: string): void {
-    duplicateCustomBuildConfig(projectPath, sourceName, targetName);
+  duplicateConfiguration(projectPath: string, sourceName: string, targetName: string, workspacePath?: string): void {
+    duplicateCustomBuildConfig(projectPath, sourceName, targetName, workspacePath);
   }
 
-  renameCustomConfiguration(projectPath: string, oldName: string, newName: string): void {
-    renameCustomBuildConfig(projectPath, oldName, newName);
+  renameCustomConfiguration(projectPath: string, oldName: string, newName: string, workspacePath?: string): void {
+    renameCustomBuildConfig(projectPath, oldName, newName, workspacePath);
   }
 
-  removeCustomConfiguration(projectPath: string, configName: string): void {
-    removeCustomBuildConfig(projectPath, configName);
+  removeCustomConfiguration(projectPath: string, configName: string, workspacePath?: string): void {
+    removeCustomBuildConfig(projectPath, configName, workspacePath);
   }
 
   // --- Library Sync Delegation ---

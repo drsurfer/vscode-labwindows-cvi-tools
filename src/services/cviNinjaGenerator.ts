@@ -270,7 +270,7 @@ export class CviNinjaGenerator {
 
     lines.push('#pragma code_page(65001)');
     const sdkHeader = installation.sdkHeaderPath
-      ? path.join(installation.sdkHeaderPath, 'winver.h').replace(/\\/g, '\\\\')
+      ? path.join(installation.sdkHeaderPath, 'winver.h')
       : 'winver.h';
     lines.push(`#include "${sdkHeader}"`);
     lines.push('');
@@ -359,11 +359,13 @@ export class CviNinjaGenerator {
       || (effectiveConfig.is64Bit ? (effectiveConfig.isRelease ? 'Release64' : 'Debug64') : (effectiveConfig.isRelease ? 'Release' : 'Debug'));
     const expandedVersion = targetSettings?.versionInfo
       ? expandTargetVersionFields(targetSettings.versionInfo, {
-          mode: effectiveConfig.customName || effectiveConfig.mode,
+          mode: effectiveConfig.mode,
           outputPath: options.finalTargetPath,
           applicationTitle: targetSettings.applicationTitle ?? '',
           companyName,
           configName,
+          is64Bit: effectiveConfig.is64Bit,
+          isRelease: effectiveConfig.isRelease,
           cviYear,
           cviVer
         })
@@ -412,7 +414,7 @@ export class CviNinjaGenerator {
     if (userRc && fs.existsSync(userRc)) {
       resolvedUserRc = userRc;
       lines.push('// User-defined Custom Resource File');
-      lines.push(`#include "${userRc.replace(/\\/g, '\\\\')}"`);
+      lines.push(`#include "${userRc}"`);
       lines.push('');
     }
 
@@ -426,7 +428,7 @@ export class CviNinjaGenerator {
     }
     if (options.projectRef?.absolutePath && fs.existsSync(options.projectRef.absolutePath)) {
       try {
-        return this.parser.getNativeBuildOptions(options.projectRef.absolutePath, undefined, options.effectiveConfig.mode);
+        return this.parser.getNativeBuildOptions(options.projectRef.absolutePath, undefined, options.effectiveConfig.customName ?? options.effectiveConfig.mode);
       } catch {
         // Fallback to default
       }

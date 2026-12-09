@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { normalizeRuntimePath } from '../utils/pathUtils';
+import { formatWindowsLocalDateTime } from '../utils/win32Utils';
 
 export interface ParsedCviDiagnostic {
   severity: 'error' | 'warning' | 'note';
@@ -49,7 +50,7 @@ export function countCompiledSources(files: Array<{ absolutePath: string; exclud
 }
 
 export function formatDateTime(date: Date): string {
-  return date.toLocaleString();
+  return formatWindowsLocalDateTime(date);
 }
 
 export function formatDuration(ms: number): string {

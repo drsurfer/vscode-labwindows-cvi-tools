@@ -111,6 +111,10 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       Window: 10,
       Notification: 15
     },
+    QuickPickItemKind: {
+      Separator: -1,
+      Default: 0
+    },
     ConfigurationTarget: {
       Global: 1,
       Workspace: 2,

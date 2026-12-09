@@ -680,4 +680,268 @@ Sign = False
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test('selectBuildMode and manageConfigurations place active checkmark on the same line (description) without detail', async () => {
+    const vscode = await import('vscode');
+    const { CviBuildService } = await import('../../services/cviBuildService');
+    const { CviConfigurationService } = await import('../../services/cviConfigurationService');
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-quickpick-check-'));
+    const prjPath = path.join(tempDir, 'PickApp.prj');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 1',
+        '[Custom Build Config 1]',
+        'Config Name = "TestConfig"',
+        'Is 64-Bit = True',
+        'Is Release = False'
+      ].join('\n'),
+      'utf8'
+    );
+
+    const origShowQuickPick = vscode.window.showQuickPick;
+    const origGetConfiguration = vscode.workspace.getConfiguration;
+    const capturedLists: any[][] = [];
+
+    (vscode.workspace as any).getConfiguration = () => ({
+      get: (key: string, def?: any) => {
+        if (key === 'buildMode') return 'debug64';
+        if (key === 'customBuildConfiguration') return 'TestConfig';
+        return def;
+      },
+      update: async () => undefined
+    });
+    (vscode.window as any).showQuickPick = async (items: any[]) => {
+      capturedLists.push(items);
+      return undefined;
+    };
+
+    try {
+      const parser = new CviParser();
+      const ref: any = { index: 1, name: 'PickApp', relativePath: 'PickApp.prj', absolutePath: prjPath, exists: true };
+      const workspaces: any = { activeProjectRef: ref };
+      const out = { appendLine: () => undefined, append: () => undefined, show: () => undefined, clear: () => undefined } as any;
+      const buildSvc = new CviBuildService(parser, workspaces, {} as any, {} as any, {} as any, out, out, {} as any);
+      const cfgSvc = new CviConfigurationService(workspaces, parser);
+
+      await buildSvc.selectBuildMode();
+      await cfgSvc.manageConfigurations(ref);
+
+      assert.strictEqual(capturedLists.length, 2);
+      for (const list of capturedLists) {
+        for (const item of list) {
+          assert.strictEqual(item.detail, undefined, `QuickPick item "${item.label}" must not use second-line detail`);
+        }
+        const active = list.find((item) => item.label.includes('TestConfig'));
+        assert.ok(active, 'Custom configuration must appear in QuickPick');
+        assert.ok(String(active.description ?? '').startsWith('✓ '), 'Active item must show checkmark in description on same line');
+      }
+    } finally {
+      (vscode.window as any).showQuickPick = origShowQuickPick;
+      (vscode.workspace as any).getConfiguration = origGetConfiguration;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('addCustomBuildConfig copies matching standard config settings, build actions, and multi-project .cws section', async () => {
+    const { addCustomBuildConfig } = await import('../../model/cviBuildOptionsModel');
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-new-custom-'));
+    const depPrjPath = path.join(tempDir, 'Dep.prj');
+    const mainPrjPath = path.join(tempDir, 'Main.prj');
+    const cwsPath = path.join(tempDir, 'Work.cws');
+    fs.writeFileSync(depPrjPath, '[Project Header]\nVersion = 2000\nTarget Type = "Static Library"\n', 'utf8');
+    fs.writeFileSync(
+      mainPrjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 0',
+        '[Default Build Config Debug64]',
+        'Config Name = "Debug64"',
+        'Is 64-Bit = True',
+        'Is Release = False',
+        'Runtime Support = "Full Runtime Support"',
+        'Compiler Defines = "/DMY_CUSTOM_DEF"',
+        'Application Title = "MainTitle"',
+        '[Create Executable]',
+        'Executable File_Debug64 Is Rel = True',
+        'Executable File_Debug64 Rel To = "Project"',
+        'Executable File_Debug64 Rel Path = "Main64_d.exe"',
+        'Executable File_Debug64 = "Main64_d.exe"',
+        '[Debug64 Pre-build Actions]',
+        'Build Action1 = "echo pre64"',
+        '[Debug64 Custom Build Actions]',
+        'Build Action1 = "echo custom64"',
+        '[Debug64 Post-build Actions]',
+        'Build Action1 = "echo post64"'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      cwsPath,
+      [
+        '[Workspace Header]',
+        'Version = 2000',
+        'Number of Projects = 2',
+        'Project 0001 = "Dep.prj"',
+        'Project 0002 = "Main.prj"',
+        '[Default Build Config 0002 Debug64]',
+        'Debugging Level = "Extended"',
+        'Command Line Args = "--from-debug64"',
+        'Batch Build = True',
+        '[Build Dependencies 0002]',
+        'Number of Dependencies = 1'
+      ].join('\n'),
+      'utf8'
+    );
+
+    try {
+      addCustomBuildConfig(mainPrjPath, 'CopiedCfg', undefined, true, false, cwsPath);
+      const parser = new CviParser();
+      const ts = parser.getNativeTargetSettings(mainPrjPath, 'CopiedCfg');
+      assert.strictEqual(ts.runtimeSupport, 'Full Runtime Support');
+      assert.strictEqual(ts.applicationTitle, 'MainTitle');
+      assert.ok(ts.outputPath.endsWith('Main64_d.exe'));
+
+      const bo = parser.getNativeBuildOptions(mainPrjPath, cwsPath, 'CopiedCfg');
+      assert.strictEqual(bo.compilerDefines, '/DMY_CUSTOM_DEF');
+      assert.strictEqual(bo.debuggingLevel, 'Extended');
+
+      const actions = parser.getProjectBuildActions(mainPrjPath, 'CopiedCfg');
+      assert.deepStrictEqual(actions.preBuildActions, ['echo pre64']);
+      assert.deepStrictEqual(actions.customBuildActions, ['echo custom64']);
+      assert.deepStrictEqual(actions.postBuildActions, ['echo post64']);
+
+      const run = parser.getWorkspaceRunOptions(cwsPath, 2, 'CopiedCfg');
+      assert.strictEqual(run.arguments, '--from-debug64');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('computeTargetSettingsDivergence highlights differing fields in All Configurations and preserves numeric versions when unchanged', async () => {
+    const vscode = await import('vscode');
+    const { BuildSettingsPanel, computeTargetSettingsDivergence } = await import('../../views/buildSettingsPanel');
+    const { CviProjectSettingsService } = await import('../../services/cviProjectSettingsService');
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-divergent-ui-'));
+    const prjPath = path.join(tempDir, 'DivApp.prj');
+    const cwsPath = path.join(tempDir, 'DivApp.cws');
+    fs.writeFileSync(
+      prjPath,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Executable"',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        'Application Title = "SharedTitle"',
+        'Numeric File Version = "1,0,0,1"',
+        'Comments = "DbgComment"',
+        '[Default Build Config Release]',
+        'Config Name = "Release"',
+        'Is 64-Bit = False',
+        'Is Release = True',
+        'Application Title = "SharedTitle"',
+        'Numeric File Version = "2,0,0,0"',
+        'Comments = "RelComment"',
+        '[Default Build Config Debug64]',
+        'Config Name = "Debug64"',
+        'Is 64-Bit = True',
+        'Is Release = False',
+        'Application Title = "SharedTitle"',
+        'Numeric File Version = "1,0,0,1"',
+        'Comments = "DbgComment"',
+        '[Default Build Config Release64]',
+        'Config Name = "Release64"',
+        'Is 64-Bit = True',
+        'Is Release = True',
+        'Application Title = "SharedTitle"',
+        'Numeric File Version = "2,0,0,0"',
+        'Comments = "RelComment"',
+        '[Create Executable]',
+        'Executable File_Debug = "DivApp_d.exe"',
+        'Executable File_Release = "DivApp.exe"',
+        'Executable File_Debug64 = "DivApp64_d.exe"',
+        'Executable File_Release64 = "DivApp64.exe"'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(cwsPath, '[Workspace Header]\nVersion = 2000\nNumber of Projects = 1\nProject 0001 = "DivApp.prj"\n', 'utf8');
+
+    const parser = new CviParser();
+    const projectRef: any = { index: 1, name: 'DivApp', relativePath: 'DivApp.prj', absolutePath: prjPath, exists: true };
+    const workspaces: any = {
+      currentWorkspace: { path: cwsPath, projects: [projectRef] },
+      activeProjectRef: projectRef,
+      refresh: () => undefined
+    };
+    const out = { appendLine: () => undefined, append: () => undefined, show: () => undefined, clear: () => undefined } as any;
+    const settingsSvc = new CviProjectSettingsService(workspaces, parser, out);
+
+    const divMap = computeTargetSettingsDivergence([
+      { label: 'Debug', target: parser.getNativeTargetSettings(prjPath, 'debug'), settings: settingsSvc.getSettings(projectRef, 'debug') },
+      { label: 'Release', target: parser.getNativeTargetSettings(prjPath, 'release'), settings: settingsSvc.getSettings(projectRef, 'release') }
+    ]);
+    assert.ok(divMap.versionComments, 'Divergent Comments must be flagged');
+    assert.ok(divMap.numericFileVersion, 'Divergent Numeric File Version must be flagged');
+    assert.strictEqual(divMap.applicationTitle, undefined, 'Identical Application Title must NOT be flagged');
+
+    let onMessageHandler: ((msg: any) => Promise<void> | void) | undefined;
+    const postedMessages: any[] = [];
+    const origCreateWebviewPanel = vscode.window.createWebviewPanel;
+    (vscode.window as any).createWebviewPanel = () => ({
+      title: '',
+      webview: {
+        html: '',
+        onDidReceiveMessage: (cb: any) => { onMessageHandler = cb; return { dispose: () => {} }; },
+        postMessage: async (msg: any) => { postedMessages.push(msg); return true; }
+      },
+      onDidDispose: () => ({ dispose: () => {} }),
+      reveal: () => undefined,
+      dispose: () => undefined
+    });
+
+    try {
+      const panel = new BuildSettingsPanel(workspaces, parser, settingsSvc);
+      panel.show(projectRef);
+      await onMessageHandler?.({ type: 'changeScope', scope: 'all', page: 'version' });
+
+      // Edit only Application Title (formatted numericFileVersion has dots "1.0.0.1" vs .prj "1,0,0,1")
+      const baseTarget = parser.getNativeTargetSettings(prjPath, 'debug');
+      const baseSettings = settingsSvc.getSettings(projectRef, 'debug');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'all',
+        targetType: baseTarget.targetType,
+        settings: baseSettings,
+        nativeTarget: {
+          ...baseTarget,
+          applicationTitle: 'UpdatedSharedTitle',
+          versionInfo: {
+            ...baseTarget.versionInfo,
+            numericFileVersion: '1.0.0.1'
+          }
+        }
+      });
+
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'release').applicationTitle, 'UpdatedSharedTitle');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'release').versionInfo.numericFileVersion, '2,0,0,0', 'Unchanged divergent numeric version must stay preserved');
+      assert.strictEqual(parser.getNativeTargetSettings(prjPath, 'release').versionInfo.comments, 'RelComment', 'Unchanged divergent comments must stay preserved');
+
+      const lastSaved = postedMessages.filter((m) => m.type === 'saved').pop();
+      assert.ok(lastSaved?.divergentFields?.versionComments, 'Saved payload must report remaining divergent fields');
+      panel.dispose();
+    } finally {
+      (vscode.window as any).createWebviewPanel = origCreateWebviewPanel;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -225,26 +225,22 @@ export class CviBuildService {
     const items: BuildModePickItem[] = [
       {
         label: `$(gear) Debug x86`,
-        description: 'compile.exe -debug',
-        detail: !currentCustom && currentMode === 'debug' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'debug' ? '✓ compile.exe -debug' : 'compile.exe -debug',
         value: 'debug'
       },
       {
         label: `$(rocket) Release x86`,
-        description: 'compile.exe -release',
-        detail: !currentCustom && currentMode === 'release' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'release' ? '✓ compile.exe -release' : 'compile.exe -release',
         value: 'release'
       },
       {
         label: `$(gear) Debug x64`,
-        description: 'compile.exe -debug64',
-        detail: !currentCustom && currentMode === 'debug64' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'debug64' ? '✓ compile.exe -debug64' : 'compile.exe -debug64',
         value: 'debug64'
       },
       {
         label: `$(rocket) Release x64`,
-        description: 'compile.exe -release64',
-        detail: !currentCustom && currentMode === 'release64' ? '✓ Currently active' : undefined,
+        description: !currentCustom && currentMode === 'release64' ? '✓ compile.exe -release64' : 'compile.exe -release64',
         value: 'release64'
       }
     ];
@@ -259,10 +255,10 @@ export class CviBuildService {
       for (const c of customConfigs) {
         const baseMode: CviBuildMode = c.is64Bit ? (c.isRelease ? 'release64' : 'debug64') : (c.isRelease ? 'release' : 'debug');
         const isActive = currentCustom.toLowerCase() === c.name.toLowerCase();
+        const desc = `${c.is64Bit ? 'x64' : 'x86'} ${c.isRelease ? 'Release' : 'Debug'} (-config="${c.name}")`;
         items.push({
           label: `$(layers) ${c.name}`,
-          description: `${c.is64Bit ? 'x64' : 'x86'} ${c.isRelease ? 'Release' : 'Debug'} (-config="${c.name}")`,
-          detail: isActive ? '✓ Currently active' : undefined,
+          description: isActive ? `✓ ${desc}` : desc,
           value: baseMode,
           customConfigName: c.name
         });
@@ -1511,11 +1507,8 @@ export class CviBuildService {
     const effective = this.resolveProjectEffectiveBuildConfig(item, activeRef);
     const config = vscode.workspace.getConfiguration('labwindowsCvi');
     const extraArguments = config.get<string[]>('extraCompilerArguments', []);
-    const args: string[] = [`-${effective.mode}`];
+    const args: string[] = effective.customName ? [`-config=${effective.customName}`] : [`-${effective.mode}`];
     if (rebuild) args.push('-rebuild');
-    if (effective.customName) {
-      args.push(`-config=${effective.customName}`);
-    }
     const hasDebugLevelArg = extraArguments.some((arg) => /^-debuglevel=/i.test(arg.trim()));
     if (!hasDebugLevelArg) {
       try {

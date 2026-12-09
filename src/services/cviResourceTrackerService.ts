@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviResourceItem, CviResourceSnapshot, formatBytes, parseResourceDump } from '../model/cviResourceModel';
 import { isCviDebugSession, isSuppressedStoppedEvent } from './cviDebugSessionState';
+import { formatWindowsLocalDateTime } from '../utils/win32Utils';
 
 export class CviResourceTrackerService implements vscode.Disposable {
   private readonly _onDidChangeData = new vscode.EventEmitter<void>();
@@ -608,7 +609,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
 
     const lines: string[] = [
       '# LabWindows/CVI Resource Tracking Report',
-      `* Generated: ${new Date().toLocaleString()}`,
+      `* Generated: ${formatWindowsLocalDateTime(new Date())}`,
       `* Status: ${snap.isActiveSession ? 'Active Debug Session' : snap.isCleanExit ? 'Clean Exit (No Leaks)' : 'Terminated with Leaks'}`,
       `* Total Tracked Items: ${snap.summary.totalCount}`,
       `* Total Tracked Memory: ${formatBytes(snap.totalBytes)}`,

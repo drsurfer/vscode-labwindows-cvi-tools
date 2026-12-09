@@ -264,4 +264,62 @@ suite('PE Version Reader, Company Probe, and Numeric Version Auto-Increment Test
     assert.strictEqual(parts.length, 9);
     assert.ok(parts.every((p, idx) => idx >= 7 || p.length > 0), 'Expected non-empty locale date/time/day/month segments');
   });
+
+  test('expandCviVersionMacros preserves user-visible casing for %configname and %rel_dbg including custom configs', () => {
+    const fixed = new Date(2026, 5, 1, 9, 5, 3, 0);
+    assert.strictEqual(
+      expandCviVersionMacros('%configname|%rel_dbg|%arch', {
+        mode: 'debug64',
+        outputPath: 'App64.exe',
+        applicationTitle: 'App',
+        numericFileVersion: '1,0,0,0',
+        numericProductVersion: '1,0,0,0',
+        now: fixed
+      }),
+      'Debug64|Debug|x64'
+    );
+    assert.strictEqual(
+      expandCviVersionMacros('%configname|%rel_dbg|%arch', {
+        mode: 'debug64',
+        configName: 'TestConfig',
+        is64Bit: true,
+        isRelease: false,
+        outputPath: 'App64_test.exe',
+        applicationTitle: 'App',
+        numericFileVersion: '1,0,0,0',
+        numericProductVersion: '1,0,0,0',
+        now: fixed
+      }),
+      'TestConfig|Debug|x64'
+    );
+    assert.strictEqual(
+      expandCviVersionMacros('%configname|%rel_dbg|%arch', {
+        mode: 'release',
+        outputPath: 'App.exe',
+        applicationTitle: 'App',
+        numericFileVersion: '1,0,0,0',
+        numericProductVersion: '1,0,0,0',
+        now: fixed
+      }),
+      'Release|Release|x86'
+    );
+  });
+
+  test('formatWindowsLocalTime/Date/DateTime respect Windows Control Panel regional patterns', async () => {
+    const {
+      formatWindowsLocalTime,
+      formatWindowsLocalDate,
+      formatWindowsLocalDateTime
+    } = await import('../../utils/win32Utils');
+    const d = new Date(2026, 11, 9, 14, 5, 3, 0); // 2026-12-09 14:05:03
+    const itCfg = { localeName: 'it-IT', shortDate: 'dd/MM/yyyy', timeFormat: 'HH:mm:ss' };
+    assert.strictEqual(formatWindowsLocalTime(d, itCfg), '14:05:03');
+    assert.strictEqual(formatWindowsLocalDate(d, itCfg), '09/12/2026');
+    assert.strictEqual(formatWindowsLocalDateTime(d, itCfg), '09/12/2026 14:05:03');
+
+    const usCfg = { localeName: 'en-US', shortDate: 'M/d/yyyy', timeFormat: 'h:mm:ss tt', amDesignator: 'AM', pmDesignator: 'PM' };
+    assert.strictEqual(formatWindowsLocalTime(d, usCfg), '2:05:03 PM');
+    assert.strictEqual(formatWindowsLocalDate(d, usCfg), '12/9/2026');
+    assert.strictEqual(formatWindowsLocalDateTime(d, usCfg), '12/9/2026 2:05:03 PM');
+  });
 });
