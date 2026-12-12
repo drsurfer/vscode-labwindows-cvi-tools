@@ -13,6 +13,7 @@ import {
   unquote,
   writeCviTextFile
 } from '../utils/pathUtils';
+import { escapeRegExp } from '../utils/textUtils';
 
 export { toCviRuntimeStoragePath };
 
@@ -75,7 +76,7 @@ export function createNativeBackup(filePath: string, content: string): string {
 
 export function deletePossiblyLongValue(section: IniSection, key: string): void {
   section.delete(key);
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedKey = escapeRegExp(key);
   section.deleteMatching(new RegExp(`^\\s*${escapedKey} Line\\d{4}\\s*=`, 'i'));
 }
 
@@ -89,7 +90,7 @@ export function reconstructValue(section: IniSection, key: string): string | und
     return unquote(direct);
   }
 
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedKey = escapeRegExp(key);
   const linePattern = new RegExp(`^${escapedKey} Line(\\d{4})$`, 'i');
   const parts = section.entries()
     .map(({ key: entryKey, value }) => {
@@ -201,7 +202,7 @@ export function parseStringList(section: IniSection | undefined, keyPattern: Reg
 }
 
 export function writeStringList(section: IniSection, prefix: string, values: string[], withRelativeFlag = false): void {
-  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedPrefix = escapeRegExp(prefix);
   section.deleteMatching(new RegExp(`^\\s*${escapedPrefix} \\d{4}(?: Is Rel)?\\s*=`, 'i'));
   values.map((value) => value.trim()).filter(Boolean).forEach((value, index) => {
     const suffix = String(index + 1).padStart(4, '0');
@@ -292,13 +293,22 @@ export function resolveStoredPath(section: IniSection, key: string): string {
   return value ? fromCviPath(value) : '';
 }
 
-export function setProjectReferencedPath(section: IniSection, key: string, projectPath: string, value: string): void {
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function writeReferencedIniPath(
+  section: IniSection,
+  key: string,
+  projectPath: string,
+  value: string,
+  allowEmpty: boolean
+): void {
+  const escapedKey = escapeRegExp(key);
   const pattern = new RegExp(`^\\s*${escapedKey}(?:\\s+Is Rel|\\s+Rel To|\\s+Rel Path|\\s*=|\\s+Line\\d{4}\\s*=)`, 'i');
   const firstIndex = section.lines.findIndex((l) => pattern.test(l));
 
   const trimmed = value.trim();
   if (!trimmed) {
+    if (!allowEmpty) {
+      throw new Error('The target output path cannot be empty.');
+    }
     if (firstIndex < 0) {
       return;
     }
@@ -354,53 +364,12 @@ export function setProjectReferencedPath(section: IniSection, key: string, proje
   }
 }
 
+export function setProjectReferencedPath(section: IniSection, key: string, projectPath: string, value: string): void {
+  writeReferencedIniPath(section, key, projectPath, value, true);
+}
+
 export function setOutputPath(section: IniSection, mode: CviBuildMode | string, projectPath: string, value: string): void {
-  const suffix = configSuffix(mode);
-  const key = `Executable File_${suffix}`;
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new Error('The target output path cannot be empty.');
-  }
-
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^\\s*${escapedKey}(?:\\s+Is Rel|\\s+Rel To|\\s+Rel Path|\\s*=|\\s+Line\\d{4}\\s*=)`, 'i');
-  const firstIndex = section.lines.findIndex((l) => pattern.test(l));
-
-  const existingPath = unquote(section.get(key)) || reconstructValue(section, key);
-  if (existingPath && fromCviPath(existingPath).toLowerCase() === fromCviPath(trimmed).toLowerCase()) {
-    return;
-  }
-
-  const projectDirectory = path.dirname(fromCviPath(projectPath));
-  const normalizedTrimmed = fromCviPath(trimmed);
-  const absolutePath = path.isAbsolute(normalizedTrimmed) ? normalizedTrimmed : path.resolve(projectDirectory, normalizedTrimmed);
-  const relativePath = normalizeRelativePath(projectDirectory, absolutePath);
-  const cviAbs = toCviPath(absolutePath);
-  const absChunks = splitCviLongValue(cviAbs);
-  const relChunks = splitCviLongValue(relativePath);
-
-  const newLines = [
-    `${key} Is Rel = True`,
-    `${key} Rel To = "Project"`,
-    ...(relChunks.length === 1
-      ? [`${key} Rel Path = ${quote(relChunks[0])}`]
-      : relChunks.map((c, i) => `${key} Rel Path Line${String(i + 1).padStart(4, '0')} = ${quote(c)}`)),
-    ...(absChunks.length === 1
-      ? [`${key} = ${quote(absChunks[0])}`]
-      : absChunks.map((c, i) => `${key} Line${String(i + 1).padStart(4, '0')} = ${quote(c)}`))
-  ];
-
-  if (firstIndex >= 0) {
-    const before = section.lines.slice(0, firstIndex);
-    const after = section.lines.slice(firstIndex).filter((l) => !pattern.test(l));
-    section.lines = [...before, ...newLines, ...after];
-  } else {
-    let insertionIndex = section.lines.length;
-    while (insertionIndex > 0 && section.lines[insertionIndex - 1].trim() === '') {
-      insertionIndex -= 1;
-    }
-    section.lines.splice(insertionIndex, 0, ...newLines);
-  }
+  writeReferencedIniPath(section, `Executable File_${configSuffix(mode)}`, projectPath, value, false);
 }
 
 export function collectConfiguredRunValues(document: IniDocument): Map<string, Map<string, Set<string>>> {
@@ -446,7 +415,7 @@ export function fileTypeForPath(filePath: string): string {
     case '.fp': return 'Function Panel';
     case '.lib': return 'Library';
     case '.obj': return 'Object';
-    default: return 'Other';
+    default: return 'Unknown';
   }
 }
 
@@ -457,7 +426,7 @@ export function defaultFolderForType(fileType: string): string {
     case 'User Interface Resource': return 'User Interface Files';
     case 'Function Panel': return 'Instrument Files';
     case 'Library': return 'Library Files';
-    default: return 'Other Files';
+    default: return 'Unknown Files';
   }
 }
 
@@ -486,16 +455,7 @@ export function resolveProjectFilePath(projectPath: string, section: IniSection)
 /**
  * Returns the CVI INI section suffix (`Debug`, `Release`, `Debug64`, `Release64`, or custom name).
  */
-export function modeSuffix(mode: CviBuildMode | string): string {
-  const norm = String(mode).startsWith('custom:') ? String(mode).slice(7).trim() : String(mode).trim();
-  switch (norm.toLowerCase()) {
-    case 'debug': return 'Debug';
-    case 'release': return 'Release';
-    case 'debug64': return 'Debug64';
-    case 'release64': return 'Release64';
-    default: return norm;
-  }
-}
+export const modeSuffix = configSuffix;
 
 export function replaceExtension(filePath: string, extension: string): string {
   return path.join(path.dirname(filePath), `${path.basename(filePath, path.extname(filePath))}${extension}`);
@@ -699,5 +659,5 @@ export function cviWorkspaceFileType(projectFileType: string, filePath: string):
   if (projectFileType === 'Include' || /\.(?:h|hh|hpp|hxx)$/i.test(filePath)) {
     return 'Include';
   }
-  return projectFileType || 'Other';
+  return projectFileType || 'Unknown';
 }

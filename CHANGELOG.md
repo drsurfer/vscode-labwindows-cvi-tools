@@ -2,6 +2,15 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.89] - 2026-12-12
+
+### Refactored & Improved
+- **Externalized Webview Assets & Strict Nonce CSP (`src/utils/webviewUtils.ts`, `media/webviews/*`)**:
+  - Extracted embedded HTML, CSS, and client-side JavaScript from all 9 extension webviews (`buildSettingsPanel.ts`, `buildOptionsPanel.ts`, `homePanel.ts`, `cviCpuStripchartPanel.ts`, `cviColorValueService.ts`, and the 4 context tools in `cviContextToolsService.ts`) into dedicated `index.html`, `styles.css`, and `client.js` files under `media/webviews/<panel>/`.
+  - Loaded external stylesheets and scripts via `webview.asWebviewUri()` with `localResourceRoots` restricted to `media/`, passing initial dynamic payloads safely through JSON `<script id="cvi-initial-state" type="application/json">` tags (`safeScriptJson`).
+  - Enforced `script-src 'nonce-...'` Content Security Policy across all 9 webviews, replacing inline `onclick`/`onchange`/`oninput` HTML attributes in `buildOptionsPanel` and `cviCpuStripchartPanel` with `addEventListener` and event delegation.
+  - Added `src/test/unit/webviewAssets.test.ts` validating all 9 asset bundles, `client.js` syntax compilation via `vm.Script`, CSP compliance, and external asset rendering alongside updated `BuildSettingsPanel` unit tests.
+
 ## [0.0.85] - 2026-12-09
 
 ### Fixed & Improved

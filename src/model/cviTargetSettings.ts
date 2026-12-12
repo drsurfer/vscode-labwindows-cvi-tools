@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { IniDocument, IniSection } from './iniDocument';
 import { CviBuildMode } from './types';
@@ -79,6 +80,38 @@ export interface CviNativeTargetSettings {
   singleHeaderNiTypeInfoFile: string;
   versionInfo: CviVersionInfoSettings;
   signing: CviSigningSettings;
+}
+
+/**
+ * Normalizes a custom DLL import library filename to a bare `.lib` filename without directory parts.
+ */
+export function normalizeImportLibBaseName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const base = path.win32.basename(trimmed.replace(/\//g, '\\'));
+  if (!base) {
+    return '';
+  }
+  return base.toLowerCase().endsWith('.lib') ? base : `${base}.lib`;
+}
+
+/**
+ * Resolves the effective import library filename (`.lib`) for a DLL target.
+ */
+export function resolveDllImportLibFilename(
+  dllPath: string,
+  settings?: Pick<CviNativeTargetSettings, 'useDefaultImportLibBaseName' | 'importLibBaseName'>
+): string {
+  if (settings && settings.useDefaultImportLibBaseName === false) {
+    const custom = normalizeImportLibBaseName(settings.importLibBaseName ?? '');
+    if (custom) {
+      return custom;
+    }
+  }
+  const stem = path.basename(fromCviPath(dllPath), path.extname(fromCviPath(dllPath))) || 'target';
+  return `${stem}.lib`;
 }
 
 export function hasAnyVersionInfo(info: CviVersionInfoSettings): boolean {
@@ -608,8 +641,9 @@ export function writeNativeTargetSettings(
     document.removeSection('Modules Forced Into Executable');
   }
   setBoolean(config, 'Use Dflt Import Lib Base Name', settings.useDefaultImportLibBaseName);
-  if (settings.importLibBaseName.trim() || config.has('Import Lib Base Name')) {
-    config.set('Import Lib Base Name', quote(settings.importLibBaseName));
+  const normalizedImportLib = normalizeImportLibBaseName(settings.importLibBaseName);
+  if (normalizedImportLib || config.has('Import Lib Base Name')) {
+    config.set('Import Lib Base Name', quote(normalizedImportLib));
   }
   config.set('Where to Copy DLL', quote(settings.whereToCopyDll));
   setProjectReferencedPath(config, 'Custom Directory to Copy DLL', projectPath, settings.customDirectoryToCopyDll);
@@ -749,4 +783,92 @@ export function incrementReleaseTargetVersionFields(
   config.set('Increment Version Numbers', String(effectiveMask));
   writeText(projectPath, document.toString());
   return { updated: true, changes };
+}
+
+export interface DllImportLibSyncResult {
+  hasImportLib: boolean;
+  copiedPaths: string[];
+  removedPaths: string[];
+}
+
+/**
+ * Resolves intermediate, target-adjacent, and `msvc`/`msvc64` import library paths for a DLL target.
+ */
+export function resolveDllImportLibPaths(
+  projectDir: string,
+  outputDir: string,
+  finalTargetPath: string,
+  is64Bit: boolean,
+  targetSettings?: CviNativeTargetSettings
+): { implibName: string; intermediateLib: string; destinationPaths: string[] } {
+  const implibName = resolveDllImportLibFilename(finalTargetPath, targetSettings);
+  const intermediateLib = path.join(outputDir, implibName);
+  const rootLib = path.join(path.dirname(finalTargetPath), implibName);
+  const msvcLib = path.join(projectDir, is64Bit ? 'msvc64' : 'msvc', implibName);
+  const destinationPaths: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of [rootLib, msvcLib]) {
+    const key = path.normalize(candidate).toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      destinationPaths.push(candidate);
+    }
+  }
+  return { implibName, intermediateLib, destinationPaths };
+}
+
+/**
+ * Synchronizes a linked DLL's import library to the final target directory and `msvc`/`msvc64`,
+ * or removes stale copies when the DLL has no exported symbols (degenerate resource-only/no-export DLL).
+ */
+export function syncDllImportLibrary(options: {
+  projectDir: string;
+  outputDir: string;
+  finalTargetPath: string;
+  is64Bit: boolean;
+  didBuildTarget: boolean;
+  targetSettings?: CviNativeTargetSettings;
+}): DllImportLibSyncResult {
+  const { intermediateLib, destinationPaths } = resolveDllImportLibPaths(
+    options.projectDir,
+    options.outputDir,
+    options.finalTargetPath,
+    options.is64Bit,
+    options.targetSettings
+  );
+
+  if (!fs.existsSync(intermediateLib)) {
+    const removedPaths: string[] = [];
+    for (const dest of destinationPaths) {
+      if (fs.existsSync(dest)) {
+        try {
+          fs.rmSync(dest, { force: true });
+          removedPaths.push(dest);
+        } catch { /* ignored */ }
+      }
+    }
+    return { hasImportLib: false, copiedPaths: [], removedPaths };
+  }
+
+  const copiedPaths: string[] = [];
+  const srcStat = fs.statSync(intermediateLib);
+  for (const dest of destinationPaths) {
+    let shouldCopy = options.didBuildTarget || !fs.existsSync(dest);
+    if (!shouldCopy) {
+      try {
+        const destStat = fs.statSync(dest);
+        if (destStat.size !== srcStat.size || srcStat.mtimeMs > destStat.mtimeMs) {
+          shouldCopy = true;
+        }
+      } catch {
+        shouldCopy = true;
+      }
+    }
+    if (shouldCopy) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(intermediateLib, dest);
+      copiedPaths.push(dest);
+    }
+  }
+  return { hasImportLib: true, copiedPaths, removedPaths: [] };
 }

@@ -43,7 +43,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
       source: 'scan'
     };
 
-    const finalTarget = path.join(tempDir, 'test_new_prj.exe');
+    const finalTarget = path.join(tempDir, 'test_new_prj with spaces.exe');
 
     const result = generator.generate({
       projectRef,
@@ -73,6 +73,8 @@ describe('CviNinjaGenerator Unit Tests', () => {
     assert.ok(ninjaContent.includes('rule compile_rc'), 'ninja must contain rule compile_rc');
     assert.ok(ninjaContent.includes('rule link'), 'ninja must contain rule link');
     assert.ok(ninjaContent.includes('rule copy_target'), 'ninja must contain rule copy_target');
+    assert.ok(ninjaContent.includes('command = cmd.exe /d /c copy /y /b $in $out > nul'), 'copy rule must rely on Ninja to quote paths');
+    assert.ok(ninjaContent.includes('test_new_prj$ with$ spaces.exe: copy_target'), 'final copy target must support spaces');
     assert.ok(ninjaContent.includes('deps = gcc'), 'ninja must declare deps = gcc for header tracking');
     assert.ok(ninjaContent.includes('debug_flag = -g'), 'ninja must define debug_flag = -g in debug mode');
     assert.ok(ninjaContent.includes('$debug_flag'), 'compile_c rule must pass $debug_flag to clang');
@@ -99,7 +101,9 @@ describe('CviNinjaGenerator Unit Tests', () => {
 
     const project = parser.parseProject(testPrjPath);
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi_ninja_custom_rc_'));
-    const customRcFile = path.join(tempDir, 'my_custom.rc');
+    const resourceDir = path.join(tempDir, 'resource source');
+    fs.mkdirSync(resourceDir);
+    const customRcFile = path.join(resourceDir, 'my_custom.rc');
     fs.writeFileSync(customRcFile, '// Custom user resources\n100 DIALOG 0, 0, 100, 100\n', 'utf-8');
 
     const projectRef: CviWorkspaceProjectRef = {
@@ -127,14 +131,18 @@ describe('CviNinjaGenerator Unit Tests', () => {
         is64Bit: false,
         isRelease: false
       },
-      outputDir: tempDir,
-      finalTargetPath: path.join(tempDir, 'out.exe'),
+      outputDir: path.join(tempDir, 'build'),
+      finalTargetPath: path.join(tempDir, 'build', 'out.exe'),
       customRcPath: customRcFile
     });
 
-    const rcContent = fs.readFileSync(path.join(tempDir, 'resources.in.rc'), 'utf-8');
+    const rcContent = fs.readFileSync(path.join(tempDir, 'build', 'resources.in.rc'), 'utf-8');
+    const ninjaContent = fs.readFileSync(path.join(tempDir, 'build', 'build.ninja'), 'utf-8');
     assert.ok(rcContent.includes('#include'), 'resources.in.rc must have an #include statement');
     assert.ok(rcContent.includes('my_custom.rc'), 'resources.in.rc must include the custom rc file');
+    const escapedResourceDir = resourceDir.replace(/\$/g, '$$').replace(/:/g, '$:').replace(/ /g, '$ ');
+    assert.ok(ninjaContent.includes(`rc_working_dir = ${escapedResourceDir}`), 'RC working directory must be the custom RC directory');
+    assert.ok(ninjaContent.includes('command = cmd.exe /d /c "pushd "$rc_working_dir" && "$cvi_rc"'), 'RC compiler must run from the custom RC directory through cmd.exe');
     const includeLines = rcContent.split(/\r?\n/).filter((line) => line.trim().startsWith('#include'));
     assert.ok(includeLines.length >= 2, 'Expected winver.h and custom rc #include lines');
     for (const incLine of includeLines) {
@@ -730,7 +738,7 @@ describe('CviNinjaGenerator Unit Tests', () => {
         {
           sectionName: 'File 0001',
           id: 1,
-          type: 'Other',
+          type: 'Unknown',
           folder: 'UIconv',
           absolutePath: hhFilePath,
           excluded: false,
@@ -2126,6 +2134,176 @@ describe('CviNinjaGenerator Unit Tests', () => {
         assert.ok(rcEntire.includes('VALUE "Comments", "20.0.3.49152\\0"'), '4-part PE version must expand into %cvi_ver');
         assert.ok(rcEntire.includes('FILEVERSION 1,0,0,0'), 'FILEVERSION must strip + auto-increment markers');
         assert.ok(rcEntire.includes('VALUE "FileVersion", "1.0.0.0\\0"'), '%f1..%f4 must expand pre-increment numbers without +');
+
+        // Custom DLL Import Library name and Where to Copy DLL resolution
+        const dllPrjPath = path.join(tempDir, 'CustomDll.prj');
+        fs.writeFileSync(
+          dllPrjPath,
+          '[Project Header]\nVersion = 2000\nTarget Type = "Dynamic Link Library"\n[Custom Build Configs]\nNum Custom Build Configs = 0\n[Default Build Config Debug]\nConfig Name = "Debug"\nIs 64-Bit = False\nIs Release = False\n[Create Executable]\nExecutable File_Debug = "CustomDll.dll"\n',
+          'utf8'
+        );
+        const dllOutDir = path.join(tempDir, 'out_dll_implib');
+        const dllProjectRef: CviWorkspaceProjectRef = {
+          index: 1,
+          name: 'CustomDll',
+          relativePath: 'CustomDll.prj',
+          absolutePath: dllPrjPath,
+          exists: true
+        };
+        generator.generate({
+          projectRef: dllProjectRef,
+          project: {
+            ...parsedProj,
+            name: 'CustomDll',
+            targetType: 'Dynamic Link Library',
+            path: dllPrjPath
+          } as any,
+          installation: fakeInst,
+          buildMode: 'debug',
+          effectiveConfig: { mode: 'debug', displayLabel: 'Debug', is64Bit: false, isRelease: false },
+          outputDir: dllOutDir,
+          finalTargetPath: path.join(tempDir, 'CustomDll.dll'),
+          targetType: 'Dynamic Link Library',
+          targetSettings: {
+            ...tsSettings,
+            targetType: 'Dynamic Link Library',
+            outputPath: path.join(tempDir, 'CustomDll.dll'),
+            useDefaultImportLibBaseName: false,
+            importLibBaseName: 'CustomImpName.lib'
+          }
+        });
+        const dllLinkOpts = fs.readFileSync(path.join(dllOutDir, 'link_options.txt'), 'utf8');
+        const dllBuildNinja = fs.readFileSync(path.join(dllOutDir, 'build.ninja'), 'utf8');
+        assert.ok(dllLinkOpts.includes(`-implib:${path.join(dllOutDir, 'CustomImpName.lib')}`), 'link_options.txt must use custom import library name');
+        assert.ok(!dllBuildNinja.includes('CustomImpName.lib: copy_target'), 'build.ninja must not mandate import library copy so zero-export DLLs never fail Ninja');
+
+        // Verify DLL export pipeline (emit_hdefs + prelink + -def: + -ignoreexports) when cviprelink.exe is configured
+        const fakePrelinkExe = path.join(tempDir, 'fake_cviprelink.exe');
+        fs.writeFileSync(fakePrelinkExe, '', 'utf8');
+        const exportHeaderPath = path.join(tempDir, 'api.h');
+        fs.writeFileSync(exportHeaderPath, 'int Hello(int x);\n', 'utf8');
+        const dllExportOutDir = path.join(tempDir, 'out_dll_prelink');
+        generator.generate({
+          projectRef: dllProjectRef,
+          project: {
+            ...parsedProj,
+            name: 'CustomDll',
+            targetType: 'Dynamic Link Library',
+            path: dllPrjPath,
+            files: [
+              { type: 'CSource', path: 'main.c', absolutePath: path.join(tempDir, 'main.c'), folder: '', excluded: false },
+              { type: 'Include', path: 'api.h', absolutePath: exportHeaderPath, folder: '', excluded: false }
+            ]
+          } as any,
+          installation: { ...fakeInst, cviprelinkExe: fakePrelinkExe },
+          buildMode: 'debug',
+          effectiveConfig: { mode: 'debug', displayLabel: 'Debug', is64Bit: false, isRelease: false },
+          outputDir: dllExportOutDir,
+          finalTargetPath: path.join(tempDir, 'CustomDll.dll'),
+          targetType: 'Dynamic Link Library',
+          targetSettings: {
+            ...tsSettings,
+            targetType: 'Dynamic Link Library',
+            outputPath: path.join(tempDir, 'CustomDll.dll'),
+            useDefaultImportLibBaseName: true,
+            importLibBaseName: '',
+            dllExports: 'Include File Symbols',
+            exportFiles: ['api.h']
+          }
+        });
+        const prelinkTxt = fs.readFileSync(path.join(dllExportOutDir, 'prelink_options.txt'), 'utf8');
+        const exportNinja = fs.readFileSync(path.join(dllExportOutDir, 'build.ninja'), 'utf8');
+        const exportLinkOpts = fs.readFileSync(path.join(dllExportOutDir, 'link_options.txt'), 'utf8');
+        assert.ok(prelinkTxt.includes(`-inhdef ${path.join(dllExportOutDir, 'api.h.hdefs')}`), 'prelink_options.txt must reference generated .hdefs');
+        assert.ok(prelinkTxt.includes(`-outdef ${path.join(dllExportOutDir, 'CustomDll.dll.defs')}`), 'prelink_options.txt must output .dll.defs');
+        assert.ok(prelinkTxt.includes(`-indefprot ${path.join(dllExportOutDir, 'main.obj.cvidefprots')}`), 'prelink_options.txt must include .cvidefprots');
+        assert.ok(prelinkTxt.includes('-addNITypeInfo'), 'Debug prelink_options.txt must include -addNITypeInfo');
+        assert.ok(exportNinja.includes('rule emit_hdefs') && exportNinja.includes('-cvi-emit-exports'), 'build.ninja must run clang -cc1 -cvi-emit-exports for export headers');
+        assert.ok(exportNinja.includes('rule prelink') && exportNinja.includes('resources.out.rc'), 'build.ninja must wire prelink and resources.out.rc');
+        assert.ok(exportLinkOpts.includes(`-def:${path.join(dllExportOutDir, 'CustomDll.dll.defs')}`), 'link_options.txt must pass -def:<dll>.defs');
+        assert.ok(exportLinkOpts.includes('-ignoreexports'), 'Include File Symbols must pass -ignoreexports');
+        assert.ok(exportLinkOpts.includes('-embedSourceInfo'), 'Debug DLL link_options.txt must include -embedSourceInfo');
+
+        // Verify Symbols marked as export with no header files omits -outdef, -def:, and -ignoreexports
+        const markedOutDir = path.join(tempDir, 'out_dll_marked');
+        generator.generate({
+          projectRef: dllProjectRef,
+          project: {
+            ...parsedProj,
+            name: 'CustomDll',
+            targetType: 'Dynamic Link Library',
+            path: dllPrjPath,
+            files: []
+          } as any,
+          installation: { ...fakeInst, cviprelinkExe: fakePrelinkExe },
+          buildMode: 'release64',
+          effectiveConfig: { mode: 'release64', displayLabel: 'Release64', is64Bit: true, isRelease: true },
+          outputDir: markedOutDir,
+          finalTargetPath: path.join(tempDir, 'CustomDll.dll'),
+          targetType: 'Dynamic Link Library',
+          targetSettings: {
+            ...tsSettings,
+            targetType: 'Dynamic Link Library',
+            outputPath: path.join(tempDir, 'CustomDll.dll'),
+            dllExports: 'Symbols marked as export',
+            exportFiles: []
+          }
+        });
+        const markedPrelink = fs.readFileSync(path.join(markedOutDir, 'prelink_options.txt'), 'utf8');
+        const markedLink = fs.readFileSync(path.join(markedOutDir, 'link_options.txt'), 'utf8');
+        assert.ok(!markedPrelink.includes('-outdef'), 'Symbols marked as export must omit -outdef');
+        assert.ok(!markedPrelink.includes('-addNITypeInfo'), 'Release prelink without Add NI Type Info must omit -addNITypeInfo');
+        assert.ok(!markedLink.includes('-def:') && !markedLink.includes('-ignoreexports'), 'Symbols marked as export must omit -def: and -ignoreexports');
+
+        // Verify syncDllImportLibrary for exported DLLs and degenerate zero-export DLLs
+        const { syncDllImportLibrary, resolveDllCopyDestinations } = require('../../services/cviDiscreteBuildService');
+        const syncIntermedLib = path.join(dllOutDir, 'CustomImpName.lib');
+        const finalDllPath = path.join(tempDir, 'CustomDll.dll');
+        fs.writeFileSync(syncIntermedLib, 'MOCK-LIB', 'utf8');
+        const withExportsRes = syncDllImportLibrary({
+          projectDir: tempDir,
+          outputDir: dllOutDir,
+          finalTargetPath: finalDllPath,
+          is64Bit: false,
+          didBuildTarget: true,
+          targetSettings: { ...tsSettings, useDefaultImportLibBaseName: false, importLibBaseName: 'CustomImpName.lib' }
+        });
+        assert.strictEqual(withExportsRes.hasImportLib, true);
+        assert.ok(fs.existsSync(path.join(tempDir, 'CustomImpName.lib')), 'syncDllImportLibrary must copy import library to target directory');
+        assert.ok(fs.existsSync(path.join(tempDir, 'msvc', 'CustomImpName.lib')), 'syncDllImportLibrary must copy 32-bit import library to msvc/');
+
+        // Degenerate zero-export DLL: intermediate .lib is absent; stale copies must be removed without error
+        fs.rmSync(syncIntermedLib, { force: true });
+        const noExportsRes = syncDllImportLibrary({
+          projectDir: tempDir,
+          outputDir: dllOutDir,
+          finalTargetPath: finalDllPath,
+          is64Bit: false,
+          didBuildTarget: true,
+          targetSettings: { ...tsSettings, useDefaultImportLibBaseName: false, importLibBaseName: 'CustomImpName.lib' }
+        });
+        assert.strictEqual(noExportsRes.hasImportLib, false);
+        assert.ok(!fs.existsSync(path.join(tempDir, 'CustomImpName.lib')), 'Stale target import library must be removed on zero-export DLL');
+        assert.ok(!fs.existsSync(path.join(tempDir, 'msvc', 'CustomImpName.lib')), 'Stale msvc import library must be removed on zero-export DLL');
+        const macroCtx = {
+          winDir: 'C:\\Windows',
+          sysDir: 'C:\\Windows\\System32',
+          iviDir: 'C:\\Program Files\\IVI Foundation\\IVI',
+          vxiPnpDir: 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\WinNT'
+        };
+        assert.deepStrictEqual(resolveDllCopyDestinations({ whereToCopyDll: 'Do not copy', projectDir: tempDir, is64Bit: false, macroContext: macroCtx }), []);
+        assert.deepStrictEqual(resolveDllCopyDestinations({ whereToCopyDll: 'Windows system directory', projectDir: tempDir, is64Bit: false, macroContext: macroCtx }), ['C:\\Windows\\SysWOW64']);
+        assert.deepStrictEqual(resolveDllCopyDestinations({ whereToCopyDll: 'Windows system directory', projectDir: tempDir, is64Bit: true, macroContext: macroCtx }), ['C:\\Windows\\System32']);
+        assert.deepStrictEqual(resolveDllCopyDestinations({ whereToCopyDll: 'IVI standard root directory', projectDir: tempDir, is64Bit: false, macroContext: macroCtx }), ['C:\\Program Files\\IVI Foundation\\IVI\\bin']);
+        assert.deepStrictEqual(resolveDllCopyDestinations({ whereToCopyDll: 'VXIplug&play directory', projectDir: tempDir, is64Bit: false, macroContext: macroCtx }), ['C:\\Program Files (x86)\\IVI Foundation\\VISA\\WinNT\\bin']);
+        assert.deepStrictEqual(
+          resolveDllCopyDestinations({ whereToCopyDll: 'IVI standard root directory + VXIplug&play directory', projectDir: tempDir, is64Bit: false, macroContext: macroCtx }),
+          ['C:\\Program Files\\IVI Foundation\\IVI\\bin', 'C:\\Program Files (x86)\\IVI Foundation\\VISA\\WinNT\\bin']
+        );
+        assert.deepStrictEqual(
+          resolveDllCopyDestinations({ whereToCopyDll: 'Custom directory', customDirectoryToCopyDll: 'dist\\bin', projectDir: tempDir, is64Bit: false, macroContext: macroCtx }),
+          [path.resolve(tempDir, 'dist\\bin')]
+        );
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }

@@ -6,7 +6,16 @@ import * as vscode from 'vscode';
 import { CviBuildMode, CviInstallation, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviParser } from '../model/cviParser';
 import { EffectiveDependencyBuildConfig, resolveBuildConfigFlags, resolveDependencyBuildConfiguration } from '../model/cviBuildOptionsModel';
-import { CviNativeTargetSettings, hasTargetVersionAutoIncrement, incrementReleaseTargetVersionFields } from '../model/cviTargetSettings';
+import {
+  CviNativeTargetSettings,
+  DllImportLibSyncResult,
+  hasTargetVersionAutoIncrement,
+  incrementReleaseTargetVersionFields,
+  resolveDllImportLibFilename,
+  resolveDllImportLibPaths,
+  syncDllImportLibrary
+} from '../model/cviTargetSettings';
+export { DllImportLibSyncResult, resolveDllImportLibPaths, syncDllImportLibrary };
 import { CviWorkspaceService } from './cviWorkspaceService';
 import { CviInstallationService } from './cviInstallationService';
 import { CviProjectSettingsService } from './cviProjectSettingsService';
@@ -14,8 +23,8 @@ import { CviGdbDebugService } from './cviGdbDebugService';
 import { CviPrerequisitesService } from './cviPrerequisitesService';
 import { CviNinjaGenerator } from './cviNinjaGenerator';
 import { CviBuildStepService } from './cviBuildStepService';
-import { createProjectMacroContext } from './cviMacroService';
-import { getProjectBuildDirectory, normalizeRuntimePath } from '../utils/pathUtils';
+import { createProjectMacroContext, CviMacroContext } from './cviMacroService';
+import { getProjectBuildDirectory, normalizeRuntimePath, resolveStaticLibraryMsvcPaths } from '../utils/pathUtils';
 import { normalizeOutputText } from '../utils/textUtils';
 import { executeExtendedClean } from '../utils/cleanUtils';
 import { guardBuildWhileDebugging } from './cviBuildService';
@@ -86,6 +95,19 @@ export function createNinjaConciseLineFormatter(): (line: string) => string | un
       return undefined;
     }
 
+    const hdefMatch = trimmed.match(/^\[\d+\/\d+\]\s+HDEF\s+(.+)$/i);
+    if (hdefMatch) {
+      inRcStep = false;
+      skipNextCommandEcho = false;
+      return ` ${path.win32.basename(hdefMatch[1].trim())} (exports)`;
+    }
+
+    if (/^\[\d+\/\d+\]\s+PRELINK\s+/i.test(trimmed)) {
+      inRcStep = false;
+      skipNextCommandEcho = false;
+      return undefined;
+    }
+
     const ccMatch = trimmed.match(/^\[\d+\/\d+\]\s+CC\s+(.+)$/i);
     if (ccMatch) {
       inRcStep = false;
@@ -134,7 +156,7 @@ export function createNinjaConciseLineFormatter(): (line: string) => string | un
 
     if (skipNextCommandEcho) {
       skipNextCommandEcho = false;
-      if (/(clang\.exe|cvilink\.exe|rc\.exe|cmd\.exe\s+\/d\s+\/c)/i.test(clean)) {
+      if (/(clang\.exe|cvilink\.exe|cviprelink\.exe|rc\.exe|cmd\.exe\s+\/d\s+\/c)/i.test(clean)) {
         return undefined;
       }
     }
@@ -142,6 +164,164 @@ export function createNinjaConciseLineFormatter(): (line: string) => string | un
     inRcStep = false;
     return `  ${clean}`;
   };
+}
+
+/**
+ * Resolves destination directories for the LabWindows/CVI `"Where to Copy DLL"` target setting,
+ * applying standard 64-bit Windows WOW64 mapping (`SysWOW64` for 32-bit DLLs, `System32` for 64-bit DLLs).
+ */
+export function resolveDllCopyDestinations(options: {
+  whereToCopyDll: string;
+  customDirectoryToCopyDll?: string;
+  projectDir: string;
+  is64Bit: boolean;
+  macroContext: Pick<CviMacroContext, 'winDir' | 'sysDir' | 'iviDir' | 'vxiPnpDir'>;
+}): string[] {
+  const policy = (options.whereToCopyDll || '').trim();
+  if (!policy || policy === 'Do not copy') {
+    return [];
+  }
+  const winDir = options.macroContext.winDir || process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  const is64BitHost = process.arch === 'x64' || process.arch === 'arm64' || Boolean(process.env.PROCESSOR_ARCHITEW6432);
+  const resolveSystemDir = (): string => {
+    if (options.is64Bit) {
+      return options.macroContext.sysDir || path.win32.join(winDir, 'System32');
+    }
+    const wow64 = path.win32.join(winDir, 'SysWOW64');
+    return (is64BitHost || fs.existsSync(wow64))
+      ? wow64
+      : (options.macroContext.sysDir || path.win32.join(winDir, 'System32'));
+  };
+  const iviBin = options.macroContext.iviDir ? path.win32.join(options.macroContext.iviDir, 'bin') : '';
+  const vxiBin = options.macroContext.vxiPnpDir ? path.win32.join(options.macroContext.vxiPnpDir, 'bin') : '';
+
+  switch (policy) {
+    case 'Windows system directory':
+      return [resolveSystemDir()];
+    case 'IVI standard root directory':
+      return iviBin ? [iviBin] : [];
+    case 'VXIplug&play directory':
+      return vxiBin ? [vxiBin] : [];
+    case 'IVI standard root directory + VXIplug&play directory':
+      return [iviBin, vxiBin].filter(Boolean);
+    case 'Custom directory': {
+      const raw = (options.customDirectoryToCopyDll || '').trim();
+      if (!raw) {
+        return [];
+      }
+      const normalized = normalizeRuntimePath(raw);
+      const resolved = path.win32.isAbsolute(normalized) || path.isAbsolute(normalized)
+        ? normalized
+        : path.resolve(options.projectDir, normalized);
+      return [resolved];
+    }
+    default:
+      return [];
+  }
+}
+
+/**
+ * Removes architecture-specific `msvc` / `msvc64` copies of a static library target and returns the removed count.
+ */
+export function cleanStaticLibraryMsvcOutputs(
+  projectDir: string,
+  targetPath: string,
+  is64Bit: boolean,
+  traceOutput?: vscode.OutputChannel,
+  logRemoved = false
+): number {
+  const { msvcSubdir, msvcTargetPath, auxTargetPath } = resolveStaticLibraryMsvcPaths(projectDir, targetPath, is64Bit);
+  let removed = 0;
+  try {
+    if (fs.existsSync(msvcTargetPath)) {
+      fs.rmSync(msvcTargetPath, { force: true });
+      removed++;
+      if (logRemoved) {
+        traceOutput?.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTargetPath}`);
+      }
+    }
+  } catch { /* ignored */ }
+  try {
+    if (fs.existsSync(auxTargetPath)) {
+      fs.rmSync(auxTargetPath, { force: true });
+    }
+  } catch { /* ignored */ }
+  return removed;
+}
+
+/**
+ * Terminates a running build child process (and its descendant tree on Windows).
+ */
+export function killChildProcessTree(proc: cp.ChildProcess | undefined, traceOutput?: vscode.OutputChannel): void {
+  if (!proc?.pid) {
+    return;
+  }
+  try {
+    if (process.platform === 'win32') {
+      cp.spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F']);
+    } else {
+      proc.kill('SIGTERM');
+    }
+  } catch (err: any) {
+    traceOutput?.appendLine(`[CVI] Error stopping compiler process: ${err?.message || err}`);
+  }
+}
+
+/**
+ * Synchronizes Debug/Release library exclusions and bitness paths across a build order.
+ */
+export function synchronizeLibrariesForBuildOrder(
+  parser: CviParser,
+  workspaces: CviWorkspaceService,
+  order: CviWorkspaceProjectRef[],
+  resolveFlags: (item: CviWorkspaceProjectRef) => { isDebug: boolean; is64: boolean; label: string },
+  traceOutput: vscode.OutputChannel
+): void {
+  let anyChanged = false;
+  for (const item of order) {
+    const { isDebug, is64, label } = resolveFlags(item);
+    const result = parser.synchronizeProjectLibraries(item.absolutePath, isDebug, is64);
+    if (result.changed) {
+      anyChanged = true;
+      const msgParts: string[] = [];
+      if (result.included.length > 0) {
+        msgParts.push(`included: ${result.included.join(', ')}`);
+      }
+      if (result.excluded.length > 0) {
+        msgParts.push(`excluded: ${result.excluded.join(', ')}`);
+      }
+      if (result.convertedPaths.length > 0) {
+        msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
+      }
+      traceOutput.appendLine(`[CVI] Auto libraries sync (${item.name} - ${label}): ${msgParts.join(' | ')}`);
+    }
+  }
+  if (anyChanged) {
+    workspaces.refresh();
+  }
+}
+
+/**
+ * Increments `+`-marked Release version segments after a successful build and refreshes the workspace.
+ */
+export function autoIncrementReleaseVersion(
+  projectPath: string,
+  projectName: string,
+  configScope: string,
+  workspaces: CviWorkspaceService,
+  traceOutput: vscode.OutputChannel
+): void {
+  try {
+    const bump = incrementReleaseTargetVersionFields(projectPath, configScope);
+    if (bump.updated) {
+      for (const change of bump.changes) {
+        traceOutput.appendLine(`  [Version] Auto-incremented ${change}`);
+      }
+      workspaces.refresh();
+    }
+  } catch (err: any) {
+    traceOutput.appendLine(`  [!] Warning auto-incrementing version in ${projectName}: ${err?.message || err}`);
+  }
 }
 
 /**
@@ -190,15 +370,7 @@ export class CviDiscreteBuildService {
     }
     this._abortRequested = true;
     this.buildStepService.cancel();
-    if (this.activeProcess?.pid) {
-      try {
-        if (process.platform === 'win32') {
-          cp.spawn('taskkill', ['/pid', String(this.activeProcess.pid), '/T', '/F']);
-        } else {
-          this.activeProcess.kill('SIGTERM');
-        }
-      } catch { /* ignored */ }
-    }
+    killChildProcessTree(this.activeProcess, this.traceOutput);
   }
 
   /**
@@ -717,28 +889,16 @@ export class CviDiscreteBuildService {
 
     const autoDebugLibraries = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('autoDebugLibraries', true);
     if (autoDebugLibraries) {
-      let anyChanged = false;
-      for (const item of order) {
-        const itemCfg = resolvedConfigs.get(item.absolutePath.toLowerCase())!;
-        const result = this.parser.synchronizeProjectLibraries(item.absolutePath, !itemCfg.isRelease, itemCfg.is64Bit);
-        if (result.changed) {
-          anyChanged = true;
-          const msgParts: string[] = [];
-          if (result.included.length > 0) {
-            msgParts.push(`included: ${result.included.join(', ')}`);
-          }
-          if (result.excluded.length > 0) {
-            msgParts.push(`excluded: ${result.excluded.join(', ')}`);
-          }
-          if (result.convertedPaths.length > 0) {
-            msgParts.push(`paths converted: ${result.convertedPaths.map((c) => `${c.file} -> ${c.to}`).join(', ')}`);
-          }
-          this.traceOutput.appendLine(`[CVI] Auto libraries sync (${item.name} - ${itemCfg.displayLabel}): ${msgParts.join(' | ')}`);
-        }
-      }
-      if (anyChanged) {
-        this.workspaces.refresh();
-      }
+      synchronizeLibrariesForBuildOrder(
+        this.parser,
+        this.workspaces,
+        order,
+        (item) => {
+          const itemCfg = resolvedConfigs.get(item.absolutePath.toLowerCase())!;
+          return { isDebug: !itemCfg.isRelease, is64: itemCfg.is64Bit, label: itemCfg.displayLabel };
+        },
+        this.traceOutput
+      );
     }
 
     const allDiagnostics: ParsedNinjaDiagnostic[] = [];
@@ -837,15 +997,18 @@ export class CviDiscreteBuildService {
             this.traceOutput.appendLine(`  [OK] Cleaned target: ${normTarget}`);
           } catch { /* ignored */ }
         }
+        if (project.targetType === 'Dynamic Link Library') {
+          for (const implibPath of resolveDllImportLibPaths(projectDir, outputDir, normTarget, is64, targetSettings).destinationPaths) {
+            if (fs.existsSync(implibPath)) {
+              try {
+                fs.rmSync(implibPath, { force: true });
+                this.traceOutput.appendLine(`  [OK] Cleaned DLL import library: ${implibPath}`);
+              } catch { /* ignored */ }
+            }
+          }
+        }
         if (project.targetType === 'Static Library') {
-          const msvcSubdir = is64 ? 'msvc64' : 'msvc';
-          const msvcDir = path.join(projectDir, msvcSubdir);
-          const rootFileName = path.basename(normTarget);
-          const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
-          const msvcTarget = path.join(msvcDir, canonicalName);
-          const auxTarget = path.join(msvcDir, rootFileName);
-          try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); this.traceOutput.appendLine(`  [OK] Cleaned ${msvcSubdir} target: ${msvcTarget}`); } } catch { /* ignored */ }
-          try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
+          cleanStaticLibraryMsvcOutputs(projectDir, normTarget, is64, this.traceOutput, true);
         }
       }
 
@@ -1012,11 +1175,8 @@ export class CviDiscreteBuildService {
       // 6b. If static library, flush, validate integrity and deterministically synchronize to root & msvc/msvc64
       if (project.targetType === 'Static Library') {
         const intermediateTarget = path.join(outputDir, path.basename(normTarget));
-        const msvcSubdir = is64 ? 'msvc64' : 'msvc';
-        const msvcDir = path.join(projectDir, msvcSubdir);
-        const rootFileName = path.basename(normTarget);
-        const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
-        const msvcTargetPath = path.join(msvcDir, canonicalName);
+        const { msvcSubdir, msvcDir, rootFileName, canonicalName, msvcTargetPath, auxTargetPath } =
+          resolveStaticLibraryMsvcPaths(projectDir, normTarget, is64);
 
         let syncNeeded = didBuildTarget || !fs.existsSync(normTarget) || !fs.existsSync(msvcTargetPath);
         if (!syncNeeded) {
@@ -1063,15 +1223,66 @@ export class CviDiscreteBuildService {
             fs.copyFileSync(normTarget, msvcTargetPath);
             await this.ensureLibraryFlushedAndValid(msvcTargetPath);
             if (is64 && rootFileName !== canonicalName) {
-              const auxFile = path.join(msvcDir, rootFileName);
-              if (fs.existsSync(auxFile)) {
-                try { fs.rmSync(auxFile, { force: true }); } catch { /* ignored */ }
+              if (fs.existsSync(auxTargetPath)) {
+                try { fs.rmSync(auxTargetPath, { force: true }); } catch { /* ignored */ }
               }
             }
             emitMain(` "${msvcTargetPath}" successfully created.`);
             this.traceOutput.appendLine(`  [OK] Static library synchronized to ${path.join(msvcSubdir, canonicalName)}`);
           } catch (err: any) {
             emitMain(`  [!] Warning copying library to ${msvcSubdir}: ${err?.message || err}`);
+          }
+        }
+      }
+
+      // 6c. If DLL, synchronize import library (when exports exist; clean stale .lib on zero-export DLLs) and copy DLL to configured destination(s)
+      if (project.targetType === 'Dynamic Link Library' && fs.existsSync(normTarget)) {
+        try {
+          const libSync = syncDllImportLibrary({
+            projectDir,
+            outputDir,
+            finalTargetPath: normTarget,
+            is64Bit: is64,
+            didBuildTarget,
+            targetSettings
+          });
+          if (libSync.hasImportLib) {
+            for (const copiedPath of libSync.copiedPaths) {
+              emitMain(` "${copiedPath}" successfully created.`);
+              this.traceOutput.appendLine(`  [OK] DLL import library synchronized to ${copiedPath}`);
+            }
+          } else if (didBuildTarget) {
+            this.traceOutput.appendLine('  [i] DLL has no exported symbols; import library generation skipped.');
+            for (const removedPath of libSync.removedPaths) {
+              this.traceOutput.appendLine(`  [OK] Removed stale DLL import library: ${removedPath}`);
+            }
+          }
+        } catch (err: any) {
+          emitMain(`  [!] Warning synchronizing DLL import library: ${err?.message || err}`);
+          this.traceOutput.appendLine(`  [!] Warning synchronizing DLL import library: ${err?.message || err}`);
+        }
+      }
+
+      if (project.targetType === 'Dynamic Link Library' && fs.existsSync(normTarget) && targetSettings?.whereToCopyDll) {
+        const copyDirs = resolveDllCopyDestinations({
+          whereToCopyDll: targetSettings.whereToCopyDll,
+          customDirectoryToCopyDll: targetSettings.customDirectoryToCopyDll,
+          projectDir,
+          is64Bit: is64,
+          macroContext
+        });
+        for (const destDir of copyDirs) {
+          const destFile = path.win32.join(destDir, path.win32.basename(normTarget));
+          if (didBuildTarget || !fs.existsSync(destFile)) {
+            try {
+              fs.mkdirSync(destDir, { recursive: true });
+              fs.copyFileSync(normTarget, destFile);
+              emitMain(` "${destFile}" successfully copied.`);
+              this.traceOutput.appendLine(`  [OK] Copied DLL to ${destFile}`);
+            } catch (err: any) {
+              emitMain(`  [!] Warning copying DLL to ${destFile}: ${err?.message || err}`);
+              this.traceOutput.appendLine(`  [!] Warning copying DLL to ${destFile}: ${err?.message || err}`);
+            }
           }
         }
       }
@@ -1102,17 +1313,7 @@ export class CviDiscreteBuildService {
       }
 
       if (autoIncrementActive) {
-        try {
-          const bump = incrementReleaseTargetVersionFields(item.absolutePath, isCustom ? customConfig : mode);
-          if (bump.updated) {
-            for (const change of bump.changes) {
-              this.traceOutput.appendLine(`  [Version] Auto-incremented ${change}`);
-            }
-            this.workspaces.refresh();
-          }
-        } catch (err: any) {
-          this.traceOutput.appendLine(`  [!] Warning auto-incrementing version in ${item.name}: ${err?.message || err}`);
-        }
+        autoIncrementReleaseVersion(item.absolutePath, item.name, isCustom ? customConfig : mode, this.workspaces, this.traceOutput);
       }
 
       this.traceOutput.appendLine(
@@ -1172,16 +1373,25 @@ export class CviDiscreteBuildService {
       }
 
       const project = this.workspaces.getProject(item);
+      if (project?.targetType === 'Dynamic Link Library' && targetPath) {
+        let itemTargetSettings: CviNativeTargetSettings | undefined;
+        try {
+          itemTargetSettings = this.parser.getNativeTargetSettings(item.absolutePath, itemCfg.isCustom ? itemCfg.customName! : itemCfg.mode);
+        } catch { /* ignored */ }
+        const safeConfigName = (itemCfg.isCustom ? itemCfg.customName! : itemCfg.mode).replace(/[^a-zA-Z0-9_\-]/g, '_');
+        const outputDir = getProjectBuildDirectory(item.absolutePath, safeConfigName);
+        for (const implibPath of resolveDllImportLibPaths(projectDir, outputDir, targetPath, itemCfg.is64Bit, itemTargetSettings).destinationPaths) {
+          if (fs.existsSync(implibPath)) {
+            try {
+              fs.rmSync(implibPath, { force: true });
+              this.traceOutput.appendLine(`[OK] Removed DLL import library: ${implibPath}`);
+              totalRemoved++;
+            } catch { /* ignored */ }
+          }
+        }
+      }
       if (project?.targetType === 'Static Library' && targetPath) {
-        const is64 = itemCfg.is64Bit;
-        const msvcSubdir = is64 ? 'msvc64' : 'msvc';
-        const msvcDir = path.join(projectDir, msvcSubdir);
-        const rootFileName = path.basename(targetPath);
-        const canonicalName = is64 ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
-        const msvcTarget = path.join(msvcDir, canonicalName);
-        const auxTarget = path.join(msvcDir, rootFileName);
-        try { if (fs.existsSync(msvcTarget)) { fs.rmSync(msvcTarget, { force: true }); totalRemoved++; } } catch { /* ignored */ }
-        try { if (fs.existsSync(auxTarget)) { fs.rmSync(auxTarget, { force: true }); } } catch { /* ignored */ }
+        totalRemoved += cleanStaticLibraryMsvcOutputs(projectDir, targetPath, itemCfg.is64Bit, this.traceOutput);
       }
     }
 

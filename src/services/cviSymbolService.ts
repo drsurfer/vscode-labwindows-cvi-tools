@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CviWorkspaceService } from './cviWorkspaceService';
+import { isPathInside } from '../utils/pathUtils';
+import { escapeRegExp } from '../utils/textUtils';
 
 export interface CviSourceSymbol {
   name: string;
@@ -855,18 +857,8 @@ function dedupeCompletionSymbols(symbols: CviCompletionSymbol[]): CviCompletionS
   return [...map.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function isPathInside(candidate: string, parent: string): boolean {
-  const normalizedCandidate = path.resolve(candidate).toLowerCase();
-  const normalizedParent = path.resolve(parent).toLowerCase();
-  return normalizedCandidate === normalizedParent || normalizedCandidate.startsWith(`${normalizedParent}${path.sep}`);
-}
-
 function safeMtime(filePath: string): number {
   try { return fs.statSync(filePath).mtimeMs; } catch { return 0; }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function isSourceOrHeader(filePath: string): boolean {

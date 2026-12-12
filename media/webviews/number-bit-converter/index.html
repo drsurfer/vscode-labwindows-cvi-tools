@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Number / bit converter</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}" />
+</head>
+<body>
+  <h1>Number / bit converter</h1>
+  <div class="card">
+    <div class="tabs">
+      <button class="tab active" type="button" data-mode="convert">Base conversion</button>
+      <button class="tab" type="button" data-mode="ops">Bit operations</button>
+      <button class="tab" type="button" data-mode="array">Byte array / bit order</button>
+    </div>
+
+    <section id="panelConvert">
+      <h2>Base conversion</h2>
+      <div class="grid wide">
+        <div>
+          <label for="numberInput">Value</label>
+          <textarea id="numberInput" spellcheck="false">{{INITIAL}}</textarea>
+        </div>
+        <div class="grid">
+          <div>
+            <label for="inputBase">Input base</label>
+            <select id="inputBase">
+              <option value="auto">Auto detect</option>
+              <option value="dec">Decimal</option>
+              <option value="hex">Hexadecimal</option>
+              <option value="bin">Binary</option>
+              <option value="gray">Gray code</option>
+              <option value="oct">Octal</option>
+            </select>
+          </div>
+          <div>
+            <label for="bitWidth">Bit width</label>
+            <select id="bitWidth">
+              <option value="8">8 bits</option>
+              <option value="16">16 bits</option>
+              <option value="32" selected>32 bits</option>
+              <option value="64">64 bits</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+          <div>
+            <label for="customWidth">Custom width</label>
+            <input id="customWidth" value="32" spellcheck="false" />
+          </div>
+          <div>
+            <label for="signedMode">Interpretation</label>
+            <select id="signedMode">
+              <option value="unsigned" selected>Unsigned</option>
+              <option value="signed">Signed two's complement</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="grid">
+        <div><label>Decimal</label><div id="outDec" class="result"></div></div>
+        <div><label>Hexadecimal</label><div id="outHex" class="result"></div></div>
+        <div><label>Binary MSB first</label><div id="outBinMsb" class="result bit-string"></div></div>
+        <div><label>Binary LSB first</label><div id="outBinLsb" class="result bit-string"></div></div>
+        <div><label>Gray code</label><div id="outGray" class="result bit-string"></div></div>
+        <div><label>Octal</label><div id="outOct" class="result"></div></div>
+        <div><label>Bytes</label><div id="outBytes" class="result"></div></div>
+      </div>
+      <div class="btn-row">
+        <button class="secondary" id="copyConversion" type="button">Copy summary</button>
+        <button id="insertConversion" type="button">Insert selected output</button>
+      </div>
+      <div>
+        <label for="insertFormat">Output to insert</label>
+        <select id="insertFormat">
+          <option value="dec">Decimal</option>
+          <option value="hex">Hexadecimal</option>
+          <option value="binmsb">Binary MSB first</option>
+          <option value="binlsb">Binary LSB first</option>
+          <option value="gray">Gray code</option>
+          <option value="oct">Octal</option>
+          <option value="byteshex">Hex byte array</option>
+        </select>
+      </div>
+    </section>
+
+    <section id="panelOps" hidden>
+      <h2>Bit operations</h2>
+      <div class="grid wide">
+        <div>
+          <label for="opA">A</label>
+          <input id="opA" value="0xF0" spellcheck="false" />
+        </div>
+        <div>
+          <label for="opB">B / shift count</label>
+          <input id="opB" value="0x0F" spellcheck="false" />
+        </div>
+        <div>
+          <label for="bitOperation">Operation</label>
+          <select id="bitOperation">
+            <option value="and">A &amp; B</option>
+            <option value="or">A | B</option>
+            <option value="xor">A ^ B</option>
+            <option value="not">~A</option>
+            <option value="shl">A &lt;&lt; B</option>
+            <option value="shr">A &gt;&gt; B</option>
+            <option value="rol">rotate left A by B</option>
+            <option value="ror">rotate right A by B</option>
+            <option value="mask">A &amp; ((1 &lt;&lt; B) - 1)</option>
+          </select>
+        </div>
+        <div>
+          <label for="opWidth">Operation width</label>
+          <select id="opWidth"><option>8</option><option>16</option><option selected>32</option><option>64</option></select>
+        </div>
+      </div>
+      <div class="grid">
+        <div><label>Result decimal</label><div id="opDec" class="result"></div></div>
+        <div><label>Result hexadecimal</label><div id="opHex" class="result"></div></div>
+        <div><label>Result binary</label><div id="opBin" class="result bit-string"></div></div>
+      </div>
+      <div class="btn-row"><button class="secondary" id="copyOp" type="button">Copy result</button><button id="insertOp" type="button">Insert result</button></div>
+    </section>
+
+    <section id="panelArray" hidden>
+      <h2>Byte array / bit order</h2>
+      <div class="split">
+        <div>
+          <label for="arrayInput">Byte values or text</label>
+          <textarea id="arrayInput" spellcheck="false">0x12 0x34 0x7E</textarea>
+        </div>
+        <div class="grid">
+          <div><label for="arrayInputMode">Input mode</label><select id="arrayInputMode"><option value="auto">Numeric tokens auto</option><option value="text">Text / string characters</option><option value="binaryString">Binary string</option></select></div>
+          <div><label for="arrayDirection">Array order</label><select id="arrayDirection"><option value="normal">First element first</option><option value="reverse">Start from end of array/string</option></select></div>
+          <div><label for="bitOrder">Bit order inside each element</label><select id="bitOrder"><option value="msb">MSB first</option><option value="lsb">LSB first</option></select></div>
+          <div><label for="aggregateEndian">Aggregate integer endian</label><select id="aggregateEndian"><option value="big">Big endian</option><option value="little">Little endian</option></select></div>
+        </div>
+      </div>
+      <div class="grid">
+        <div><label>Byte list</label><div id="arrayBytes" class="result"></div></div>
+        <div><label>Bit stream</label><div id="arrayBits" class="result bit-string"></div></div>
+        <div><label>Aggregate decimal</label><div id="arrayDec" class="result"></div></div>
+        <div><label>Aggregate hexadecimal</label><div id="arrayHex" class="result"></div></div>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>Index</th><th>Source index</th><th>Dec</th><th>Hex</th><th>Binary MSB</th><th>Binary selected order</th></tr></thead><tbody id="arrayRows"></tbody></table></div>
+      <div class="btn-row"><button class="secondary" id="copyArray" type="button">Copy array summary</button><button id="insertArray" type="button">Insert bit stream</button></div>
+    </section>
+  </div>
+
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

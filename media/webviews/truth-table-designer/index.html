@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Truth table / FSM designer</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}" />
+</head>
+<body>
+  <h1>Truth table / FSM designer</h1>
+  <div class="card">
+    <div class="tabs">
+      <button class="tab active" type="button" data-mode="truth">Truth table</button>
+      <button class="tab" type="button" data-mode="mealy">Mealy machine</button>
+      <button class="tab" type="button" data-mode="moore">Moore machine</button>
+    </div>
+
+    <section id="panelTruth">
+      <h2>Truth table</h2>
+      <div class="grid">
+        <div>
+          <label for="truthInputs">Input flags</label>
+          <textarea id="truthInputs" spellcheck="false">enable
+fault
+manual</textarea>
+          <div class="hint">One flag per line, or separated with commas/spaces. Up to 10 flags are rendered as a full table.</div>
+        </div>
+        <div>
+          <label for="truthOutputName">Output name</label>
+          <input id="truthOutputName" value="allowStart" spellcheck="false" />
+          <label for="truthInsertFormat">Generated output</label>
+          <select id="truthInsertFormat">
+            <option value="cExpr">C expression</option>
+            <option value="pythonExpr">Python expression</option>
+            <option value="markdown">Markdown truth table</option>
+            <option value="csv">CSV table</option>
+            <option value="lookupC">C lookup table</option>
+          </select>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-start">
+        <button class="secondary mini" id="truthAllZero" type="button">All outputs = 0</button>
+        <button class="secondary mini" id="truthAllOne" type="button">All outputs = 1</button>
+        <button class="secondary mini" id="truthOneWhenOnlyFirst" type="button">Example: first flag only</button>
+        <button class="secondary mini" id="truthDefaultExample" type="button">Safety example</button>
+      </div>
+      <label>Rows</label>
+      <div class="table-wrap"><table><thead id="truthHead"></thead><tbody id="truthBody"></tbody></table></div>
+      <div class="split">
+        <div><label>Minimized practical expression</label><div id="truthExpr" class="result"></div></div>
+        <div><label>Generated artifact</label><textarea id="truthGenerated" class="result" spellcheck="false"></textarea></div>
+      </div>
+      <div class="hint">Uses canonical DNF/CNF generation. X means don't-care and is ignored by the default generated condition.</div>
+      <div class="btn-row"><button class="secondary" id="copyTruth" type="button">Copy</button><button id="insertTruth" type="button">Insert</button></div>
+    </section>
+
+    <section id="panelMealy" hidden>
+      <h2>Mealy machine</h2>
+      <div class="grid">
+        <div><label for="mealyStates">States</label><textarea id="mealyStates" spellcheck="false">IDLE
+RUN
+ERROR</textarea></div>
+        <div><label for="mealyInputs">Inputs / events</label><textarea id="mealyInputs" spellcheck="false">start
+stop
+fault</textarea></div>
+        <div><label for="mealyOutputDefault">Default output</label><input id="mealyOutputDefault" value="0" spellcheck="false" /></div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-start"><button class="secondary mini" id="mealyBuild" type="button">Rebuild transition table</button><button class="secondary mini" id="mealyFaultExample" type="button">Fault example</button></div>
+      <div class="table-wrap"><table><thead id="mealyHead"></thead><tbody id="mealyBody"></tbody></table></div>
+      <label>Generated C skeleton</label><textarea id="mealyGenerated" class="result" spellcheck="false"></textarea>
+      <div class="btn-row"><button class="secondary" id="copyMealy" type="button">Copy</button><button id="insertMealy" type="button">Insert</button></div>
+    </section>
+
+    <section id="panelMoore" hidden>
+      <h2>Moore machine</h2>
+      <div class="grid">
+        <div><label for="mooreStates">States</label><textarea id="mooreStates" spellcheck="false">IDLE
+RUN
+ERROR</textarea></div>
+        <div><label for="mooreInputs">Inputs / events</label><textarea id="mooreInputs" spellcheck="false">start
+stop
+fault</textarea></div>
+        <div><label for="mooreOutputs">State outputs</label><textarea id="mooreOutputs" spellcheck="false">IDLE: 0
+RUN: 1
+ERROR: 0</textarea><div class="hint">Format: STATE: output.</div></div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-start"><button class="secondary mini" id="mooreBuild" type="button">Rebuild transition table</button><button class="secondary mini" id="mooreFaultExample" type="button">Fault example</button></div>
+      <div class="table-wrap"><table><thead id="mooreHead"></thead><tbody id="mooreBody"></tbody></table></div>
+      <label>Generated C skeleton</label><textarea id="mooreGenerated" class="result" spellcheck="false"></textarea>
+      <div class="btn-row"><button class="secondary" id="copyMoore" type="button">Copy</button><button id="insertMoore" type="button">Insert</button></div>
+    </section>
+  </div>
+
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

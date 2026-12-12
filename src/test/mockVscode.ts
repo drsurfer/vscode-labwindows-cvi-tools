@@ -145,6 +145,10 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
     window: {
       activeTextEditor: undefined as any,
       onDidChangeActiveTextEditor: () => new MockDisposable(),
+      tabGroups: {
+        all: [] as any[],
+        close: async () => true
+      },
       createOutputChannel: (name: string) => {
         const ch = new MockOutputChannel(name);
         outputChannels.set(name, ch);
@@ -154,7 +158,27 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       showWarningMessage: async () => undefined,
       showErrorMessage: async () => undefined,
       withProgress: async (_options: any, task: (progress: any, token: any) => Promise<any>) =>
-        await task({ report: () => undefined }, { isCancellationRequested: false })
+        await task({ report: () => undefined }, { isCancellationRequested: false }),
+      createWebviewPanel: (_viewType: string, title: string) => ({
+        title,
+        webview: {
+          html: '',
+          cspSource: 'vscode-webview:',
+          asWebviewUri: (uri: any) => uri,
+          postMessage: async () => true,
+          onDidReceiveMessage: () => new MockDisposable()
+        },
+        onDidDispose: () => new MockDisposable(),
+        reveal: () => undefined,
+        dispose: () => undefined
+      })
+    },
+    ViewColumn: {
+      Active: -1,
+      Beside: -2,
+      One: 1,
+      Two: 2,
+      Three: 3
     },
     workspace: {
       isTrusted: true,

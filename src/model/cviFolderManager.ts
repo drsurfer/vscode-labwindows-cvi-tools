@@ -93,7 +93,7 @@ export class CviFolderManager {
 
   setCompileIntoObjectFile(projectPath: string, sectionName: string, enabled: boolean): void {
     const section = this.requireProjectFileSection(projectPath, sectionName);
-    const fileType = unquote(section.section.get('File Type')) ?? 'Other';
+    const fileType = unquote(section.section.get('File Type')) ?? 'Unknown';
     if (fileType !== 'CSource') {
       throw new Error('The .Obj option is available only for C source files.');
     }

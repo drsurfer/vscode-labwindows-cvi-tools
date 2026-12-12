@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Insert Color Value</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}" />
+</head>
+<body>
+  <div class="shell">
+    <div class="card">
+      <h1>Insert color value</h1>
+      <p class="muted">Choose a color and insert it at the active cursor or replace the current selection. The brightness slider adjusts the selected hue/saturation, and the alpha preview shows transparency over a checkerboard background.</p>
+    </div>
+    <div class="card picker-layout">
+      <div>
+        <label for="color">Color picker</label>
+        <input id="color" class="native-color" type="color" value="{{INITIAL_HEX}}" />
+      </div>
+      <div class="brightness-panel">
+        <div class="brightness-label">Brightness</div>
+        <div id="brightnessTrack" class="brightness-track"><input id="brightness" type="range" min="0" max="100" value="100" /></div>
+        <input id="brightnessValue" type="number" min="0" max="100" value="100" title="Brightness / value, 0 to 100%" />
+      </div>
+      <div>
+        <div class="row">
+          <div><label for="hex">Hex value</label><input id="hex" value="{{INITIAL_HEX}}" spellcheck="false" /></div>
+          <div><label for="alpha">Alpha</label><input id="alpha" type="number" min="0" max="255" value="{{INITIAL_ALPHA}}" /></div>
+        </div>
+        <div class="alpha-row">
+          <div><label for="alphaRange">Alpha</label><input id="alphaRange" type="range" min="0" max="255" value="{{INITIAL_ALPHA}}" /></div>
+          <div><label>Alpha preview</label><div id="alphaPreview" class="alpha-preview"><div id="alphaOverlay" class="alpha-overlay"></div></div></div>
+        </div>
+        <div class="channels">
+          <div><label for="red">R</label><input id="red" type="number" min="0" max="255" /></div>
+          <div><label for="green">G</label><input id="green" type="number" min="0" max="255" /></div>
+          <div><label for="blue">B</label><input id="blue" type="number" min="0" max="255" /></div>
+          <div><label for="format">Format</label><select id="format">{{FORMAT_OPTIONS}}</select></div>
+        </div>
+        <label for="output" style="margin-top: 14px;">Value to insert</label>
+        <textarea id="output" spellcheck="false"></textarea>
+        <div class="btn-row">
+          <button id="copyBtn" class="secondary" type="button">Copy</button>
+          <button id="cancelBtn" class="secondary" type="button">Cancel</button>
+          <button id="insertBtn" type="button">Insert</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Presets</h2>
+      <div class="swatches" id="swatches"></div>
+    </div>
+  </div>
+
+  <script id="cvi-initial-state" type="application/json">{{INITIAL_STATE}}</script>
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Process Threads [Experimental]</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}">
+</head>
+<body class="{{BODY_CLASS}}" data-initial-inactive="{{INITIAL_INACTIVE}}">
+  <div id="inactiveBanner" class="inactive-banner">
+    <span>⚪ No active CVI debugging session. Process telemetry and controls are disabled until debugging starts.</span>
+  </div>
+
+  <div class="header">
+    <div class="title-group">
+      <h1 id="procTitle">Process Threads [Experimental]</h1>
+      <span id="procPid" class="pill">{{PID_LABEL}}</span>
+    </div>
+    <div class="metrics">
+      <div class="metric-card">
+        <div class="metric-label">Current CPU</div>
+        <div id="valCurrent" class="metric-val" style="color:var(--accent);">{{INITIAL_METRIC}}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Peak CPU</div>
+        <div id="valPeak" class="metric-val">{{INITIAL_METRIC}}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Average (60s)</div>
+        <div id="valAvg" class="metric-val">{{INITIAL_METRIC}}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="chart-container">
+    <div class="chart-header">
+      <span>CPU Usage</span>
+    </div>
+    <canvas id="stripchartCanvas"></canvas>
+  </div>
+
+  <div class="table-container">
+    <div class="table-header">
+      <span>Active Process Threads</span>
+      <span id="threadCountBadge" class="pill">{{THREAD_BADGE}}</span>
+    </div>
+    <table id="threadsTable">
+      <thead>
+        <tr>
+          <th class="sortable" data-col="id"># <span class="sort-icon" id="sort-id"></span></th>
+          <th class="sortable" data-col="osThreadId">TID <span class="sort-icon" id="sort-osThreadId"></span></th>
+          <th class="sortable" data-col="name">Name <span class="sort-icon" id="sort-name"></span></th>
+          <th class="sortable" data-col="entryPoint">Entry Point <span class="sort-icon" id="sort-entryPoint"></span></th>
+          <th class="sortable" data-col="state">Status <span class="sort-icon" id="sort-state"></span></th>
+          <th class="sortable" data-col="waitReason">Reason <span class="sort-icon" id="sort-waitReason"></span></th>
+          <th class="sortable" data-col="priority">Priority <span class="sort-icon" id="sort-priority"></span></th>
+          <th class="sortable" data-col="cpuMs">CPU Time <span class="sort-icon" id="sort-cpuMs"></span></th>
+          <th class="sortable" data-col="location">Location <span class="sort-icon" id="sort-location"></span></th>
+          <th>Control</th>
+        </tr>
+      </thead>
+      <tbody id="threadsBody">
+        <tr>
+          <td colspan="10" class="empty-msg">{{EMPTY_MSG}}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

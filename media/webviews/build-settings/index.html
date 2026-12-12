@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {{CSP_SOURCE}} data:; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>Target Settings</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}">
+</head>
+<body data-target="{{TARGET_TYPE}}" data-engine="{{ENGINE}}">
+  <header class="settings-header">
+    <div class="header-title">
+      <h1>Target Settings</h1>
+      <div class="path">{{PROJECT_PATH}}</div>
+    </div>
+    <div id="scopeCard" class="scope-card">
+      <label class="field">Edited build configuration<select id="configurationScope">{{SCOPE_OPTIONS}}</select></label>
+      <div id="scopeHint" class="scope-hint">{{SCOPE_HINT}}</div>
+    </div>
+  </header>
+
+  <div class="settings-shell">
+    <aside class="settings-sidebar" aria-label="Target settings categories">
+      <nav id="pageNav" class="page-nav" aria-label="Settings pages">{{PAGE_NAVIGATION}}</nav>
+    </aside>
+
+    <main class="settings-main">
+      <div id="pageBanner" class="page-banner">
+        <div class="page-context">
+          <strong id="pageTitle">{{PAGE_TITLE}}</strong>
+          <span id="pageDescription">{{PAGE_DESCRIPTION}}</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        {{FIRST_PAGE_SECTION_HTML}}
+        {{NON_LIB_SECTIONS_HTML}}
+        <section id="section-build-actions" data-settings-section data-settings-page="build" data-settings-title="Build actions" class="card wide">
+          <h2>Build actions</h2>
+          <div class="section-body two">
+            <label class="field">
+              <span class="field-heading">Pre-build actions</span>
+              <textarea id="preBuildActions">{{PRE_BUILD_ACTIONS}}</textarea>
+            </label>
+            <label class="field">
+              <span class="field-heading">Custom build actions</span>
+              <textarea id="customBuildActions">{{CUSTOM_BUILD_ACTIONS}}</textarea>
+            </label>
+            <label class="field wide">
+              <span class="field-heading">Post-build actions</span>
+              <textarea id="postBuildActions">{{POST_BUILD_ACTIONS}}</textarea>
+            </label>
+          </div>
+        </section>
+        {{RUN_SECTION_HTML}}
+        <section id="section-dependencies" data-settings-section data-settings-page="dependencies" data-settings-title="Project dependencies" class="card wide">
+          <h2>Project dependencies</h2>
+          <p class="muted">Checked workspace projects are prerequisites for {{PROJECT_NAME}}.</p>
+          {{DEPENDENCIES_HTML}}
+        </section>
+        <section id="section-misc-tools" data-settings-section data-settings-page="misc" data-settings-title="Tools and diagnostics" class="card wide">
+          <h2>Tools &amp; Diagnostics</h2>
+          <div class="control-grid">
+            <div class="control-group">
+              <h3>CVI native tools</h3>
+              <div class="actions">
+                <button data-command="labwindowsCvi.configureInstallation">CVI path</button>
+              </div>
+            </div>
+            <div class="control-group">
+              <h3>IntelliSense</h3>
+              <div class="actions">
+                <button data-command="labwindowsCvi.syncCppTools">Sync</button>
+                <button data-command="labwindowsCvi.diagnoseCppTools">Diagnose</button>
+              </div>
+            </div>
+            <div class="control-group">
+              <h3>Diagnostics</h3>
+              <div class="actions">
+                <button data-command="labwindowsCvi.showBuildProblems">Problems</button>
+                <button data-command="labwindowsCvi.showFullBuildTrace">Build Trace</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section id="section-log" data-settings-section data-settings-page="misc" data-settings-title="Build logs" class="card wide">
+          <h2>Build logs</h2>
+          <div class="fields">{{BUILD_LOG_DETAIL_FIELD}}</div>
+          <p class="muted">The main <code>LabWindows/CVI</code> channel is the structured human-readable build report. Full raw commands, stdout, stderr, exit codes and timings remain available in <code>LabWindows/CVI Build Trace</code>. Build diagnostics are also sent to <code>View → Problems</code> when CVI/compiler output can be parsed.</p>
+        </section>
+      </div>
+
+      <div class="actions bottom">
+        <span id="saveHint" class="save-status-bottom">Auto-save enabled · click Save Now to flush changes immediately</span>
+        <button type="button" id="saveNowButton" class="save-button" title="Save all changes immediately">
+          <span class="save-button-dot" aria-hidden="true"></span>
+          <span id="saveButtonLabel">Saved</span>
+        </button>
+      </div>
+    </main>
+  </div>
+
+  <script id="cvi-initial-state" type="application/json">{{INITIAL_STATE}}</script>
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

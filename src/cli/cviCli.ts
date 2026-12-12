@@ -5,6 +5,7 @@ import * as path from 'path';
 import { CviBuildMode, CviInstallation, CviWorkspace } from '../model/types';
 import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviParser } from '../model/cviParser';
+import { syncDllImportLibrary } from '../model/cviTargetSettings';
 import { CviNinjaGenerator } from '../services/cviNinjaGenerator';
 import { parseCviDiagnostics } from '../services/cviBuildDiagnostics';
 import {
@@ -395,6 +396,16 @@ export async function runCviCli(argv: string[], cwd = process.cwd()): Promise<nu
   const hostCores = Math.max(1, os.cpus()?.length || 4);
   const concurrency = Math.max(1, Math.min(buildOptions?.concurrentCompiles || hostCores, hostCores));
   const execRes = runSpawnSync(ninjaExe, ['-j', String(concurrency)], outputDir, { CVIBUILDENGINE: 'NINJA' });
+  if (execRes.exitCode === 0 && project.targetType === 'Dynamic Link Library') {
+    syncDllImportLibrary({
+      projectDir: path.dirname(projectPath),
+      outputDir,
+      finalTargetPath: normTarget,
+      is64Bit: cfg.is64,
+      didBuildTarget: !/no work to do/i.test(`${execRes.stdout}\n${execRes.stderr}`),
+      targetSettings
+    });
+  }
   const combined = [execRes.stdout, execRes.stderr].filter(Boolean).join('\n').trim();
   const diagnostics = parseCviDiagnostics(combined, 'CVI CLI', outputDir).map((d) => ({
     severity: d.severity,

@@ -56,7 +56,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const templates = new CviTemplateService(context, installations, output);
   const workspaces = new CviWorkspaceService(context, parser, installations, templates, output);
   const projectSettings = new CviProjectSettingsService(workspaces, parser, output, buildTraceOutput);
-  const colorValues = new CviColorValueService();
+  const colorValues = new CviColorValueService(context.extensionUri);
   const contextTools = new CviContextToolsService(context);
   const encodingService = new CviEncodingService(workspaces, output);
   const gdbService = new CviGdbDebugService(context, output, buildTraceOutput);
@@ -118,10 +118,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       treeProvider.refresh();
     }
   }));
-  const buildSettings = new BuildSettingsPanel(workspaces, parser, projectSettings, installations);
+  const buildSettings = new BuildSettingsPanel(workspaces, parser, projectSettings, installations, context.extensionUri);
   const buildOptions = new BuildOptionsPanel(workspaces, parser, cppTools, () => {
     updateToolbarContexts();
-  });
+  }, context.extensionUri);
   const quickActions = new QuickActionsView(workspaces, builds, projectSettings);
   const quickActionsRegistration = vscode.window.registerTreeDataProvider('labwindowsCvi.quickActions', quickActions);
   const debugOutputService = new CviDebugOutputService();

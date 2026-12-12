@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {{CSP_SOURCE}} data: https:; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LabWindows/CVI Tools</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}">
+</head>
+<body>
+  <!-- TOP HEADER ROW -->
+  <header class="top-header">
+    <div class="header-left">
+      <div class="header-logo-badge" title="LabWindows/CVI Tools">
+        {{LOGO_SVG}}
+      </div>
+      <a class="github-link" data-url="https://github.com/drsurfer/vscode-labwindows-cvi-tools" title="View repository on GitHub">
+        <svg viewBox="0 0 16 16">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+        GitHub
+      </a>
+    </div>
+  </header>
+
+  <!-- APP BODY (NAV RAIL + MAIN CONTENT) -->
+  <div class="app-body">
+    <!-- LEFT NAVIGATION RAIL -->
+    <nav class="nav-rail" aria-label="Main Navigation">
+      <button class="nav-button active" title="Home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+          <polyline points="9 22 9 12 15 12 15 22"></polyline>
+        </svg>
+        <span>Home</span>
+      </button>
+
+      <button class="nav-button {{NAV_SETTINGS_CLASS}}" {{NAV_SETTINGS_ATTRS}} title="{{NAV_SETTINGS_TITLE}}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Target</span>
+        <span>Settings</span>
+      </button>
+    </nav>
+
+    <!-- MAIN SCROLLABLE CONTENT -->
+    <main class="content-area">
+      <div class="content-container">
+        <!-- WELCOME & STARTUP TOGGLE ROW -->
+        <div class="welcome-row">
+          <h1>Welcome to <span class="highlight">LabWindows/CVI Tools</span></h1>
+          <label class="startup-toggle" title="Open this home page automatically whenever VS Code opens">
+            <input type="checkbox" id="showAtStartup" {{SHOW_AT_STARTUP_CHECKED}} />
+            <span>Show at startup</span>
+          </label>
+        </div>
+
+        <!-- HERO PANEL WITH LOGO & VERSION -->
+        <div class="hero-panel">
+          <div class="hero-logo-wrapper">
+            <div class="hero-logo-circle" title="LabWindows/CVI Tools">
+              {{LOGO_SVG}}
+            </div>
+            <div class="hero-version-tag">
+              Tools <span class="version-pill">{{EXTENSION_VERSION}}</span>
+            </div>
+          </div>
+          <div class="hero-description">
+            <h2>Modern CVI Development in Visual Studio Code</h2>
+            <p>Manage LabWindows/CVI workspaces and projects, native builds, integrated debug and more...</p>
+          </div>
+        </div>
+
+        <!-- WORKSPACE AND PROJECT OVERVIEW -->
+        <section class="section">
+          <div class="section-heading">
+            <h2>Active Project</h2>
+          </div>
+          {{EMPTY_STATE}}
+          <div class="overview-grid">
+            <article class="card">
+              <div class="card-header">
+                <div class="tile-icon">PRJ</div>
+                <div class="title-stack">
+                  <small>Active project</small>
+                  <strong>{{PROJECT_NAME}}</strong>
+                </div>
+              </div>
+              <div class="path">{{PROJECT_PATH}}</div>
+              <span class="tag">{{MODE}}</span><span class="tag">{{TARGET_TYPE}}</span>
+              {{PROJECT_ACTIONS}}
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <div class="tile-icon">CWS</div>
+                <div class="title-stack">
+                  <small>Workspace</small>
+                  <strong>{{WORKSPACE_NAME}}</strong>
+                </div>
+                <span>{{PROJECT_COUNT_LABEL}}</span>
+              </div>
+              <div class="path">{{WORKSPACE_PATH}}</div>
+              {{WORKSPACE_ACTIONS}}
+            </article>
+          </div>
+        </section>
+
+        <!-- LIBRARIES AND REUSABLE TOOLS -->
+        <section class="section">
+          <div class="section-heading">
+            <h2>Libraries and reusable development tools</h2>
+            <span>CVI API explorer, templates and snippets</span>
+          </div>
+          <div class="tools-grid">
+            <article class="card">
+              <div class="card-header">
+                <div class="tile-icon">LIB</div>
+                <div class="title-stack">
+                  <small>CVI libraries</small>
+                  <strong>Embedded CVI function explorer</strong>
+                </div>
+              </div>
+              <p class="muted">Browse CVI APIs, search symbols and open parameterized prototype pages from the CVI Libraries view.</p>
+              <div class="actions">
+                <button data-command="labwindowsCvi.library.findFunction">Find symbol</button>
+                <button class="secondary" data-command="labwindowsCvi.library.reloadPacks">Reload pack</button>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <div class="tile-icon">TPL</div>
+                <div class="title-stack">
+                  <small>Templates and snippets</small>
+                  <strong>CVI starter files and reusable fragments</strong>
+                </div>
+              </div>
+              <p class="muted">Create .c, .h, .uir, DLL and error-management baselines, or insert snippets at the active cursor position.</p>
+              <div class="actions">
+                <button data-command="labwindowsCvi.createNewFile">Create file</button>
+                <button class="secondary" data-command="labwindowsCvi.insertSnippet">Insert snippet</button>
+                <button class="secondary" data-command="labwindowsCvi.manageFileTemplates">Manage templates</button>
+                <button class="secondary" data-command="labwindowsCvi.manageSnippets">Manage snippets</button>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- INSTALLATION SETTINGS -->
+        <section class="section">
+          <div class="section-heading">
+            <h2>LabWindows/CVI installation &amp; build engine</h2>
+            <span>Compiler, native IDE, discrete Ninja build and environment configuration</span>
+          </div>
+          <article class="card installation-card">
+            <div class="installation-top-row">
+              <div class="installation-meta">
+                <div class="card-header">
+                  <div class="tile-icon">CFG</div>
+                  <div class="title-stack">
+                    <small>Selected installation</small>
+                    <strong>{{INSTALLATION_LABEL}}</strong>
+                  </div>
+                </div>
+                <div class="path">{{INSTALLATION}}</div>
+                <div class="installation-binaries">
+                  <span class="tag">{{COMPILER}}</span>
+                  <span class="tag">{{IDE}}</span>
+                </div>
+              </div>
+              <div class="installation-actions">
+                <button data-command="labwindowsCvi.configureInstallation">Select installation</button>
+                <button class="secondary" data-command="labwindowsCvi.checkPrerequisites" title="Run Environment Doctor to verify CVI, Ninja, GDB and C/C++ extension">Check prerequisites</button>
+              </div>
+            </div>
+
+            <div class="build-engine-selector">
+              <span class="build-engine-selector-title">Build engine:</span>
+              <label class="radio-option" title="Use official NI monolithic batch build driver (Compile.exe)">
+                <input type="radio" name="buildEngineRadio" value="compileDriver" {{LEGACY_CHECKED}} />
+                <span>Compile.Exe (legacy method)</span>
+              </label>
+              <label class="radio-option" title="Use fast discrete build engine via Ninja, Clang 3.3, Resource Compiler, and Cvilink">
+                <input type="radio" name="buildEngineRadio" value="ninja" {{NINJA_CHECKED}} />
+                <span>Ninja build</span>
+              </label>
+            </div>
+
+            <details class="advanced-tools-accordion">
+              <summary>IntelliSense maintenance tools ▾</summary>
+              <div class="advanced-tools-content">
+                <span class="muted" style="margin-right: 6px;">C/C++ IntelliSense helpers:</span>
+                <button class="secondary mini-btn" data-command="labwindowsCvi.syncCppTools" title="Synchronize include paths and defines with Microsoft C/C++ extension">Sync IntelliSense</button>
+                <button class="secondary mini-btn" data-command="labwindowsCvi.diagnoseCppTools" title="Inspect C/C++ extension configuration and include paths">Diagnose</button>
+                <button class="secondary mini-btn" data-command="labwindowsCvi.repairCppToolsProvider" title="Re-register the custom CVI IntelliSense configuration provider">Repair provider</button>
+              </div>
+            </details>
+          </article>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

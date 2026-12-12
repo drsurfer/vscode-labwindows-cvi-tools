@@ -172,7 +172,7 @@ export class CviParser {
         return {
           sectionName: section.name,
           id,
-          type: unquote(section.get('File Type')) ?? 'Other',
+          type: unquote(section.get('File Type')) ?? 'Unknown',
           folder: resolvedFolder,
           folderId,
           relativePath: resolved.relativePath,

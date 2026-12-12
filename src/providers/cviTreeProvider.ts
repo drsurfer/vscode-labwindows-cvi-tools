@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { CviProject, CviProjectFile, CviWorkspaceProjectRef } from '../model/types';
 import { CviWorkspaceService } from '../services/cviWorkspaceService';
 import { CviBuildService } from '../services/cviBuildService';
+import { normalizeLogicalFolder } from '../model/cviIniUtils';
 
 export type CviTreeNode = WorkspaceNode | ProjectNode | FolderNode | FileNode | PlaceholderNode;
 
@@ -375,10 +376,6 @@ export class CviTreeProvider implements vscode.TreeDataProvider<CviTreeNode>, vs
     item.iconPath = new vscode.ThemeIcon('warning');
     return item;
   }
-}
-
-function normalizeLogicalFolder(value: string): string {
-  return value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
 function isPanel(file: CviProjectFile): boolean {

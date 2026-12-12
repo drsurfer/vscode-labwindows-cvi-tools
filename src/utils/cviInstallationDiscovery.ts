@@ -212,6 +212,7 @@ export function describeCviInstallation(root: string, source: CviInstallation['s
     clangCcExe: clangExe ?? findExecutable(normalizedRoot, ['clang.exe', 'clang-cl.exe', 'clang-cc.exe'], true),
     clangExe,
     cvilinkExe: findExecutable(normalizedRoot, ['cvilink.exe']),
+    cviprelinkExe: findExecutable(normalizedRoot, ['cviprelink.exe']),
     rcExe: envTools.rcExe,
     sdkHeaderPath: envTools.sdkHeaderPath,
     windowsSdkLibPath32: envTools.windowsSdkLibPath32,

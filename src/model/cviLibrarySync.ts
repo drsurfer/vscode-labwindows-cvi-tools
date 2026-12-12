@@ -38,9 +38,22 @@ export function synchronizeProjectLibraries(projectPath: string, isDebug: boolea
   const included: string[] = [];
   const excluded: string[] = [];
   const convertedPaths: Array<{ file: string; from: string; to: string }> = [];
+  const convertArchitecturePath = (value: string): string => {
+    let converted = value;
+    if (is64) {
+      converted = converted
+        .replace(/([/\\])msvc(?=[/\\])/gi, '$1msvc64')
+        .replace(/([/\\])x86(?=[/\\]|$)/gi, '$1x64');
+    } else {
+      converted = converted
+        .replace(/([/\\])msvc64(?=[/\\])/gi, '$1msvc')
+        .replace(/([/\\])x64(?=[/\\]|$)/gi, '$1x86');
+    }
+    return converted;
+  };
 
   for (const section of fileSections) {
-    const fileType = unquote(section.get('File Type')) ?? 'Other';
+    const fileType = unquote(section.get('File Type')) ?? 'Unknown';
     const folder = unquote(section.get('Folder')) ?? defaultFolderForType(fileType);
 
     const rawRelPath = unquote(section.get('Path Rel Path'));
@@ -59,31 +72,17 @@ export function synchronizeProjectLibraries(projectPath: string, isDebug: boolea
 
     libEntries.push({ section, fileName, baseName, isCandidateDebug, stem, inLibraryFolder });
 
-    // Path conversion for 32/64 bit (msvc vs msvc64)
-    let pathChanged = false;
+    // Convert compiler-library and Windows SDK architecture directories to match the build.
     const originalPath = rawRelPath ?? rawAbsPath ?? '';
-    if (is64) {
-      if (rawRelPath && /(?<=[/\\])msvc(?=[/\\])/i.test(rawRelPath)) {
-        const newRel = rawRelPath.replace(/(?<=[/\\])msvc(?=[/\\])/gi, 'msvc64');
-        section.set('Path Rel Path', quote(newRel));
-        pathChanged = true;
-      }
-      if (rawAbsPath && /(?<=[/\\])msvc(?=[/\\])/i.test(rawAbsPath)) {
-        const newAbs = rawAbsPath.replace(/(?<=[/\\])msvc(?=[/\\])/gi, 'msvc64');
-        setPossiblyLongValue(section, 'Path', fromCviPath(newAbs));
-        pathChanged = true;
-      }
-    } else {
-      if (rawRelPath && /(?<=[/\\])msvc64(?=[/\\])/i.test(rawRelPath)) {
-        const newRel = rawRelPath.replace(/(?<=[/\\])msvc64(?=[/\\])/gi, 'msvc');
-        section.set('Path Rel Path', quote(newRel));
-        pathChanged = true;
-      }
-      if (rawAbsPath && /(?<=[/\\])msvc64(?=[/\\])/i.test(rawAbsPath)) {
-        const newAbs = rawAbsPath.replace(/(?<=[/\\])msvc64(?=[/\\])/gi, 'msvc');
-        setPossiblyLongValue(section, 'Path', fromCviPath(newAbs));
-        pathChanged = true;
-      }
+    const newRelPath = rawRelPath ? convertArchitecturePath(rawRelPath) : undefined;
+    const newAbsPath = rawAbsPath ? convertArchitecturePath(rawAbsPath) : undefined;
+    const pathChanged = (newRelPath !== undefined && newRelPath !== rawRelPath)
+      || (newAbsPath !== undefined && newAbsPath !== rawAbsPath);
+    if (newRelPath !== undefined && newRelPath !== rawRelPath) {
+      section.set('Path Rel Path', quote(newRelPath));
+    }
+    if (newAbsPath !== undefined && newAbsPath !== rawAbsPath) {
+      setPossiblyLongValue(section, 'Path', fromCviPath(newAbsPath));
     }
 
     if (pathChanged) {

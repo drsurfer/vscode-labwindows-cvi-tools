@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Character table / converter</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}" />
+</head>
+<body>
+  <div class="shell">
+    <div class="card">
+      <h1>Character table / converter</h1>
+      <p class="muted">Convert text to decimal, hexadecimal or binary values, convert numeric values back to text, and inspect ASCII/Latin-1 reference values.</p>
+    </div>
+
+    <div class="card">
+      <div class="converter-header">
+        <h2 style="margin-bottom: 0;">Converter</h2>
+        <div class="mode-tabs" role="tablist" aria-label="Conversion direction">
+          <button type="button" class="mode-tab active" data-mode="textToValues">Text → values</button>
+          <button type="button" class="mode-tab" data-mode="valuesToText">Values → text</button>
+        </div>
+      </div>
+
+      <section id="textToValuesPanel" class="mode-panel">
+        <label for="textInput">Text</label>
+        <textarea id="textInput" spellcheck="false">{{INITIAL_TEXT}}</textarea>
+        <div class="row">
+          <div><label for="textEncoding">Encoding</label><select id="textEncoding"><option value="codepoint">Unicode code points</option><option value="utf8">UTF-8 bytes</option><option value="utf16">UTF-16 code units</option></select></div>
+          <div><label for="valueFormat">Output format</label><select id="valueFormat"><option value="decimal">Decimal</option><option value="hexadecimal">Hexadecimal</option><option value="binary">Binary</option></select></div>
+          <div><label for="separator">Separator</label><select id="separator"><option value="space">Space</option><option value="comma">Comma</option><option value="semicolon">Semicolon</option><option value="newline">New line</option></select></div>
+        </div>
+        <label for="valuesOutput">Values</label>
+        <textarea id="valuesOutput" spellcheck="false">{{INITIAL_VALUES}}</textarea>
+        <div class="btn-row"><button class="secondary" id="copyValues" type="button">Copy</button><button id="insertValues" type="button">Insert values</button></div>
+      </section>
+
+      <section id="valuesToTextPanel" class="mode-panel" hidden>
+        <label for="numericInput">Numeric values</label>
+        <textarea id="numericInput" spellcheck="false" placeholder="65 66 67 or 0x41 0x42 0x43">{{INITIAL_VALUES}}</textarea>
+        <div class="row">
+          <div><label for="numericBase">Input base</label><select id="numericBase"><option value="auto">Auto</option><option value="decimal">Decimal</option><option value="hexadecimal">Hexadecimal</option><option value="binary">Binary</option></select></div>
+          <div><label for="numericEncoding">Interpret as</label><select id="numericEncoding"><option value="codepoint">Unicode code points</option><option value="utf8">UTF-8 bytes</option><option value="utf16">UTF-16 code units</option></select></div>
+          <div><label>Preview</label><input id="decodedCount" readonly value="1 value" /></div>
+        </div>
+        <label for="decodedOutput">Text</label>
+        <textarea id="decodedOutput" spellcheck="false">{{INITIAL_TEXT}}</textarea>
+        <div class="btn-row"><button class="secondary" id="copyDecoded" type="button">Copy</button><button id="insertDecoded" type="button">Insert text</button></div>
+      </section>
+    </div>
+
+    <div class="card">
+      <h2>ASCII / Latin-1 reference</h2>
+      <div class="ascii-toolbar">
+        <div><label for="tableRange">Table</label><select id="tableRange"><option value="ascii">ASCII 0-127</option><option value="latin1">Latin-1 0-255</option></select></div>
+        <div><label for="tableFilter">Filter</label><input id="tableFilter" placeholder="A, 65, 0x41, newline..." /></div>
+        <div class="count" id="referenceCount">128 rows</div>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>Char</th><th>Name</th><th>Dec</th><th>Hex</th><th>Binary</th><th>C escape</th><th>UTF-8 bytes</th><th>UTF-16 unit</th></tr></thead><tbody id="asciiRows">{{FALLBACK_ROWS}}</tbody></table></div>
+    </div>
+  </div>
+
+  <script id="cvi-initial-state" type="application/json">{{INITIAL_STATE}}</script>
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

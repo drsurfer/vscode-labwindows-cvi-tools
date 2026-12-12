@@ -6,7 +6,8 @@ import { CviBuildOptions, CviParser } from '../model/cviParser';
 import {
   CviNativeTargetSettings,
   expandTargetVersionFields,
-  parseNumericVersionParts
+  parseNumericVersionParts,
+  resolveDllImportLibFilename
 } from '../model/cviTargetSettings';
 import { CviVersionProfile, resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { hasFullDevelopmentSystemLicense } from '../utils/cviInstallationDiscovery';
@@ -46,6 +47,18 @@ export interface ResolvedFunctionPanels {
   objectsAndLibs: string[];
   sourceFiles: string[];
   includeDirs: string[];
+}
+
+interface DllExportPlan {
+  usePrelink: boolean;
+  cviprelinkExe: string;
+  includeFileExports: boolean;
+  ignoreCompilerExports: boolean;
+  exportHeaders: Array<{ headerPath: string; hdefsPath: string }>;
+  defsPath?: string;
+  outRcPath: string;
+  prelinkOptionsPath: string;
+  sourceObjectPaths: string[];
 }
 
 export class CviNinjaGenerator {
@@ -115,10 +128,22 @@ export class CviNinjaGenerator {
     const ccNoDepPath = path.join(outputDir, 'CC_no_dep_options.txt');
     this.generateCompilerOptions(ccOptionsPath, ccNoDepPath, options, fpInfo);
 
-    // 4. Generate link_options.txt
+    // 4. Resolve DLL exports / prelink plan and generate link_options.txt
     const intermediateTarget = path.join(outputDir, path.basename(options.finalTargetPath));
+    const dllExportPlan = this.resolveDllExportPlan(
+      options,
+      targetType,
+      targetSettings,
+      intermediateTarget,
+      rcPath,
+      fpInfo
+    );
+    if (dllExportPlan?.usePrelink) {
+      this.generatePrelinkOptions(dllExportPlan, rcPath, options, targetSettings);
+    }
+
     const linkOptionsPath = path.join(outputDir, 'link_options.txt');
-    this.generateLinkOptions(linkOptionsPath, intermediateTarget, rcPath, options, fpInfo);
+    this.generateLinkOptions(linkOptionsPath, intermediateTarget, rcPath, options, fpInfo, dllExportPlan);
 
     // 5. Generate build.ninja
     const ninjaFile = path.join(outputDir, 'build.ninja');
@@ -126,7 +151,8 @@ export class CviNinjaGenerator {
       ccOptionsPath,
       ccNoDepPath,
       linkOptionsPath,
-      rcInputs
+      rcInputs,
+      dllExportPlan
     });
 
     return { ninjaFile, intermediateTarget };
@@ -840,12 +866,138 @@ export class CviNinjaGenerator {
     return dirs;
   }
 
+  private resolveSourceObjectPaths(
+    project: CviProject,
+    outputDir: string,
+    fpInfo?: ResolvedFunctionPanels
+  ): string[] {
+    const objPaths: string[] = [];
+    for (const f of project.files) {
+      if (!f.excluded && f.type === 'CSource') {
+        const objName = `${path.basename(f.absolutePath, path.extname(f.absolutePath))}.obj`;
+        objPaths.push(path.join(outputDir, objName));
+      }
+    }
+    if (fpInfo) {
+      for (const src of fpInfo.sourceFiles) {
+        const objName = `${path.basename(src, path.extname(src))}.obj`;
+        objPaths.push(path.join(outputDir, objName));
+      }
+    }
+    return objPaths;
+  }
+
+  private resolveDllExportPlan(
+    options: NinjaGenerationOptions,
+    targetType: string,
+    targetSettings: CviNativeTargetSettings | undefined,
+    intermediateTarget: string,
+    _rcPath: string,
+    fpInfo?: ResolvedFunctionPanels
+  ): DllExportPlan | undefined {
+    if (targetType !== 'Dynamic Link Library') {
+      return undefined;
+    }
+    const { project, projectRef, installation, outputDir } = options;
+    const cviprelinkExe = installation.cviprelinkExe ?? path.join(installation.root, 'bin', 'cviprelink.exe');
+    const usePrelink = Boolean(installation.cviprelinkExe) || fs.existsSync(cviprelinkExe);
+    const dllExportsMode = (targetSettings?.dllExports ?? 'Include File Symbols').trim();
+    const includeFileExports = dllExportsMode !== 'Symbols marked as export' && dllExportsMode !== 'None';
+    const ignoreCompilerExports = dllExportsMode === 'Include File Symbols';
+
+    const exportHeaders: Array<{ headerPath: string; hdefsPath: string }> = [];
+    if (usePrelink && includeFileExports) {
+      const projectDir = path.dirname(projectRef.absolutePath);
+      const seenHeaders = new Set<string>();
+      const usedHdefsNames = new Set<string>();
+      for (const rawFile of targetSettings?.exportFiles ?? []) {
+        const trimmed = rawFile.trim();
+        if (!trimmed) {
+          continue;
+        }
+        let resolvedHeader = path.isAbsolute(trimmed)
+          ? path.normalize(trimmed)
+          : path.resolve(projectDir, trimmed);
+        if (!fs.existsSync(resolvedHeader)) {
+          const targetBase = path.basename(trimmed).toLowerCase();
+          const matched = project.files.find(
+            (f) => !f.excluded && path.basename(f.absolutePath).toLowerCase() === targetBase
+          );
+          if (matched) {
+            resolvedHeader = path.normalize(matched.absolutePath);
+          }
+        }
+        const headerKey = resolvedHeader.toLowerCase();
+        if (seenHeaders.has(headerKey)) {
+          continue;
+        }
+        seenHeaders.add(headerKey);
+        const baseName = `${path.basename(resolvedHeader)}.hdefs`;
+        let hdefsName = baseName;
+        let suffix = 1;
+        while (usedHdefsNames.has(hdefsName.toLowerCase())) {
+          hdefsName = `${suffix}_${baseName}`;
+          suffix++;
+        }
+        usedHdefsNames.add(hdefsName.toLowerCase());
+        exportHeaders.push({
+          headerPath: resolvedHeader,
+          hdefsPath: path.join(outputDir, hdefsName)
+        });
+      }
+    }
+
+    const defsPath = usePrelink && exportHeaders.length > 0
+      ? path.join(outputDir, `${path.basename(intermediateTarget)}.defs`)
+      : undefined;
+
+    return {
+      usePrelink,
+      cviprelinkExe,
+      includeFileExports,
+      ignoreCompilerExports,
+      exportHeaders,
+      defsPath,
+      outRcPath: path.join(outputDir, 'resources.out.rc'),
+      prelinkOptionsPath: path.join(outputDir, 'prelink_options.txt'),
+      sourceObjectPaths: this.resolveSourceObjectPaths(project, outputDir, fpInfo)
+    };
+  }
+
+  private generatePrelinkOptions(
+    plan: DllExportPlan,
+    rcPath: string,
+    options: NinjaGenerationOptions,
+    targetSettings?: CviNativeTargetSettings
+  ): void {
+    const quoteArg = (value: string): string => (/\s/.test(value) ? `"${value}"` : value);
+    const lines: string[] = [
+      `-inrc ${quoteArg(rcPath)}`,
+      `-outrc ${quoteArg(plan.outRcPath)}`
+    ];
+    for (const entry of plan.exportHeaders) {
+      lines.push(`-inhdef ${quoteArg(entry.hdefsPath)}`);
+    }
+    if (plan.defsPath) {
+      lines.push(`-outdef ${quoteArg(plan.defsPath)}`);
+    }
+    for (const objPath of plan.sourceObjectPaths) {
+      lines.push(`-indefprot ${quoteArg(`${objPath}.cvidefprots`)}`);
+    }
+    lines.push(`-dllName ${quoteArg(path.basename(options.finalTargetPath))}`);
+    if (!options.effectiveConfig.isRelease || targetSettings?.addNiTypeInfoToDll) {
+      lines.push('-addNITypeInfo');
+    }
+    this.writeFileIfChanged(plan.prelinkOptionsPath, lines.join('\n') + '\n');
+  }
+
   private generateLinkOptions(
     linkOptionsPath: string,
     intermediateTarget: string,
     rcPath: string,
     options: NinjaGenerationOptions,
-    fpInfo?: ResolvedFunctionPanels
+    fpInfo?: ResolvedFunctionPanels,
+    dllExportPlan?: DllExportPlan
   ): void {
     const { project, projectRef, installation, effectiveConfig, outputDir } = options;
     const is64 = effectiveConfig.is64Bit;
@@ -858,17 +1010,8 @@ export class CviNinjaGenerator {
     // Static Library link options
     if (isLib) {
       const lines: string[] = ['-nologo', `-out:${intermediateTarget}`, `-arch:${is64 ? 'x64' : 'x86'}`];
-      for (const f of project.files) {
-        if (!f.excluded && f.type === 'CSource') {
-          const objName = `${path.basename(f.absolutePath, path.extname(f.absolutePath))}.obj`;
-          lines.push(`-in:${path.join(outputDir, objName)}`);
-        }
-      }
-      if (fpInfo) {
-        for (const src of fpInfo.sourceFiles) {
-          const objName = `${path.basename(src, path.extname(src))}.obj`;
-          lines.push(`-in:${path.join(outputDir, objName)}`);
-        }
+      for (const objPath of this.resolveSourceObjectPaths(project, outputDir, fpInfo)) {
+        lines.push(`-in:${objPath}`);
       }
       for (const f of project.files) {
         if (!f.excluded && f.type === 'Object') {
@@ -899,8 +1042,24 @@ export class CviNinjaGenerator {
     const isDebugging = !isRelease;
 
     if (isDll) {
-      const intermediateLib = path.join(outputDir, `${path.basename(intermediateTarget, path.extname(intermediateTarget))}.lib`);
+      if (dllExportPlan?.usePrelink && dllExportPlan.defsPath) {
+        lines.push(`-def:${dllExportPlan.defsPath}`);
+      }
+      const implibName = resolveDllImportLibFilename(intermediateTarget, targetSettings);
+      const intermediateLib = path.join(outputDir, implibName);
       lines.push(`-implib:${intermediateLib}`);
+      const ignoreExports = dllExportPlan
+        ? dllExportPlan.ignoreCompilerExports
+        : (targetSettings?.dllExports ?? 'Include File Symbols').trim() === 'Include File Symbols';
+      if (ignoreExports) {
+        lines.push('-ignoreexports');
+      }
+      if (isDebugging) {
+        lines.push('-embedSourceInfo');
+        for (const objPath of this.resolveSourceObjectPaths(project, outputDir, fpInfo)) {
+          lines.push(`-indefprot:${objPath}.cvidefprots`);
+        }
+      }
     }
 
     if (isDebugging) {
@@ -951,17 +1110,8 @@ export class CviNinjaGenerator {
     lines.push(`-stackcommit:${buildOptions.stackCommit || '4096'}`);
 
     // Input objects
-    for (const f of project.files) {
-      if (!f.excluded && f.type === 'CSource') {
-        const objName = `${path.basename(f.absolutePath, path.extname(f.absolutePath))}.obj`;
-        lines.push(`-in:${path.join(outputDir, objName)}`);
-      }
-    }
-    if (fpInfo) {
-      for (const src of fpInfo.sourceFiles) {
-        const objName = `${path.basename(src, path.extname(src))}.obj`;
-        lines.push(`-in:${path.join(outputDir, objName)}`);
-      }
+    for (const objPath of this.resolveSourceObjectPaths(project, outputDir, fpInfo)) {
+      lines.push(`-in:${objPath}`);
     }
 
     // Input library / object files defined in .prj
@@ -1049,6 +1199,7 @@ export class CviNinjaGenerator {
       ccNoDepPath: string;
       linkOptionsPath: string;
       rcInputs?: { icon?: string; manifestFile?: string; userRc?: string };
+      dllExportPlan?: DllExportPlan;
     }
   ): void {
     const { installation, effectiveConfig, project, outputDir, finalTargetPath } = options;
@@ -1081,9 +1232,13 @@ export class CviNinjaGenerator {
     const targetSettings = this.getEffectiveTargetSettings(options);
     const targetType = options.targetType || targetSettings?.targetType || project.targetType || 'Executable';
     const isLib = targetType === 'Static Library';
-    const isDll = targetType === 'Dynamic Link Library';
+    const dllExportPlan = generatedFiles?.dllExportPlan;
+    const usePrelink = Boolean(dllExportPlan?.usePrelink);
 
     const escapeNinja = (p: string): string => p.replace(/\$/g, '$$').replace(/:/g, '$:').replace(/ /g, '$ ');
+    const rcWorkingDir = generatedFiles?.rcInputs?.userRc
+      ? path.dirname(generatedFiles.rcInputs.userRc)
+      : outputDir;
     const collectExistingEscaped = (candidates: Array<string | undefined>): string[] => {
       const seen = new Set<string>();
       const out: string[] = [];
@@ -1108,7 +1263,9 @@ export class CviNinjaGenerator {
       `cvi_clang = ${clangExe}`,
       `cvi_rc = ${rcExe}`,
       `cvi_link = ${cvilinkExe}`,
+      ...(usePrelink && dllExportPlan ? [`cvi_prelink = ${dllExportPlan.cviprelinkExe}`] : []),
       `sdk_headers = ${sdkHeaders}`,
+      `rc_working_dir = ${escapeNinja(rcWorkingDir)}`,
       `arch_cpu = ${is64 ? 'x86-64' : 'i386'}`,
       `cvi_defines = ${defines}`,
       `debug_flag = ${debugFlag}`,
@@ -1123,9 +1280,27 @@ export class CviNinjaGenerator {
     ];
 
     if (!isLib) {
+      if (usePrelink && dllExportPlan) {
+        if (dllExportPlan.exportHeaders.length > 0) {
+          lines.push(
+            'rule emit_hdefs',
+            `  command = "$cvi_clang" -cc1 -nostdsysteminc -fno-builtin-include-notes -cvi-emit-exports ${compileFlagsSegment}-target-cpu $arch_cpu -std=c99 $project_includes @"CC_no_dep_options.txt" @"CC_options.txt" $cvi_defines -dependency-file $out.d -MT $out -o $out $in`,
+            '  description = HDEF $in',
+            '  depfile = $out.d',
+            '  deps = gcc',
+            ''
+          );
+        }
+        lines.push(
+          'rule prelink',
+          '  command = "$cvi_prelink" -cmd prelink_options.txt',
+          '  description = PRELINK $out',
+          ''
+        );
+      }
       lines.push(
         'rule compile_rc',
-        '  command = "$cvi_rc" /d _CVI_ /i "$sdk_headers" /fo $out $in',
+        '  command = cmd.exe /d /c "pushd "$rc_working_dir" && "$cvi_rc" /d _CVI_ /i "$sdk_headers" /fo $out $in && popd"',
         '  description = RC $in',
         ''
       );
@@ -1137,7 +1312,7 @@ export class CviNinjaGenerator {
       '  description = LINK $out',
       '',
       'rule copy_target',
-      '  command = cmd.exe /d /c copy /y /b "$in" "$out" > nul',
+      '  command = cmd.exe /d /c copy /y /b $in $out > nul',
       '  description = COPY $in -> $out',
       ''
     );
@@ -1174,9 +1349,29 @@ export class CviNinjaGenerator {
     if (isLib) {
       linkDeps = objFiles.join(' ');
     } else {
+      let effectiveRcPath = rcPath;
+      if (usePrelink && dllExportPlan) {
+        const hdefTargets: string[] = [];
+        for (const entry of dllExportPlan.exportHeaders) {
+          const hdefEsc = escapeNinja(entry.hdefsPath);
+          const headerEsc = escapeNinja(entry.headerPath);
+          hdefTargets.push(hdefEsc);
+          lines.push(`build ${hdefEsc}: emit_hdefs ${headerEsc}${ccImplicitString}`);
+        }
+        const prelinkOuts = [
+          escapeNinja(dllExportPlan.outRcPath),
+          ...(dllExportPlan.defsPath ? [escapeNinja(dllExportPlan.defsPath)] : [])
+        ];
+        const prelinkIns = [escapeNinja(rcPath), ...hdefTargets];
+        const prelinkImplicit = [...objFiles, escapeNinja(dllExportPlan.prelinkOptionsPath)];
+        lines.push(`build ${prelinkOuts.join(' ')}: prelink ${prelinkIns.join(' ')} | ${prelinkImplicit.join(' ')}`);
+        lines.push('');
+        effectiveRcPath = dllExportPlan.outRcPath;
+      }
+
       // Compile RC
       const resTarget = escapeNinja(path.join(outputDir, 'resources.res'));
-      const rcSource = escapeNinja(rcPath);
+      const rcSource = escapeNinja(effectiveRcPath);
       const rcCandidates: Array<string | undefined> = [];
       if (options.embedProjectUirs) {
         for (const f of project.files) {
@@ -1201,7 +1396,7 @@ export class CviNinjaGenerator {
       linkDeps = [...objFiles, resTarget].join(' ');
     }
 
-    // Link (also track existing .lib/.obj inputs and link_options.txt as implicit dependencies)
+    // Link (also track existing .lib/.obj inputs, link_options.txt, and generated .defs as implicit dependencies)
     const linkImplicitCandidates: Array<string | undefined> = [
       generatedFiles?.linkOptionsPath,
       ...project.files
@@ -1210,27 +1405,20 @@ export class CviNinjaGenerator {
       ...(fpInfo?.objectsAndLibs ?? [])
     ];
     const linkImplicitDeps = collectExistingEscaped(linkImplicitCandidates);
+    if (usePrelink && dllExportPlan?.defsPath) {
+      linkImplicitDeps.push(escapeNinja(dllExportPlan.defsPath));
+    }
     const linkImplicitString = linkImplicitDeps.length > 0 ? ` | ${linkImplicitDeps.join(' ')}` : '';
     const intermedTargetEsc = escapeNinja(intermediateTarget);
     lines.push(`build ${intermedTargetEsc}: link ${linkDeps}${linkImplicitString}`);
     lines.push('');
 
-    // Copy target to final destination
+    // Copy target to final destination (DLL import libraries are synced post-link so 0-export DLLs never fail Ninja)
     const finalTargetEsc = escapeNinja(finalTargetPath);
     lines.push(`build ${finalTargetEsc}: copy_target ${intermedTargetEsc}`);
     lines.push('');
 
-    let finalLibEsc: string | undefined;
-    if (isDll) {
-      const intermediateLib = path.join(outputDir, `${path.basename(intermediateTarget, path.extname(intermediateTarget))}.lib`);
-      const finalLib = path.join(path.dirname(finalTargetPath), `${path.basename(finalTargetPath, path.extname(finalTargetPath))}.lib`);
-      finalLibEsc = escapeNinja(finalLib);
-      lines.push(`build ${finalLibEsc}: copy_target ${escapeNinja(intermediateLib)}`);
-      lines.push('');
-    }
-
-    const topTarget = isDll && finalLibEsc ? `${finalTargetEsc} ${finalLibEsc}` : finalTargetEsc;
-    lines.push(`default ${topTarget}`);
+    lines.push(`default ${finalTargetEsc}`);
     lines.push('');
 
     this.writeFileIfChanged(ninjaFile, lines.join('\n'));

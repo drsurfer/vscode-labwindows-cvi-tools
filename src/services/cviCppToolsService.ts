@@ -6,6 +6,7 @@ import { resolveBuildConfigFlags } from '../model/cviBuildOptionsModel';
 import { CviInstallation, CviWorkspace } from '../model/types';
 import { CviInstallationService } from './cviInstallationService';
 import { resolveCviVersionMacro } from './cviNinjaGenerator';
+import { isPathInside } from '../utils/pathUtils';
 
 const MANAGED_CONFIGURATION_NAME = 'LabWindows/CVI (managed)';
 const CPPTOOLS_EXTENSION_ID = 'ms-vscode.cpptools';
@@ -1012,11 +1013,6 @@ function unique(values: string[]): string[] {
 
 function samePath(left: string, right: string): boolean {
   return path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
-}
-
-function isPathInside(candidate: string, parent: string): boolean {
-  const relative = path.relative(path.resolve(parent), path.resolve(candidate));
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 function isCppFile(filePath: string): boolean {

@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CVI Build Options</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>CVI Build Options</h1>
+      <span style="color:var(--vscode-descriptionForeground); font-size:12px;">Project: {{PROJECT_NAME}}</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:16px;">
+      <span id="saveStatus" class="save-status">
+        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background-color:#4ec9b0;"></span>
+        Saved
+      </span>
+      <div class="scope-selector">
+        <label for="scopeSelect"><strong>Configuration:</strong></label>
+        <select id="scopeSelect">{{SCOPE_OPTIONS}}</select>
+      </div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- CODE GENERATION -->
+    <div class="card">
+      <div class="card-title">Code Generation</div>
+      <div class="form-group">
+        <label for="callingConvention">Default calling convention (32-bit):</label>
+        <select id="callingConvention" {{CALLING_CONV_DISABLED}}>{{CALLING_CONV_OPTIONS}}</select>
+      </div>
+      <div class="form-group">
+        <label for="stackReserve">Maximum stack size (bytes):</label>
+        <input type="number" id="stackReserve" value="{{STACK_RESERVE}}" min="4096" step="4096" />
+      </div>
+      <div class="form-group">
+        <label for="stackCommit">Stack allocation size (bytes):</label>
+        <input type="number" id="stackCommit" value="{{STACK_COMMIT}}" min="512" step="512" />
+      </div>
+      <div class="form-group">
+        <label for="imageBaseAddress">Image base address:</label>
+        <input type="text" id="imageBaseAddress" value="{{IMAGE_BASE_ADDRESS}}" />
+      </div>
+      <div class="form-group">
+        <label for="optimizationLevel">Optimization level:</label>
+        <select id="optimizationLevel" {{OPTIMIZATION_DISABLED}}>{{OPTIMIZATION_OPTIONS}}</select>
+      </div>
+      <div class="form-group">
+        <label for="profiling">Profiling:</label>
+        <select id="profiling" {{PROFILING_DISABLED}}>{{PROFILING_OPTIONS}}</select>
+      </div>
+    </div>
+
+    <!-- RIGHT SECTION: TWO CARDS STACKED VERTICALLY -->
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <!-- DEBUGGING OPTIONS -->
+      <div class="card">
+        <div class="card-title">Debugging options</div>
+        <div class="form-group">
+          <label for="debuggingLevel">Debugging level:</label>
+          <select id="debuggingLevel" {{DEBUG_LEVEL_DISABLED}}>{{DEBUG_LEVEL_OPTIONS}}</select>
+        </div>
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="detectUninitializedLocals" {{DETECT_UNINIT_CHECKED}} {{DETECT_UNINIT_DISABLED}} />
+          <span>Detect uninitialized local variables at run time</span>
+        </label>
+      </div>
+
+      <!-- C LANGUAGE OPTIONS -->
+      <div class="card" style="flex:1;">
+        <div class="card-title">C language options</div>
+        <div style="font-weight:600; font-size:12px; margin-bottom:8px; color:var(--vscode-descriptionForeground);">Language Extensions</div>
+        <label class="checkbox-group">
+          <input type="checkbox" id="enableC99" {{C99_CHECKED}} />
+          <span>Build with C99 extensions</span>
+        </label>
+        <label class="checkbox-group">
+          <input type="checkbox" id="enableOpenMP" {{OPENMP_CHECKED}} />
+          <span>Enable OpenMP support</span>
+        </label>
+
+        <div style="font-weight:600; font-size:12px; margin-top:16px; margin-bottom:8px; color:var(--vscode-descriptionForeground);">Precompiled Header</div>
+        <label class="checkbox-group">
+          <input type="checkbox" id="compileWithPrecompiled" {{PRECOMPILED_CHECKED}} />
+          <span>Compile with precompiled include file</span>
+        </label>
+        <div class="form-group" style="display:flex; flex-direction:row; gap:8px; margin-bottom:0;">
+          <input type="text" id="precompiledFile" style="flex:1;" value="{{PRECOMPILED_FILE}}" placeholder="e.g. stdafx.h or my_header.h" />
+          <button id="browsePrecompiledBtn" class="btn btn-secondary" type="button">Browse...</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BUILD PROCESS -->
+    <div class="card" style="grid-column: 1 / -1;">
+      <div class="card-title">Build Process</div>
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label style="font-weight:600; margin-bottom:8px;">Build engine:</label>
+          <div style="display:flex; align-items:center; gap:24px; flex-wrap:wrap;">
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
+              <input type="radio" name="buildEngine" id="buildEngineNinja" value="ninja" {{NINJA_CHECKED}} style="margin:0;" />
+              <span><strong>Ninja</strong> (Discrete Build Engine)</span>
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
+              <input type="radio" name="buildEngine" id="buildEngineCompile" value="compileDriver" {{LEGACY_CHECKED}} style="margin:0;" />
+              <span><strong>Compile.exe</strong> (Legacy Method)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="concurrentCompiles" style="font-weight:600;">Number of concurrent compiles:</label>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <input type="number" id="concurrentCompiles" min="1" max="{{HOST_CORES}}" value="{{CURRENT_CONCURRENT}}" style="max-width:130px;" />
+            <span style="font-size:12px; color:var(--vscode-descriptionForeground);">core(s)</span>
+          </div>
+          <span style="font-size:11px; color:var(--vscode-descriptionForeground); margin-top:4px;">
+            Valid range: 1 to {{HOST_CORES}} (default: {{HOST_CORES}} logical CPU cores detected on this system). Only allows reducing concurrency below the maximum available cores. Zero (0) is excluded.
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- COMPILER DEFINES -->
+    <div class="card" style="grid-column: 1 / -1;">
+      <div class="card-title">
+        <span>Compiler Defines</span>
+        <button id="openMacrosModalBtn" class="btn btn-secondary" type="button" style="font-size:11px; padding:3px 8px;">Predefined Macros...</button>
+      </div>
+      <div class="form-group">
+        <label for="compilerDefines">Preprocessor macro definitions:</label>
+        <textarea id="compilerDefines" spellcheck="false">{{COMPILER_DEFINES}}</textarea>
+        <span style="font-size:11px; color:var(--vscode-descriptionForeground);">Example: /DWIN32_LEAN_AND_MEAN /DANTIGRAVITY /DCONTVAL=4</span>
+      </div>
+    </div>
+
+    <!-- COMPILER WARNINGS -->
+    <div class="card" style="grid-column: 1 / -1;">
+      <div class="card-title">Compiler Warnings</div>
+      <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+        <div class="form-group" style="margin-bottom:0; min-width:200px;">
+          <label for="warningLevel">Warning level:</label>
+          <select id="warningLevel">{{WARNING_LEVEL_OPTIONS}}</select>
+        </div>
+        <button id="openWarningsModalBtn" class="btn btn-secondary" type="button" style="margin-top:16px;">
+          <span>Configure Warning Flags (139 Warnings)...</span>
+        </button>
+      </div>
+
+      <div style="margin-top:14px; border-top:1px solid rgba(255,255,255,0.06); padding-top:12px; display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:8px;">
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="enableUnreferencedIdentifiers" {{UNREF_CHECKED}} />
+          <span>Unreferenced identifiers</span>
+        </label>
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="enablePointerMismatch" {{PTR_MISMATCH_CHECKED}} />
+          <span>Pointer type mismatch</span>
+        </label>
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="enableUnreachableCode" {{UNREACHABLE_CHECKED}} />
+          <span>Unreachable code</span>
+        </label>
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="enableAssignmentInConditional" {{ASSIGN_COND_CHECKED}} />
+          <span>Assignment in conditional</span>
+        </label>
+      </div>
+
+      <div class="warning-summary">
+        <div>
+          <span>Status: </span>
+          <strong id="warningSummaryText"></strong>
+        </div>
+        <label class="checkbox-group" style="margin-bottom:0;">
+          <input type="checkbox" id="showWarningFlagsInOutput" {{SHOW_FLAGS_CHECKED}} />
+          <span style="font-size:12px;">Show warning flags in Build Output window</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- COMPILER WARNINGS MODAL -->
+  <div id="warningsModal" class="modal-overlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Compiler Warnings Configuration</h2>
+        <button id="closeWarningsModalBtn" class="btn btn-secondary" type="button">✕</button>
+      </div>
+      <div class="filter-bar">
+        <input type="text" id="warningSearch" placeholder="Search by name, flag (-W...) or description..." />
+        <select id="warningFilterLevel">
+          <option value="ALL">All Levels (139)</option>
+          <option value="Common">Common Only</option>
+          <option value="Extended">Extended Only</option>
+          <option value="All">All level Only</option>
+        </select>
+        <button id="restoreWarningDefaultsBtn" class="btn btn-secondary" type="button">Restore to default</button>
+      </div>
+      <div class="modal-body">
+        <div class="warning-table-container">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:40px; text-align:center;">Enabled</th>
+                <th>Warning Name</th>
+                <th>Flag</th>
+                <th style="width:80px;">Level</th>
+                <th style="width:60px; text-align:center;">Error</th>
+              </tr>
+            </thead>
+            <tbody id="warningTableBody"></tbody>
+          </table>
+        </div>
+        <div class="warning-preview" id="warningDetailPane">
+          <h3 id="previewTitle" style="font-size:14px;">Select a warning</h3>
+          <div id="previewFlag" style="font-family:monospace; color:var(--accent);"></div>
+          <p id="previewDesc" style="font-size:12px; line-height:1.5; color:var(--vscode-descriptionForeground);"></p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span id="modalWarningCount" style="font-size:12px; color:var(--vscode-descriptionForeground);"></span>
+        <button id="doneWarningsModalBtn" class="btn" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PREDEFINED MACROS MODAL -->
+  <div id="macrosModal" class="modal-overlay">
+    <div class="modal" style="max-width:600px; height:auto; max-height:80vh;">
+      <div class="modal-header">
+        <h2>Predefined Preprocessor Macros</h2>
+        <button id="closeMacrosModalBtn" class="btn btn-secondary" type="button">✕</button>
+      </div>
+      <div style="padding:16px; overflow-y:auto; font-size:12px; line-height:1.6;">
+        <p style="margin-bottom:10px;">LabWindows/CVI and the Clang compiler automatically define the following macros based on the project configuration:</p>
+        <ul style="margin-left:20px; font-family:monospace; margin-bottom:14px;">
+          <li><strong>_CVI_</strong> : Defined as CVI version (e.g. "2000" for CVI 2020)</li>
+          <li><strong>_CVI_DEBUG_</strong> : Defined as 1 in Debug configurations</li>
+          <li><strong>_CVI_EXE_</strong> / <strong>_CVI_DLL_</strong> / <strong>_CVI_LIB_</strong> : Target type identifier</li>
+          <li><strong>_NI_mswin32_</strong> / <strong>_NI_i386_</strong> : Defined in 32-bit builds</li>
+          <li><strong>_NI_mswin64_</strong> / <strong>_NI_x64_</strong> : Defined in 64-bit builds</li>
+          <li><strong>_WIN32</strong> / <strong>WIN32</strong> : Defined for all Windows targets</li>
+          <li><strong>_CVI_C99_EXTENSIONS_</strong> : Defined as 1 when C99 is enabled</li>
+          <li><strong>_CVI_RTE_SHARED_</strong> : Defined when using shared runtime engine</li>
+          <li><strong>CVI_UTF8</strong> : Defined when project encoding is set to UTF-8</li>
+        </ul>
+      </div>
+      <div class="modal-footer" style="justify-content:flex-end;">
+        <button id="doneMacrosModalBtn" class="btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script id="cvi-initial-state" type="application/json">{{INITIAL_STATE}}</script>
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

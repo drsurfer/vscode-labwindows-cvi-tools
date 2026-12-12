@@ -68,6 +68,7 @@ export interface CviInstallation {
   clangCcExe?: string;
   clangExe?: string;
   cvilinkExe?: string;
+  cviprelinkExe?: string;
   rcExe?: string;
   sdkHeaderPath?: string;
   windowsSdkLibPath32?: string;

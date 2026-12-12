@@ -652,9 +652,10 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
 
       try {
         const html: string = panel.render(ws.projects[0]);
-        assert.strictEqual(html.includes('data-settings-page-target="dll"'), false, 'DLL tab must not appear in BuildSettingsPanel');
-        assert.strictEqual(html.includes('section-dll-options'), false, 'section-dll-options must be removed');
-        assert.strictEqual(html.includes('section-dll-typeinfo'), false, 'section-dll-typeinfo must be removed');
+        assert.strictEqual(html.includes('data-settings-page-target="dynamic-library"'), true, 'Dynamic Library tab must appear for DLL targets');
+        assert.strictEqual(html.includes('data-settings-page-target="dll"'), false, 'Legacy dll tab id must not reappear');
+        assert.strictEqual(html.includes('section-dll-options'), false, 'section-dll-options must remain removed');
+        assert.strictEqual(html.includes('section-dll-typeinfo'), false, 'section-dll-typeinfo must remain removed');
 
         panel.applyNativeTargetSettings(ws.projects[0], 'debug', {
           targetType: 'Dynamic Link Library',

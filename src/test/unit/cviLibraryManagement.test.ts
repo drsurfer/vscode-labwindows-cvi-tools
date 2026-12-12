@@ -19,7 +19,7 @@ describe('CVI Library Management & Output Normalization Tests', () => {
     const prjPath = path.join(tmpDir, 'test_libs.prj');
     const initialPrj = `[Project Header]
 Version = 2000
-Number of Files = 3
+Number of Files = 4
 Target Type = "Executable"
 
 [File 0001]
@@ -51,6 +51,16 @@ Path Rel Path = "sdk/lib/msvc/WinSpool.Lib"
 Path = "/C/Program Files (x86)/Windows Kits/8.1/Lib/winv6.3/um/x86/WinSpool.Lib"
 Exclude = False
 Folder = "Common"
+
+[File 0004]
+File Type = "Library"
+Res Id = 4
+Path Is Rel = True
+Path Rel To = "CVI"
+Path Rel Path = "sdk/lib/msvc64/WinMM.Lib"
+Path = "/C/Program Files (x86)/Windows Kits/8.1/Lib/winv6.3/um/x64/WinMM.Lib"
+Exclude = False
+Folder = "Lib"
 `;
 
     fs.writeFileSync(prjPath, initialPrj, 'utf8');
@@ -71,6 +81,11 @@ Folder = "Common"
     assert.match(contentDebug64, /msvc64\/libDev\.lib/);
     assert.match(contentDebug64, /msvc64\/libDev_debug\.lib/);
     assert.match(contentDebug64, /msvc64\/WinSpool\.Lib/);
+    assert.match(contentDebug64, /msvc64\/WinMM\.Lib/);
+    assert.match(contentDebug64, /um\/x64\/WinMM\.Lib/);
+    assert.match(contentDebug64, /Path = "\/C\/Program Files \(x86\)\/Windows Kits\/8\.1\/Lib\/winv6\.3\/um\/x64\/WinMM\.Lib"/);
+    const parsedWinMm64 = parser.parseProject(prjPath).files.find((file) => file.id === 4);
+    assert.ok(parsedWinMm64?.absolutePath.replace(/\\/g, '/').includes('/um/x64/WinMM.Lib'));
 
     // 2. Switch to Release64 (isDebug = false, is64 = true)
     const resRelease64 = parser.synchronizeProjectLibraries(prjPath, false, true);
@@ -88,7 +103,7 @@ Folder = "Common"
     // 3. Switch back to Release 32-bit (isDebug = false, is64 = false)
     const resRelease32 = parser.synchronizeProjectLibraries(prjPath, false, false);
     assert.strictEqual(resRelease32.changed, true);
-    assert.strictEqual(resRelease32.convertedPaths.length, 3); // msvc64 -> msvc
+    assert.strictEqual(resRelease32.convertedPaths.length, 4); // msvc64 -> msvc and x64 -> x86
 
     const contentRelease32 = fs.readFileSync(prjPath, 'utf8');
     assert.match(contentRelease32, /libDev\.lib"[\r\n]+Exclude = False/);
@@ -96,6 +111,11 @@ Folder = "Common"
     assert.match(contentRelease32, /msvc\/libDev\.lib/);
     assert.match(contentRelease32, /msvc\/libDev_debug\.lib/);
     assert.match(contentRelease32, /msvc\/WinSpool\.Lib/);
+    assert.match(contentRelease32, /msvc\/WinMM\.Lib/);
+    assert.match(contentRelease32, /um\/x86\/WinMM\.Lib/);
+    assert.match(contentRelease32, /Path = "\/c\/Program Files \(x86\)\/Windows Kits\/8\.1\/Lib\/winv6\.3\/um\/x86\/WinMM\.Lib"/);
+    const parsedWinMm32 = parser.parseProject(prjPath).files.find((file) => file.id === 4);
+    assert.ok(parsedWinMm32?.absolutePath.replace(/\\/g, '/').includes('/um/x86/WinMM.Lib'));
 
     // 4. Calling again with same configuration should report changed: false
     const resNoop = parser.synchronizeProjectLibraries(prjPath, false, false);

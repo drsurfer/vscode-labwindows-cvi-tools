@@ -7,7 +7,8 @@ import { CviProject, CviProjectFile, CviRecentItem, CviWorkspace, CviWorkspacePr
 import { notifyUnrecognizedCviVersionOnce, resolveCviVersionProfile } from '../model/cviVersionProfile';
 import { CviInstallationService } from './cviInstallationService';
 import { CviTemplateService } from './cviTemplateService';
-import { getConfiguredCviEncoding, readCviTextFile, writeCviTextFile } from '../utils/pathUtils';
+import { getConfiguredCviEncoding, isPathInside, readCviTextFile, writeCviTextFile } from '../utils/pathUtils';
+import { fileTypeForPath, normalizeLogicalFolder } from '../model/cviIniUtils';
 
 const LAST_WORKSPACE_KEY = 'labwindowsCvi.lastWorkspace';
 const RECENT_ITEMS_KEY = 'labwindowsCvi.recentItems';
@@ -1240,7 +1241,7 @@ export class CviWorkspaceService implements vscode.Disposable {
 
     let folder = folderOverride;
     if (folder === undefined) {
-      const inferredTypes = new Set(files.map((file) => inferType(file.fsPath)));
+      const inferredTypes = new Set(files.map((file) => fileTypeForPath(file.fsPath)));
       const suggested = inferredTypes.size === 1 ? defaultFolderForType([...inferredTypes][0]) : '';
       folder = await vscode.window.showInputBox({
         title: 'CVI logical folder',
@@ -1468,7 +1469,7 @@ export class CviWorkspaceService implements vscode.Disposable {
     }
 
     const workspaceRoot = this.workspace ? path.dirname(this.workspace.path) : undefined;
-    if (workspaceRoot && isPathInside(workspaceRoot, absolutePath)) {
+    if (workspaceRoot && isPathInside(absolutePath, workspaceRoot)) {
       await vscode.env.clipboard.writeText(relativeOrBasename(workspaceRoot, absolutePath));
       return;
     }
@@ -1623,21 +1624,6 @@ function validateLogicalFolderLeaf(value: string): string | undefined {
   return undefined;
 }
 
-function normalizeLogicalFolder(value: string): string {
-  return value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/').trim();
-}
-
-function inferType(filePath: string): string {
-  switch (path.extname(filePath).toLowerCase()) {
-    case '.c': return 'CSource';
-    case '.h': return 'Include';
-    case '.uir': return 'User Interface Resource';
-    case '.fp': return 'Function Panel';
-    case '.lib': return 'Library';
-    default: return 'Other';
-  }
-}
-
 function commonAncestor(paths: string[]): string | undefined {
   if (paths.length === 0) {
     return undefined;
@@ -1657,11 +1643,6 @@ function commonAncestor(paths: string[]): string | undefined {
   return length > 0 ? first.slice(0, length).join(path.sep) || path.parse(paths[0]).root : undefined;
 }
 
-
-function isPathInside(rootPath: string, candidatePath: string): boolean {
-  const relative = path.relative(path.resolve(rootPath), path.resolve(candidatePath));
-  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-}
 
 function relativeOrBasename(rootPath: string, filePath: string): string {
   return path.relative(path.resolve(rootPath), path.resolve(filePath)) || path.basename(filePath);

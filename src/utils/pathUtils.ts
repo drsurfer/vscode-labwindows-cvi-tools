@@ -258,3 +258,41 @@ export function ensureProjectBuildDirectory(
     // Non-fatal: never block builds if Windows attrib fails on unusual filesystems
   }
 }
+
+/**
+ * Returns `true` when `candidate` is equal to or nested inside `parent`.
+ */
+export function isPathInside(candidate: string, parent: string): boolean {
+  const relative = path.relative(path.resolve(parent), path.resolve(candidate));
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+}
+
+/**
+ * Computes the architecture-specific `msvc` / `msvc64` static-library output paths
+ * corresponding to a root `.lib` target path.
+ */
+export function resolveStaticLibraryMsvcPaths(
+  projectDir: string,
+  targetPath: string,
+  is64Bit: boolean
+): {
+  msvcSubdir: 'msvc' | 'msvc64';
+  msvcDir: string;
+  rootFileName: string;
+  canonicalName: string;
+  msvcTargetPath: string;
+  auxTargetPath: string;
+} {
+  const msvcSubdir = is64Bit ? 'msvc64' : 'msvc';
+  const msvcDir = path.join(projectDir, msvcSubdir);
+  const rootFileName = path.basename(targetPath);
+  const canonicalName = is64Bit ? rootFileName.replace(/64(_debug\.lib|\.lib)$/i, '$1') : rootFileName;
+  return {
+    msvcSubdir,
+    msvcDir,
+    rootFileName,
+    canonicalName,
+    msvcTargetPath: path.join(msvcDir, canonicalName),
+    auxTargetPath: path.join(msvcDir, rootFileName)
+  };
+}

@@ -69,20 +69,29 @@ Sign = False
     fs.writeFileSync(prjPath, prjContent, 'utf8');
 
     const commandToSave = '@ if exist msvc64\\MegaLib64_debug.lib move /Y msvc64\\MegaLib64_debug.lib msvc64\\MegaLib_debug.lib';
+    const actionsToSave = {
+      preBuildActions: ['echo pre one', 'echo pre two'],
+      customBuildActions: ['echo custom one', 'echo custom two'],
+      postBuildActions: [commandToSave, 'echo post two']
+    };
     parser.setProjectBuildActions(prjPath, 'debug64', {
-      preBuildActions: [],
-      customBuildActions: ['@nmake /F makefile'],
-      postBuildActions: [commandToSave]
+      ...actionsToSave
     });
 
     const fileContent = fs.readFileSync(prjPath, 'utf8');
     assert.ok(fileContent.includes('[Debug64 Post-build Actions]'));
     assert.ok(fileContent.includes('msvc64\\\\MegaLib64_debug.lib'));
+    assert.ok(fileContent.includes('Build Action2 = "echo pre two"'));
+    assert.ok(fileContent.includes('Build Action2 = "echo custom two"'));
+    assert.ok(fileContent.includes('Build Action2 = "echo post two"'));
 
     // Round-trip verification: read it back
     const reloaded = parser.getProjectBuildActions(prjPath, 'debug64');
-    assert.strictEqual(reloaded.postBuildActions.length, 1);
+    assert.deepStrictEqual(reloaded.preBuildActions, actionsToSave.preBuildActions);
+    assert.deepStrictEqual(reloaded.customBuildActions, actionsToSave.customBuildActions);
+    assert.strictEqual(reloaded.postBuildActions.length, 2);
     assert.strictEqual(reloaded.postBuildActions[0], commandToSave);
+    assert.strictEqual(reloaded.postBuildActions[1], 'echo post two');
   });
 
   test('handles custom build configuration scope names', () => {
@@ -142,7 +151,7 @@ Sign = False
     const stepService = new CviBuildStepService();
     const ok = await stepService.executeStep({
       stepType: 'custom',
-      actions: ['@echo Running Custom Action in %CVIPROJNAME%'],
+      actions: ['@echo Running Custom Action in %CVIPROJNAME%', '@echo Second custom action'],
       context,
       outputChannel: mockChannel,
       outputDir
@@ -163,6 +172,8 @@ Sign = False
     const customBatPath = path.join(outputDir, 'customBuild.bat');
     assert.ok(fs.existsSync(customBatPath), 'customBuild.bat must exist');
     const customContent = fs.readFileSync(customBatPath, 'utf8');
+    assert.ok(customContent.includes('@echo Running Custom Action in %CVIPROJNAME%'));
+    assert.ok(customContent.includes('@echo Second custom action'));
     assert.ok(customContent.includes('@set CVIBUILDENGINE=NINJA'), 'must set CVIBUILDENGINE=NINJA');
     assert.ok(customContent.includes('@set CVIPROJNAME=MyProj.prj'), 'must set CVIPROJNAME');
     assert.ok(customContent.includes('@set CVITARGETNAME=MyProj.exe'), 'must set CVITARGETNAME with extension');
@@ -381,6 +392,8 @@ Sign = False
       title: '',
       webview: {
         html: '',
+        cspSource: 'vscode-webview:',
+        asWebviewUri: (uri: any) => uri,
         postMessage: async (msg: any) => {
           postedMessages.push(msg);
           return true;
@@ -447,16 +460,22 @@ Sign = False
       assert.ok(fakePanel.webview.html.includes('id="iconPreview"'), 'Expected 32x32 icon preview element');
       assert.ok(fakePanel.webview.html.includes('data:image/x-icon;base64,'), 'Expected base64 icon data URI for selected icon');
       assert.ok(fakePanel.webview.html.includes('id="previewSubstitutions"'), 'Expected Preview substitutions checkbox');
-      const scriptMatch = fakePanel.webview.html.match(/<script>([\s\S]*?)<\/script>/);
-      assert.ok(scriptMatch && scriptMatch[1], 'Expected inline <script> inside Target Settings webview');
-      assert.doesNotThrow(() => new vm.Script(scriptMatch[1]), 'Target Settings webview script must compile with zero JS syntax errors');
-      assert.ok(scriptMatch[1].includes("split('+')"), 'Expected safe backslash-free + stripping in webview script');
-      assert.ok(fakePanel.webview.html.includes('@media(max-width:900px)'), 'Expected responsive top-tab breakpoint CSS');
-      assert.ok(fakePanel.webview.html.includes('.nav-group{display:contents}'), 'Expected flattened horizontal tab strip on narrow screens');
+      const buildSettingsCss = fs.readFileSync(path.resolve(__dirname, '../../../media/webviews/build-settings/styles.css'), 'utf8');
+      const buildSettingsJs = fs.readFileSync(path.resolve(__dirname, '../../../media/webviews/build-settings/client.js'), 'utf8');
+      assert.ok(fakePanel.webview.html.includes('<link rel="stylesheet" href='), 'Expected external stylesheet link in Target Settings webview');
+      assert.ok(fakePanel.webview.html.includes('id="cvi-initial-state" type="application/json"'), 'Expected JSON initial state tag');
+      assert.ok(/<script nonce="[^"]+" src="[^"]*client\.js"><\/script>/.test(fakePanel.webview.html), 'Expected external nonce-gated client.js script tag');
+      assert.doesNotThrow(() => new vm.Script(buildSettingsJs), 'Target Settings webview script must compile with zero JS syntax errors');
+      assert.ok(buildSettingsJs.includes("split('+')"), 'Expected safe backslash-free + stripping in webview script');
+      assert.ok(buildSettingsCss.includes('@media(max-width:900px)'), 'Expected responsive top-tab breakpoint CSS');
+      assert.ok(buildSettingsCss.includes('.nav-group{display:contents}'), 'Expected flattened horizontal tab strip on narrow screens');
       assert.ok(fakePanel.webview.html.includes('<label for="iconFile">Application icon file</label><div class="icon-row">'), 'Expected inline icon preview aligned cleanly beside path-control');
       assert.ok(fakePanel.webview.html.includes('value="2.3.4.5"'), 'Expected numeric file version displayed with dots');
-      assert.ok(fakePanel.webview.html.includes('(TbD: unsupported)'), 'Expected TbD unsupported notes for Help/LoadExternalModule/Signing');
-      assert.ok(fakePanel.webview.html.includes('(unsupported)'), 'Expected unsupported note for Generate map file');
+      assert.ok(fakePanel.webview.html.includes('TbD:Unsupported'), 'Expected unified TbD:Unsupported notes for Ninja-unsupported features');
+      assert.ok(fakePanel.webview.html.includes('Not supported in Ninja Build'), 'Expected tooltip explaining TbD:Unsupported applies to Ninja Build');
+      assert.ok(fakePanel.webview.html.includes('data-engine="ninja"'), 'Expected data-engine="ninja" on body by default');
+      assert.ok(buildSettingsCss.includes('body[data-engine="legacy"] .unsupported-tag{display:none!important}'), 'Expected CSS hiding TbD:Unsupported tags in Legacy Build');
+      assert.ok(!fakePanel.webview.html.includes('(unsupported)'), 'Expected legacy lowercase (unsupported) tag to be unified to TbD:Unsupported');
       assert.ok(fakePanel.webview.html.includes('class="settings-sidebar"'), 'Expected vertical left sidebar markup');
       assert.ok(fakePanel.webview.html.includes('id="saveNowButton"'), 'Expected bottom clickable Save button');
       assert.ok(fakePanel.webview.html.includes('data-settings-page-target="misc"'), 'Expected Misc tab in sidebar');
@@ -590,6 +609,8 @@ Sign = False
       title: '',
       webview: {
         html: '',
+        cspSource: 'vscode-webview:',
+        asWebviewUri: (uri: any) => uri,
         postMessage: async () => true,
         onDidReceiveMessage: (cb: (msg: any) => void) => {
           onMessageHandler = cb;
@@ -941,6 +962,229 @@ Sign = False
       panel.dispose();
     } finally {
       (vscode.window as any).createWebviewPanel = origCreateWebviewPanel;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('BuildSettingsPanel renders Static Library (Library page only + Build/Deps/Misc) and Dynamic Link Library (Dynamic Library + TbD:Unsupported + Legacy hiding)', async () => {
+    const vscode = await import('vscode');
+    const { BuildSettingsPanel } = await import('../../views/buildSettingsPanel');
+    const { CviParser } = await import('../../model/cviParser');
+    const { CviProjectSettingsService } = await import('../../services/cviProjectSettingsService');
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-lib-dll-panel-'));
+    const libPrj = path.join(tempDir, 'StaticLib.prj');
+    const dllPrj = path.join(tempDir, 'MyDll.prj');
+    const cwsPath = path.join(tempDir, 'Suite.cws');
+    fs.writeFileSync(
+      libPrj,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Static Library"',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 0',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        'Runtime Support = "Full Runtime Support"',
+        'Numeric File Version = "3,2,1,0"',
+        '[Create Executable]',
+        'Executable File_Debug = "StaticLib.lib"'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      dllPrj,
+      [
+        '[Project Header]',
+        'Version = 2000',
+        'Target Type = "Dynamic Link Library"',
+        '[Custom Build Configs]',
+        'Num Custom Build Configs = 0',
+        '[Default Build Config Debug]',
+        'Config Name = "Debug"',
+        'Is 64-Bit = False',
+        'Is Release = False',
+        'Use Dflt Import Lib Base Name = True',
+        'Where to Copy DLL = "Do not copy"',
+        '[Create Executable]',
+        'Executable File_Debug = "MyDll.dll"'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(
+      cwsPath,
+      [
+        '[Workspace Header]',
+        'Version = 2000',
+        'Number of Projects = 2',
+        'Active Project = 1',
+        'Project 0001 = "StaticLib.prj"',
+        'Project 0002 = "MyDll.prj"',
+        '[Default Build Config 0001 Debug]',
+        'Command Line Args = "--keep-me"'
+      ].join('\n'),
+      'utf8'
+    );
+
+    let onMessageHandler: ((msg: any) => Promise<void> | void) | undefined;
+    const fakePanel: any = {
+      title: '',
+      webview: {
+        html: '',
+        cspSource: 'vscode-webview:',
+        asWebviewUri: (uri: any) => uri,
+        postMessage: async () => true,
+        onDidReceiveMessage: (cb: (msg: any) => void) => {
+          onMessageHandler = cb;
+          return { dispose: () => undefined };
+        }
+      },
+      onDidDispose: () => ({ dispose: () => undefined }),
+      reveal: () => undefined,
+      dispose: () => undefined
+    };
+
+    const origCreateWebviewPanel = (vscode.window as any).createWebviewPanel;
+    const origGetConfiguration = vscode.workspace.getConfiguration;
+    let currentEngine = 'ninja';
+    (vscode.window as any).createWebviewPanel = () => fakePanel;
+    (vscode.workspace as any).getConfiguration = (section?: string) => {
+      const base = origGetConfiguration.call(vscode.workspace, section);
+      if (section === 'labwindowsCvi') {
+        return {
+          ...base,
+          get: <T>(key: string, defaultValue?: T): T => {
+            if (key === 'buildEngine') return currentEngine as unknown as T;
+            return base.get<T>(key, defaultValue as T);
+          }
+        };
+      }
+      return base;
+    };
+
+    try {
+      const parser = new CviParser();
+      const ws = parser.parseWorkspace(cwsPath);
+      const workspaceListeners: Array<() => void> = [];
+      const fakeWorkspaces: any = {
+        currentWorkspace: ws,
+        activeProjectRef: ws.projects[0],
+        getProject: (ref: any) => parser.parseProject(ref.absolutePath),
+        onDidChange: (cb: () => void) => {
+          workspaceListeners.push(cb);
+          return { dispose: () => undefined };
+        },
+        refresh: () => {}
+      };
+      const out = { appendLine: () => {} } as any;
+      const settingsSvc = new CviProjectSettingsService(fakeWorkspaces, parser, out, out);
+      const panel = new BuildSettingsPanel(fakeWorkspaces, parser, settingsSvc);
+
+      // 1. Static Library UI + non-destructive partial save
+      panel.show(ws.projects[0]);
+      const libHtml = fakePanel.webview.html;
+      assert.ok(libHtml.includes('data-settings-page-target="library"'), 'Static Library must show Library page');
+      assert.ok(libHtml.includes('Library file'), 'Static Library must show Library file label');
+      assert.ok(libHtml.includes('data-settings-page-target="build"'), 'Static Library must keep Build steps page');
+      assert.ok(libHtml.includes('data-settings-page-target="dependencies"'), 'Static Library must keep Project Dependencies page');
+      assert.ok(libHtml.includes('data-settings-page-target="misc"'), 'Static Library must keep Misc page');
+      assert.ok(!libHtml.includes('data-settings-page-target="runtime"'), 'Static Library must omit Run-time page');
+      assert.ok(!libHtml.includes('data-settings-page-target="version"'), 'Static Library must omit Version & Signing page');
+      assert.ok(!libHtml.includes('data-settings-page-target="run"'), 'Static Library must omit Run & Debug page');
+      assert.ok(/<script nonce="[^"]+" src="[^"]*client\.js"><\/script>/.test(libHtml), 'Static Library webview must link external client.js with nonce');
+      const buildSettingsClientJs = fs.readFileSync(path.resolve(__dirname, '../../../media/webviews/build-settings/client.js'), 'utf8');
+      assert.doesNotThrow(() => new vm.Script(buildSettingsClientJs), 'Static Library webview script must compile cleanly');
+
+      const newLibOut = path.join(tempDir, 'CustomStatic.lib');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'debug',
+        targetType: 'Static Library',
+        settings: { preBuildActions: [], customBuildActions: [], postBuildActions: [], dependencies: [] },
+        nativeTarget: { targetType: 'Static Library', outputPath: newLibOut }
+      });
+      const libTargetAfter = parser.getNativeTargetSettings(libPrj, 'debug');
+      assert.strictEqual(libTargetAfter.outputPath, newLibOut);
+      assert.strictEqual(libTargetAfter.runtimeSupport, 'Full Runtime Support', 'Existing Runtime Support must stay preserved');
+      assert.strictEqual(libTargetAfter.versionInfo.numericFileVersion, '3,2,1,0', 'Existing Numeric File Version must stay preserved');
+      assert.strictEqual(settingsSvc.getSettings(ws.projects[0], 'debug').run.arguments, '--keep-me', 'Existing .cws run args must stay preserved');
+
+      // 2. Dynamic Link Library UI + serialization + Legacy Build tag hiding
+      panel.show(ws.projects[1]);
+      const dllHtml = fakePanel.webview.html;
+      assert.ok(dllHtml.includes('data-settings-page-target="dynamic-library"'), 'DLL must show Dynamic Library page');
+      assert.ok(dllHtml.includes('DLL output path, Import library, DLL copy.'), 'DLL must include Dynamic Library description');
+      assert.ok(dllHtml.includes('DLL file'), 'DLL must show DLL file label');
+      assert.ok(dllHtml.includes('Use default import library'), 'DLL must show Use default import library checkbox');
+      assert.ok(dllHtml.includes('Import library'), 'DLL must show Import library field');
+      assert.ok(dllHtml.includes('placeholder="MyDll.lib"'), 'Import library placeholder must propose the DLL base name (MyDll.lib)');
+      assert.ok(!dllHtml.includes('placeholder="mylib.lib"'), 'Must never fall back to hardcoded mylib.lib placeholder');
+      assert.ok(buildSettingsClientJs.includes('if (!useDflt && !customImportLibBaseName)'), 'Unchecking Use default import library must keep proposed DLL import library name when custom value is empty');
+      assert.ok(dllHtml.includes('Where to copy DLL'), 'DLL must show Where to copy DLL dropdown');
+      assert.ok(dllHtml.includes('IVI standard root directory + VXIplug&amp;play directory'), 'DLL must include all 6 copy options');
+      assert.ok(dllHtml.includes('Custom copy DLL'), 'DLL must show Custom copy DLL field');
+      assert.ok(dllHtml.includes('Import Library Additional Paths'), 'DLL must show Import Library Additional Paths section');
+      assert.ok(dllHtml.includes('Use IVI subdirectories'), 'DLL must show Use IVI subdirectories checkbox');
+      assert.ok(dllHtml.includes('Use VXIplug&amp;play subdirectories'), 'DLL must show Use VXIplug&play subdirectories checkbox');
+      assert.ok(dllHtml.includes('data-settings-page-target="runtime"'), 'DLL must show Run-time page');
+      assert.ok(dllHtml.includes('data-settings-page-target="version"'), 'DLL must show Version & Signing page');
+      assert.ok(dllHtml.includes('data-settings-page-target="build"'), 'DLL must show Build steps page');
+      assert.ok(dllHtml.includes('data-settings-page-target="run"'), 'DLL must show Run & Debug page');
+      assert.ok(dllHtml.includes('data-engine="ninja"'), 'Expected Ninja engine attribute by default');
+      assert.ok(/<script nonce="[^"]+" src="[^"]*client\.js"><\/script>/.test(dllHtml), 'DLL webview must link external client.js with nonce');
+      assert.doesNotThrow(() => new vm.Script(buildSettingsClientJs), 'DLL webview script must compile cleanly');
+
+      const dllBefore = parser.getNativeTargetSettings(dllPrj, 'debug');
+      const dllSettingsBefore = settingsSvc.getSettings(ws.projects[1], 'debug');
+      const customCopyDir = path.join(tempDir, 'CopiedDlls');
+      await onMessageHandler?.({
+        type: 'save',
+        scope: 'debug',
+        targetType: 'Dynamic Link Library',
+        settings: dllSettingsBefore,
+        nativeTarget: {
+          ...dllBefore,
+          useDefaultImportLibBaseName: false,
+          importLibBaseName: 'C:\\IgnoredPath\\MyCustomImp',
+          whereToCopyDll: 'Custom directory',
+          customDirectoryToCopyDll: customCopyDir,
+          useIviSubdirectoriesForImportLibraries: true,
+          useVxiPnpSubdirectoriesForImportLibraries: true
+        }
+      });
+      const dllAfter = parser.getNativeTargetSettings(dllPrj, 'debug');
+      assert.strictEqual(dllAfter.useDefaultImportLibBaseName, false);
+      assert.strictEqual(dllAfter.importLibBaseName, 'MyCustomImp.lib', 'Import Lib Base Name must store filename with .lib only');
+      assert.strictEqual(dllAfter.whereToCopyDll, 'Custom directory');
+      assert.strictEqual(dllAfter.customDirectoryToCopyDll, customCopyDir);
+      assert.strictEqual(dllAfter.useIviSubdirectoriesForImportLibraries, true);
+      assert.strictEqual(dllAfter.useVxiPnpSubdirectoriesForImportLibraries, true);
+
+      // Verify Legacy Build sets data-engine="legacy"
+      currentEngine = 'compileDriver';
+      panel.update();
+      assert.ok(fakePanel.webview.html.includes('data-engine="legacy"'), 'Expected data-engine="legacy" when Legacy Build is active');
+
+      // 3. Verify live re-render when Target Type changes while panel is already open (onDidChange & show sameRef)
+      parser.setTargetType(dllPrj, 'Static Library');
+      for (const cb of workspaceListeners) cb();
+      assert.ok(fakePanel.webview.html.includes('data-settings-page-target="library"'), 'Live onDidChange must switch DLL panel to Static Library page');
+      assert.ok(!fakePanel.webview.html.includes('data-settings-page-target="runtime"'), 'Live onDidChange must remove Run-time page for Static Library');
+      assert.ok(!fakePanel.webview.html.includes('data-settings-page-target="version"'), 'Live onDidChange must remove Version & Signing page for Static Library');
+      assert.ok(!fakePanel.webview.html.includes('data-settings-page-target="run"'), 'Live onDidChange must remove Run & Debug page for Static Library');
+
+      parser.setTargetType(dllPrj, 'Dynamic Link Library');
+      panel.show(ws.projects[1]);
+      assert.ok(fakePanel.webview.html.includes('data-settings-page-target="dynamic-library"'), 'show(sameRef) must re-render when Target Type changed to DLL');
+      assert.ok(fakePanel.webview.html.includes('id="whereToCopyDll"'), 'Re-rendered DLL panel must include Where to copy DLL');
+
+      panel.dispose();
+    } finally {
+      (vscode.window as any).createWebviewPanel = origCreateWebviewPanel;
+      (vscode.workspace as any).getConfiguration = origGetConfiguration;
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });

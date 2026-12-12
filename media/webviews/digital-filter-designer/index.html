@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CSP_SOURCE}} 'unsafe-inline'; script-src 'nonce-{{NONCE}}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Digital filter designer</title>
+  <link rel="stylesheet" href="{{STYLE_URI}}" />
+</head>
+<body>
+  <h1>Digital filter designer</h1>
+  <div class="card">
+    <div class="tabs">
+      <button class="tab active" type="button" data-mode="design">Design / coefficients</button>
+      <button class="tab" type="button" data-mode="response">Bode / phase</button>
+      <button class="tab" type="button" data-mode="stability">Unit circle / stability</button>
+      <button class="tab" type="button" data-mode="structures">Canonical forms</button>
+      <button class="tab" type="button" data-mode="families">Filter families</button>
+      <button class="tab" type="button" data-mode="ztransform">Z transform</button>
+    </div>
+
+    <section id="panelDesign">
+      <h2>Design / coefficients</h2>
+      <div class="grid">
+        <div>
+          <label for="designKind">Design method <span class="help" title="IIR biquad creates a second-order recursive section. FIR windowed-sinc creates a finite impulse response. Manual lets you paste b/a coefficients directly.">?</span></label>
+          <select id="designKind">
+            <option value="biquad">IIR biquad, RBJ cookbook</option>
+            <option value="fir">FIR windowed sinc</option>
+            <option value="manual">Manual coefficients</option>
+          </select>
+        </div>
+        <div>
+          <label for="filterType">Filter type <span class="help" title="Low/high-pass select frequency bands. Band-pass/notch use a center frequency and Q. Peaking and shelves use the gain field.">?</span></label>
+          <select id="filterType">
+            <option value="lowpass">Low-pass</option>
+            <option value="highpass">High-pass</option>
+            <option value="bandpass">Band-pass</option>
+            <option value="notch">Notch / band-stop</option>
+            <option value="allpass">All-pass</option>
+            <option value="peaking">Peaking EQ</option>
+            <option value="lowshelf">Low shelf</option>
+            <option value="highshelf">High shelf</option>
+          </select>
+        </div>
+        <div>
+          <label for="sampleRate">Sample rate, Hz <span class="help" title="Sampling frequency Fs. Cutoff frequencies must stay below Fs/2, the Nyquist frequency.">?</span></label>
+          <input id="sampleRate" value="48000" spellcheck="false" />
+        </div>
+        <div>
+          <label for="f0">Cutoff / center frequency, Hz <span class="help" title="For low/high-pass this is the cutoff. For band-pass, notch and EQ this is the center frequency.">?</span></label>
+          <input id="f0" value="1000" spellcheck="false" />
+        </div>
+        <div>
+          <label for="f1">Band edge 2, Hz, FIR band filters <span class="help" title="Second band edge used by FIR band-pass and notch designs. The tool sorts f0/f1 if needed.">?</span></label>
+          <input id="f1" value="3000" spellcheck="false" />
+        </div>
+        <div>
+          <label for="qValue">Q factor <span class="help" title="Controls resonance or bandwidth. Q≈0.707 is the classic 2nd-order Butterworth value.">?</span></label>
+          <input id="qValue" value="0.7071" spellcheck="false" />
+        </div>
+        <div>
+          <label for="gainDb">Gain, dB, EQ/shelf <span class="help" title="Used by peaking EQ and shelf filters. Positive boosts, negative attenuates.">?</span></label>
+          <input id="gainDb" value="0" spellcheck="false" />
+        </div>
+        <div>
+          <label for="firTaps">FIR taps <span class="help" title="Number of FIR coefficients. More taps sharpen the transition but increase delay and CPU cost. Odd count is forced.">?</span></label>
+          <input id="firTaps" value="51" spellcheck="false" />
+        </div>
+        <div>
+          <label for="firWindow">FIR window <span class="help" title="Window function controls stopband attenuation and transition width. Hamming is a good default.">?</span></label>
+          <select id="firWindow">
+            <option value="hamming">Hamming</option>
+            <option value="hann">Hann</option>
+            <option value="blackman">Blackman</option>
+            <option value="rectangular">Rectangular</option>
+          </select>
+        </div>
+      </div>
+      <div class="split">
+        <div>
+          <label for="bCoeffs">Numerator b coefficients <span class="help" title="Feed-forward coefficients b0, b1, ... used in H(z). For FIR, these are the taps.">?</span></label>
+          <textarea id="bCoeffs" spellcheck="false"></textarea>
+        </div>
+        <div>
+          <label for="aCoeffs">Denominator a coefficients, a0 first <span class="help" title="Recursive coefficients a0, a1, ... . The tool normalizes a0 to 1. Poles are derived from a.">?</span></label>
+          <textarea id="aCoeffs" spellcheck="false">1</textarea>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="applyDesign" type="button">Generate coefficients</button>
+        <button id="normalizeCoeffs" class="secondary" type="button">Normalize a0</button>
+        <button id="copyCoeffs" class="secondary" type="button">Copy coefficients</button>
+        <button id="insertCoeffs" type="button">Insert coefficients</button>
+      </div>
+      <div id="designSummary" class="result"></div>
+    </section>
+
+    <section id="panelResponse" hidden>
+      <h2>Bode magnitude and phase</h2>
+      <div class="three">
+        <div>
+          <label for="responsePoints">Frequency points <span class="help" title="Number of samples used to evaluate H(e^jw). More points give a smoother curve.">?</span></label>
+          <select id="responsePoints"><option>128</option><option selected>256</option><option>512</option><option>1024</option></select>
+        </div>
+        <div>
+          <label for="dbFloor">dB floor <span class="help" title="Lowest magnitude displayed on the Bode plot. Values below this are clamped so deep stopbands remain readable.">?</span></label>
+          <input id="dbFloor" value="-80" spellcheck="false" />
+        </div>
+        <div>
+          <label for="phaseMode">Phase <span class="help" title="Wrapped phase stays in ±180°. Unwrapped phase removes 360° jumps to show continuous phase slope.">?</span></label>
+          <select id="phaseMode"><option value="wrapped">Wrapped</option><option value="unwrapped" selected>Unwrapped</option></select>
+        </div>
+        <div>
+          <label for="responseXAxis">Frequency axis <span class="help" title="Linear shows the full 0 → Fs/2 interval. Logarithmic expands low frequencies, which makes low cutoff filters much easier to read.">?</span></label>
+          <select id="responseXAxis"><option value="linear">Linear, 0 → Nyquist</option><option value="log" selected>Logarithmic, low frequencies expanded</option></select>
+        </div>
+      </div>
+      <div class="split">
+        <div class="svg-box"><div class="small">Magnitude, dB</div><div id="magPlot"></div></div>
+        <div class="svg-box"><div class="small">Phase, degrees</div><div id="phasePlot"></div></div>
+      </div>
+      <div id="responseSummary" class="result"></div>
+      <div id="responseTrace" class="help-line">The response is evaluated from the current b/a coefficient textareas. Design changes regenerate b/a first; manual coefficient edits are used directly.</div>
+    </section>
+
+    <section id="panelStability" hidden>
+      <h2>Unit circle / stability</h2>
+      <div class="help-line">This tab uses the same normalized b/a coefficients as the design and Bode tabs. For a causal IIR filter, stability is decided by the poles from the denominator a(z), not by the zeros from the numerator b(z).</div>
+      <div class="split">
+        <div class="svg-box"><div id="poleZeroPlot"></div></div>
+        <div>
+          <div id="stabilitySummary" class="result"></div>
+          <h3>Second-order Jury stability triangle</h3>
+          <div class="svg-box"><div id="juryTrianglePlot"></div></div>
+          <div id="jurySummary" class="result"></div>
+          <h3>Poles / zeros</h3>
+          <div class="table-wrap"><table><thead><tr><th>Type</th><th>Index</th><th>Real</th><th>Imag</th><th>|z|</th></tr></thead><tbody id="rootRows"></tbody></table></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panelStructures" hidden>
+      <h2>Canonical forms</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Difference equation</h3>
+          <div id="differenceEquation" class="result"></div>
+        </div>
+        <div class="card">
+          <h3>Transfer function H(z)</h3>
+          <div id="transferFunction" class="result"></div>
+        </div>
+      </div>
+      <h3>C implementation skeleton</h3>
+      <textarea id="cImplementation" spellcheck="false" style="min-height:260px"></textarea>
+      <div class="btn-row"><button id="copyImplementation" class="secondary" type="button">Copy implementation</button><button id="insertImplementation" type="button">Insert implementation</button></div>
+      <div class="hint">The generated C uses a direct-form II transposed state layout for IIR filters, and a delay-line convolution for FIR filters. It is intentionally explicit so that coefficient signs and normalization remain visible.</div>
+    </section>
+
+    <section id="panelFamilies" hidden>
+      <h2>Filter family comparison</h2>
+      <div class="split">
+        <div class="svg-box"><div id="familyPlot"></div></div>
+        <div>
+          <h3>FIR vs IIR</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Type</th><th>Principle</th><th>Strengths</th><th>Limits / warnings</th></tr></thead>
+            <tbody>
+              <tr><td><strong>FIR</strong><br/><span class="small">Finite Impulse Response</span></td><td>No feedback: a(z)=1. Output depends only on the current and past input samples.</td><td>Always BIBO stable with finite coefficients. Can be exactly linear phase. Simple to reason about.</td><td>Often needs many taps for a sharp transition. Adds group delay of about (N-1)/2 samples for a symmetric FIR.</td></tr>
+              <tr><td><strong>IIR</strong><br/><span class="small">Infinite Impulse Response</span></td><td>Recursive feedback: denominator a(z) contains delayed outputs. Output depends on input history and output history.</td><td>Very selective filters with few coefficients. Biquads are compact and efficient for embedded C.</td><td>Can be unstable if poles leave the unit circle. Phase is usually nonlinear. Coefficient quantization matters.</td></tr>
+            </tbody>
+          </table></div>
+          <h3>Main analog/digital design families</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Family</th><th>Strength</th><th>Trade-off</th><th>Typical use</th></tr></thead>
+            <tbody>
+              <tr><td>Butterworth</td><td>Maximally flat magnitude in passband.</td><td>Moderate transition; phase not linear.</td><td>General low/high-pass filtering when ripple is unwanted.</td></tr>
+              <tr><td>Chebyshev I</td><td>Sharper transition than Butterworth for the same order.</td><td>Ripple in the passband.</td><td>When selectivity matters and passband ripple is acceptable.</td></tr>
+              <tr><td>Chebyshev II</td><td>Flat passband with sharper transition than Butterworth.</td><td>Ripple in the stopband.</td><td>When passband flatness is important but stopband ripple is acceptable.</td></tr>
+              <tr><td>Bessel</td><td>Best transient behavior / smoother group delay.</td><td>Slow transition.</td><td>Waveform preservation and measurement chains.</td></tr>
+              <tr><td>Elliptic / Cauer</td><td>Sharpest transition for a given order.</td><td>Ripple in passband and stopband; more sensitive.</td><td>Tight specs with accepted ripple and careful implementation.</td></tr>
+              <tr><td>FIR linear phase</td><td>Can be exactly linear phase and stable by construction.</td><td>Often needs many taps and adds delay.</td><td>Audio, data acquisition, offline DSP, predictable delay.</td></tr>
+            </tbody>
+          </table></div>
+          <div class="hint warning">The plotted curves in this comparison tab are qualitative guide curves. Use Design / coefficients and Bode / phase for the actual filter currently designed.</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panelZtransform" hidden>
+      <h2>Z transform reference</h2>
+      <div class="split">
+        <div>
+          <h3>Current filter</h3>
+          <div id="zCurrent" class="result"></div>
+          <h3>Useful rules</h3>
+          <div class="result">Linearity: a x[n] + b y[n] → a X(z) + b Y(z)
+Delay: x[n-k] → z^-k X(z)
+Difference equation: y[n] + a1 y[n-1] + … = b0 x[n] + b1 x[n-1] + …
+Stability, causal IIR: every pole must be strictly inside the unit circle.</div>
+        </div>
+        <div>
+          <h3>Common pairs</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Sequence</th><th>Z transform</th><th>ROC / note</th></tr></thead>
+            <tbody>
+              <tr><td>δ[n]</td><td>1</td><td>All z</td></tr>
+              <tr><td>δ[n-k]</td><td>z^-k</td><td>Delay by k samples</td></tr>
+              <tr><td>u[n]</td><td>1 / (1 - z^-1)</td><td>|z| &gt; 1</td></tr>
+              <tr><td>a^n u[n]</td><td>1 / (1 - a z^-1)</td><td>|z| &gt; |a|</td></tr>
+              <tr><td>n a^n u[n]</td><td>a z^-1 / (1 - a z^-1)^2</td><td>Repeated pole</td></tr>
+              <tr><td>cos(ω0 n)u[n]</td><td>(1 - cosω0 z^-1) / (1 - 2cosω0 z^-1 + z^-2)</td><td>Complex-conjugate poles</td></tr>
+              <tr><td>sin(ω0 n)u[n]</td><td>sinω0 z^-1 / (1 - 2cosω0 z^-1 + z^-2)</td><td>Complex-conjugate poles</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script id="cvi-initial-state" type="application/json">{{INITIAL_STATE}}</script>
+  <script nonce="{{NONCE}}" src="{{SCRIPT_URI}}"></script>
+</body>
+</html>

@@ -1,6 +1,4 @@
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+import { escapeRegExp } from '../utils/textUtils';
 
 export class IniSection {
   constructor(public name: string, public lines: string[] = []) {}
