@@ -2,6 +2,15 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.90] - 2026-12-14
+
+### Fixed & Improved
+- **Reliable GDB Interception for CVI Runtime & Static Library Errors (`data/scripts/cvi_gdb_hooks.py`, `src/services/cviDebugLauncherService.ts`, `src/services/cviResourceTrackerService.ts`)**:
+  - Removed the broken nested `silent` / `tb *ReportUPError+247` / `return` / `continue` command block that emitted incomplete GDB MI2 `*stopped` records dropped by `cppdbg` (`OpenDebugAD7`), which previously left VS Code stuck in the Running state without a Call Stack or source line highlight.
+  - Added `cvi_install_runtime_traps` in `cvi_gdb_hooks.py` to dynamically inspect loaded CVI runtime DLLs (`cvirte.dll` and `instrsup.dll`, both 64-bit and 32-bit) at runtime and hook both the central runtime-error dispatcher and `ReportRuntimeError` (plus `_UPLibBreakpoint` / `CVIAssert`), intercepting internal library/static-library validation checks such as `Fmt` / `_UPLibChkString` (`"Attempt to read beyond end of string."` / `"Uninitialized string."`) cleanly in GDB before NI's modal `DialogBoxIndirectParamW` popup appears.
+  - Fixed severity classification (`severity == 3` -> `FATAL`, `1`/`2` -> `CHECK`), emitted atomic `[CVI_RUNTIME_ERROR]` records, buffered split DAP `output` events in `CviResourceTrackerService` so alerts always show full error details, supported out-of-order `stopped` / `output` line highlighting across deeper user frames (`levels: 25`), and handled raw hardware exceptions (e.g., `SIGSEGV`) when User Protection is disabled.
+  - Fixed `isInterruptSignalDescription` in `CviDebugSessionStateService` and `CviThreadTrackerService` (`\b0x0+\b` instead of substring `0x0`) so 64-bit addresses such as `0x00007ff8...` in breakpoint notifications are never misclassified as transient `Signal 0` interrupts.
+
 ## [0.0.89] - 2026-12-12
 
 ### Refactored & Improved

@@ -211,8 +211,238 @@ class _CviInstallExitTrapCmd(gdb.Command):
             except Exception:
                 pass
 
+class _CviRuntimeErrorBp(gdb.Breakpoint):
+    """Stops cleanly in GDB before NI runtime error dialogs appear and emits structured error context."""
+    def __init__(self, spec, kind, central_range=None):
+        super().__init__(spec, internal=False)
+        self.kind = kind  # 'central' | 'report_rte' | 'report_up' | 'lib' | 'breakpoint' | 'assert'
+        self.central_range = central_range
+
+    def _read_args(self, frame, arch):
+        inferior = gdb.selected_inferior()
+        if '64' in arch:
+            try:
+                sev = int(frame.read_register('rcx')) & 0xffffffff
+                ptr = int(frame.read_register('rdx'))
+            except Exception:
+                sev = int(gdb.parse_and_eval('(unsigned int)$rcx'))
+                ptr = int(gdb.parse_and_eval('(unsigned long long)$rdx'))
+        else:
+            try:
+                esp = int(frame.read_register('esp'))
+            except Exception:
+                esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
+            sev, ptr = struct.unpack('<II', inferior.read_memory(esp + 4, 8))
+        return sev, ptr
+
+    def _read_c_string(self, ptr):
+        if not ptr:
+            return ''
+        inferior = gdb.selected_inferior()
+        try:
+            mem = bytes(inferior.read_memory(ptr, 512))
+            null_idx = mem.find(b'\0')
+            if null_idx != -1:
+                mem = mem[:null_idx]
+            try:
+                raw = mem.decode('utf-8')
+            except UnicodeDecodeError:
+                raw = mem.decode('latin1', errors='replace')
+            return ' '.join(raw.replace('\r', '\n').split())
+        except Exception:
+            return ''
+
+    def stop(self):
+        try:
+            frame = gdb.newest_frame()
+            arch = frame.architecture().name()
+
+            if self.kind == 'report_rte' and self.central_range is not None:
+                try:
+                    older = frame.older()
+                    if older is not None:
+                        caller_pc = int(older.pc())
+                        if self.central_range[0] <= caller_pc <= self.central_range[1]:
+                            return False
+                except Exception:
+                    pass
+
+            if self.kind in ('central', 'report_rte'):
+                sev, ptr = self._read_args(frame, arch)
+                if self.kind == 'central' and sev == 0:
+                    return False
+                msg = self._read_c_string(ptr)
+                is_fatal = (sev == 3)
+                sev_tag = 'FATAL' if is_fatal else 'CHECK'
+                header = (
+                    ' [LABWINDOWS/CVI FATAL RUN-TIME ERROR]\n A FATAL run-time memory error occurred!'
+                    if is_fatal
+                    else ' [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\n Execution paused because a LabWindows/CVI Run-Time Check failed!'
+                )
+                msg_line = f'\n CVI Error: {msg}\n' if msg else ''
+                tag_line = f'[CVI_RUNTIME_ERROR] severity={sev_tag} msg={msg}\n'
+                banner = (
+                    f'\n{tag_line}'
+                    f'================================================================================\n'
+                    f'{header}\n'
+                    f'{msg_line}\n'
+                    f' Offending line is highlighted in the VS Code editor.\n'
+                    f' Check Call Stack and Variables in VS Code to inspect the state.\n'
+                    f'================================================================================\n\n'
+                )
+                gdb.write(banner, gdb.STDOUT)
+                return True
+
+            if self.kind == 'report_up':
+                tag_line = '[CVI_RUNTIME_ERROR] severity=CHECK msg=\n'
+                banner = (
+                    f'\n{tag_line}'
+                    f'================================================================================\n'
+                    f' [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\n'
+                    f' Execution paused because a LabWindows/CVI Run-Time Check failed!\n'
+                    f' Check Call Stack and Variables in VS Code to inspect the offending line.\n'
+                    f'================================================================================\n\n'
+                )
+                gdb.write(banner, gdb.STDOUT)
+                return True
+
+            if self.kind == 'lib':
+                banner = (
+                    '\n[CVI_RUNTIME_ERROR] severity=LIB msg=A LabWindows/CVI library function reported a run-time error.\n'
+                    '================================================================================\n'
+                    ' [LABWINDOWS/CVI LIBRARY ERROR]\n'
+                    ' Execution paused: A LabWindows/CVI library function reported a run-time error.\n'
+                    ' Check Call Stack in VS Code to identify the library call.\n'
+                    '================================================================================\n\n'
+                )
+                gdb.write(banner, gdb.STDOUT)
+                return True
+
+            if self.kind == 'breakpoint':
+                banner = (
+                    '\n================================================================================\n'
+                    ' [LABWINDOWS/CVI BREAKPOINT]\n'
+                    ' Execution paused: Breakpoint() triggered from LabWindows/CVI code.\n'
+                    '================================================================================\n\n'
+                )
+                gdb.write(banner, gdb.STDOUT)
+                return True
+
+            if self.kind == 'assert':
+                banner = (
+                    '\n[CVI_RUNTIME_ERROR] severity=ASSERT msg=CVIAssert() failed.\n'
+                    '================================================================================\n'
+                    ' [LABWINDOWS/CVI ASSERTION FAILURE]\n'
+                    ' Execution paused: A LabWindows/CVI assertion (CVIAssert) failed.\n'
+                    ' Check the offending condition and Call Stack in VS Code.\n'
+                    '================================================================================\n\n'
+                )
+                gdb.write(banner, gdb.STDOUT)
+                return True
+        except Exception:
+            pass
+        return True
+
+_cvi_hooked_report_up_addrs = set()
+_cvi_runtime_fallback_installed = False
+_cvi_runtime_simple_installed = False
+_cvi_new_objfile_connected = False
+
+def _disassemble_last_direct_call_before_ret(arch, start_addr, max_bytes):
+    insns = arch.disassemble(start_addr, start_addr + max_bytes)
+    last_call = None
+    end_addr = start_addr
+    for ins in insns:
+        end_addr = ins['addr']
+        asm = ins['asm'].strip()
+        if asm.startswith('ret'):
+            return last_call, end_addr
+        m = re.match(r'^call[ql]?\s+(0x[0-9a-fA-F]+)\b', asm)
+        if m:
+            last_call = int(m.group(1), 16)
+    return None, end_addr
+
+def _install_dynamic_traps_for_loaded_runtimes():
+    global _cvi_runtime_fallback_installed
+    try:
+        out = gdb.execute('info functions ^ReportUPError$', to_string=True) or ''
+    except Exception:
+        return False
+
+    addrs = []
+    for m in re.finditer(r'(0x[0-9a-fA-F]+)\s+(?:[A-Za-z0-9_]+!)?ReportUPError\b', out):
+        addrs.append(int(m.group(1), 16))
+
+    if not addrs:
+        return False
+
+    try:
+        arch = gdb.selected_inferior().architecture()
+    except Exception:
+        return False
+
+    any_installed = False
+    for report_up_addr in addrs:
+        if report_up_addr in _cvi_hooked_report_up_addrs:
+            any_installed = True
+            continue
+        _cvi_hooked_report_up_addrs.add(report_up_addr)
+        try:
+            central_addr, _ = _disassemble_last_direct_call_before_ret(arch, report_up_addr, 340)
+            if central_addr:
+                report_rte_addr, central_end = _disassemble_last_direct_call_before_ret(arch, central_addr, 1600)
+                _CviRuntimeErrorBp(f'*{hex(central_addr)}', 'central')
+                if report_rte_addr and report_rte_addr != central_addr:
+                    _CviRuntimeErrorBp(f'*{hex(report_rte_addr)}', 'report_rte', central_range=(central_addr, central_end))
+                any_installed = True
+                continue
+        except Exception:
+            pass
+
+        if not _cvi_runtime_fallback_installed:
+            _cvi_runtime_fallback_installed = True
+            for sym, kind in [('ReportUPError', 'report_up'), ('_UPLibReportError', 'lib')]:
+                try:
+                    _CviRuntimeErrorBp(sym, kind)
+                except Exception:
+                    pass
+            any_installed = True
+    return any_installed
+
+def _on_cvi_new_objfile(event):
+    try:
+        obj = getattr(event, 'new_objfile', None)
+        fname = (getattr(obj, 'filename', '') or '').lower()
+        if any(name in fname for name in ('cvirte', 'instrsup', 'cvi_lvrt')):
+            _install_dynamic_traps_for_loaded_runtimes()
+    except Exception:
+        pass
+
+class _CviInstallRuntimeTrapsCmd(gdb.Command):
+    """Install architecture-agnostic runtime and library error traps on CVI runtime DLLs."""
+    def __init__(self):
+        super().__init__('cvi_install_runtime_traps', gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        global _cvi_runtime_simple_installed, _cvi_new_objfile_connected
+        _install_dynamic_traps_for_loaded_runtimes()
+        if not _cvi_new_objfile_connected:
+            try:
+                gdb.events.new_objfile.connect(_on_cvi_new_objfile)
+                _cvi_new_objfile_connected = True
+            except Exception:
+                pass
+        if not _cvi_runtime_simple_installed:
+            _cvi_runtime_simple_installed = True
+            for sym, kind in [('_UPLibBreakpoint', 'breakpoint'), ('CVIAssert', 'assert')]:
+                try:
+                    _CviRuntimeErrorBp(sym, kind)
+                except Exception:
+                    pass
+
 try:
     _CviDumpResourcesCmd()
     _CviInstallExitTrapCmd()
+    _CviInstallRuntimeTrapsCmd()
 except Exception:
     pass

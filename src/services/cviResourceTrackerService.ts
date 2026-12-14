@@ -6,6 +6,27 @@ import { CviResourceItem, CviResourceSnapshot, formatBytes, parseResourceDump } 
 import { isCviDebugSession, isSuppressedStoppedEvent } from './cviDebugSessionState';
 import { formatWindowsLocalDateTime } from '../utils/win32Utils';
 
+export type CviRuntimeErrorSeverity = 'FATAL' | 'CHECK' | 'LIB' | 'ASSERT';
+
+export interface ParsedCviRuntimeError {
+  severity: CviRuntimeErrorSeverity;
+  message: string;
+}
+
+/**
+ * Parses an atomic structured runtime error line emitted by `cvi_gdb_hooks.py`.
+ */
+export function parseCviRuntimeErrorTagLine(line: string): ParsedCviRuntimeError | undefined {
+  const match = line.match(/\[CVI_RUNTIME_ERROR\]\s*severity=(FATAL|CHECK|LIB|ASSERT)\s+msg=(.*)$/);
+  if (!match) {
+    return undefined;
+  }
+  return {
+    severity: match[1] as CviRuntimeErrorSeverity,
+    message: match[2].trim()
+  };
+}
+
 export class CviResourceTrackerService implements vscode.Disposable {
   private readonly _onDidChangeData = new vscode.EventEmitter<void>();
   public readonly onDidChangeData: vscode.Event<void> = this._onDidChangeData.event;
@@ -29,6 +50,11 @@ export class CviResourceTrackerService implements vscode.Disposable {
   private hasPendingRuntimeError = false;
   private isPendingErrorFatal = false;
   private pendingErrorMessage = '';
+  private outputLineBuffer = '';
+  private stoppedThreadId?: number;
+  private hasHighlightedCurrentStop = false;
+  private hasNotifiedCurrentRuntimeError = false;
+  private pendingLegacySeverity?: CviRuntimeErrorSeverity;
 
   private readonly trace: vscode.OutputChannel;
 
@@ -73,6 +99,8 @@ export class CviResourceTrackerService implements vscode.Disposable {
         this.liveDumpFilePath = session.configuration?.cviLiveDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_live.txt');
         this.exitDumpFilePath = session.configuration?.cviExitDumpPath ?? path.join(os.tmpdir(), 'cvi_res_dump_exit.txt');
         this.clearDumpFiles();
+        this.resetRuntimeErrorStopState();
+        this.outputLineBuffer = '';
         this.sessionExitedNaturally = false;
         this.sessionAbortedByUser = false;
 
@@ -130,7 +158,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 message.command === 'terminate'
               )) {
                 this.cancelDebouncedRefresh();
-                this.hasPendingRuntimeError = false;
+                this.resetRuntimeErrorStopState();
                 this.clearRuntimeErrorDecoration();
                 this.clearLiveDump();
                 if ((message.command === 'disconnect' || message.command === 'terminate') && !this.sessionExitedNaturally) {
@@ -150,7 +178,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
                 message.command === 'stepIn' ||
                 message.command === 'stepOut'
               )) {
-                this.hasPendingRuntimeError = false;
+                this.resetRuntimeErrorStopState();
                 this.clearRuntimeErrorDecoration();
                 this.clearLiveDump();
               }
@@ -170,44 +198,20 @@ export class CviResourceTrackerService implements vscode.Disposable {
                   return;
                 }
 
-                const errorMatch = outText.match(/CVI Error:\s*([^\r\n]+)/);
-                if (errorMatch) {
-                  this.pendingErrorMessage = errorMatch[1].trim();
-                }
-
-                if (outText.includes('[LABWINDOWS/CVI FATAL RUN-TIME ERROR]')) {
-                  this.hasPendingRuntimeError = true;
-                  this.isPendingErrorFatal = true;
-                  const detail = this.pendingErrorMessage ? `: ${this.pendingErrorMessage}` : '';
-                  this.output.appendLine(`[CVI Runtime] 🛑 LabWindows/CVI FATAL Run-Time Error encountered!${detail}`);
-                  void vscode.window.showErrorMessage(`LabWindows/CVI FATAL Run-Time Error${detail}`);
-                } else if (outText.includes('[LABWINDOWS/CVI RUN-TIME CHECK ERROR]')) {
-                  this.hasPendingRuntimeError = true;
-                  this.isPendingErrorFatal = false;
-                  const detail = this.pendingErrorMessage ? `: ${this.pendingErrorMessage}` : '';
-                  this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Run-Time Check Error encountered!${detail}`);
-                  void vscode.window.showWarningMessage(`LabWindows/CVI Run-Time Check${detail}`);
-                } else if (outText.includes('[LABWINDOWS/CVI LIBRARY ERROR]')) {
-                  this.hasPendingRuntimeError = true;
-                  this.output.appendLine('[CVI Runtime] ⚠️ LabWindows/CVI Library Error encountered! Execution paused.');
-                  void vscode.window.showWarningMessage('LabWindows/CVI Library Error: A library function reported an error. Check Call Stack in VS Code.');
-                } else if (outText.includes('[LABWINDOWS/CVI ASSERTION FAILURE]')) {
-                  this.hasPendingRuntimeError = true;
-                  this.output.appendLine('[CVI Runtime] ⚠️ LabWindows/CVI Assertion Failed! Execution paused.');
-                  void vscode.window.showWarningMessage('LabWindows/CVI Assertion: CVIAssert() failed. Check Call Stack in VS Code.');
-                }
+                this.processRuntimeErrorOutput(outText, session);
                 return;
               }
 
               if (message.type === 'event' && message.event === 'continued') {
-                this.hasPendingRuntimeError = false;
+                this.resetRuntimeErrorStopState();
                 this.clearRuntimeErrorDecoration();
                 this.clearLiveDump();
                 return;
               }
 
               if (message.type === 'event' && message.event === 'exited') {
-                this.hasPendingRuntimeError = false;
+                this.resetRuntimeErrorStopState();
+                this.outputLineBuffer = '';
                 this.clearRuntimeErrorDecoration();
                 this.sessionExitedNaturally = true;
                 this.trace.appendLine(`[CVI Resources] Target process exited naturally (code: ${message.body?.exitCode ?? 0}).`);
@@ -219,15 +223,29 @@ export class CviResourceTrackerService implements vscode.Disposable {
                   return;
                 }
 
+                this.stoppedThreadId = message.body?.threadId ?? 1;
+                this.flushRuntimeErrorOutputBuffer(session);
+
                 const reason = message.body?.reason ?? 'breakpoint';
-                if (reason === 'exception' && typeof message.body?.description === 'string' && message.body.description.includes('breakpoint')) {
-                  message.body.description = 'LabWindows/CVI Run-Time Check Error: variable uninitialized, array bounds, or assertion check failed.';
+                const rawExceptionDesc = String(message.body?.description || message.body?.text || '');
+                if (this.hasPendingRuntimeError && reason === 'exception' && /breakpoint/i.test(rawExceptionDesc)) {
+                  const cleanSummary = `LabWindows/CVI ${this.isPendingErrorFatal ? 'FATAL ' : ''}Run-Time Error${this.pendingErrorMessage ? `: ${this.pendingErrorMessage}` : ''}`;
+                  message.body.description = cleanSummary;
+                  if (typeof message.body?.text === 'string') {
+                    message.body.text = cleanSummary;
+                  }
+                } else if (
+                  !this.hasPendingRuntimeError &&
+                  reason === 'exception' &&
+                  !/breakpoint|Signal 0|SIGINT|Interrupt|\b0x0+\b/i.test(rawExceptionDesc)
+                ) {
+                  this.notifyRuntimeError('FATAL', rawExceptionDesc || 'Unhandled CPU exception (e.g. Segmentation fault)', session);
                 }
 
-                // Highlight offending source line only when an actual CVI runtime error occurred
+                // Highlight offending source line when an actual CVI runtime error or fatal exception occurred
                 // (avoids issuing competing stackTrace MI commands on every normal breakpoint).
                 if (this.hasPendingRuntimeError) {
-                  void this.highlightErrorLineFromSession(session, message.body?.threadId ?? 1);
+                  void this.highlightErrorLineFromSession(session, this.stoppedThreadId ?? 1);
                 } else {
                   this.clearRuntimeErrorDecoration();
                 }
@@ -639,13 +657,118 @@ export class CviResourceTrackerService implements vscode.Disposable {
     await vscode.window.showTextDocument(doc);
   }
 
+  private resetRuntimeErrorStopState(): void {
+    this.hasPendingRuntimeError = false;
+    this.isPendingErrorFatal = false;
+    this.pendingErrorMessage = '';
+    this.stoppedThreadId = undefined;
+    this.hasHighlightedCurrentStop = false;
+    this.hasNotifiedCurrentRuntimeError = false;
+    this.pendingLegacySeverity = undefined;
+  }
+
+  private processRuntimeErrorOutput(outText: string, session?: vscode.DebugSession): void {
+    if (!outText) {
+      return;
+    }
+    this.outputLineBuffer += outText;
+    const lines = this.outputLineBuffer.split(/\r?\n/);
+    this.outputLineBuffer = lines.pop() ?? '';
+    for (const line of lines) {
+      this.handleRuntimeErrorLine(line, session);
+    }
+  }
+
+  private flushRuntimeErrorOutputBuffer(session?: vscode.DebugSession): void {
+    const trailing = this.outputLineBuffer.trim();
+    this.outputLineBuffer = '';
+    if (trailing) {
+      this.handleRuntimeErrorLine(trailing, session);
+    }
+    if (this.pendingLegacySeverity && !this.hasNotifiedCurrentRuntimeError) {
+      this.notifyRuntimeError(this.pendingLegacySeverity, this.pendingErrorMessage, session);
+    }
+  }
+
+  private handleRuntimeErrorLine(line: string, session?: vscode.DebugSession): void {
+    if (!line.trim()) {
+      return;
+    }
+    const parsed = parseCviRuntimeErrorTagLine(line);
+    if (parsed) {
+      this.notifyRuntimeError(parsed.severity, parsed.message, session);
+      return;
+    }
+
+    const errorMatch = line.match(/CVI Error:\s*(.+)$/);
+    if (errorMatch) {
+      this.pendingErrorMessage = errorMatch[1].trim();
+      if (this.pendingLegacySeverity && !this.hasNotifiedCurrentRuntimeError) {
+        this.notifyRuntimeError(this.pendingLegacySeverity, this.pendingErrorMessage, session);
+      }
+      return;
+    }
+
+    if (this.hasNotifiedCurrentRuntimeError) {
+      return;
+    }
+
+    if (line.includes('[LABWINDOWS/CVI FATAL RUN-TIME ERROR]')) {
+      this.hasPendingRuntimeError = true;
+      this.isPendingErrorFatal = true;
+      this.pendingLegacySeverity = 'FATAL';
+    } else if (line.includes('[LABWINDOWS/CVI RUN-TIME CHECK ERROR]')) {
+      this.hasPendingRuntimeError = true;
+      this.isPendingErrorFatal = false;
+      this.pendingLegacySeverity = 'CHECK';
+    } else if (line.includes('[LABWINDOWS/CVI LIBRARY ERROR]')) {
+      this.notifyRuntimeError('LIB', 'A library function reported an error. Check Call Stack in VS Code.', session);
+    } else if (line.includes('[LABWINDOWS/CVI ASSERTION FAILURE]')) {
+      this.notifyRuntimeError('ASSERT', 'CVIAssert() failed. Check Call Stack in VS Code.', session);
+    }
+  }
+
+  private notifyRuntimeError(severity: CviRuntimeErrorSeverity, message: string, session?: vscode.DebugSession): void {
+    const cleanMsg = message.trim();
+    this.hasPendingRuntimeError = true;
+    this.isPendingErrorFatal = severity === 'FATAL';
+    if (cleanMsg) {
+      this.pendingErrorMessage = cleanMsg;
+    }
+    this.pendingLegacySeverity = undefined;
+
+    if (!this.hasNotifiedCurrentRuntimeError) {
+      this.hasNotifiedCurrentRuntimeError = true;
+      const detail = this.pendingErrorMessage ? `: ${this.pendingErrorMessage}` : '';
+      if (severity === 'FATAL') {
+        this.output.appendLine(`[CVI Runtime] 🛑 LabWindows/CVI FATAL Run-Time Error encountered!${detail}`);
+        void vscode.window.showErrorMessage(`LabWindows/CVI FATAL Run-Time Error${detail}`);
+      } else if (severity === 'CHECK') {
+        this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Run-Time Check Error encountered!${detail}`);
+        void vscode.window.showWarningMessage(`LabWindows/CVI Run-Time Check${detail}`);
+      } else if (severity === 'LIB') {
+        const libMsg = this.pendingErrorMessage || 'A library function reported an error. Check Call Stack in VS Code.';
+        this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Library Error encountered! ${libMsg}`);
+        void vscode.window.showWarningMessage(`LabWindows/CVI Library Error: ${libMsg}`);
+      } else {
+        const assertMsg = this.pendingErrorMessage || 'CVIAssert() failed. Check Call Stack in VS Code.';
+        this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Assertion Failed! ${assertMsg}`);
+        void vscode.window.showWarningMessage(`LabWindows/CVI Assertion: ${assertMsg}`);
+      }
+    }
+
+    if (session && this.stoppedThreadId !== undefined && !this.hasHighlightedCurrentStop) {
+      void this.highlightErrorLineFromSession(session, this.stoppedThreadId);
+    }
+  }
+
   private async highlightErrorLineFromSession(session: vscode.DebugSession, threadId: number): Promise<void> {
     try {
-      const trace = await session.customRequest('stackTrace', { threadId, levels: 10 });
+      const trace = await session.customRequest('stackTrace', { threadId, levels: 25 });
       if (trace?.stackFrames && Array.isArray(trace.stackFrames)) {
         // Detect if this stop is caused by CVI runtime checks or library errors
         const isCviRuntimeStop = this.hasPendingRuntimeError || trace.stackFrames.some((f: any) =>
-          typeof f.name === 'string' && /ReportUPError|_UPLib|CVIAssert|_LocalsRuntimeCheck/i.test(f.name)
+          typeof f.name === 'string' && /ReportUPError|_UPLib|CVIAssert|_LocalsRuntimeCheck|cvirte\.dll!|instrsup\.dll!|cvi_lvrt\.dll!/i.test(f.name)
         );
         if (!isCviRuntimeStop) {
           this.clearRuntimeErrorDecoration();
@@ -658,6 +781,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
         );
 
         if (userFrame) {
+          this.hasHighlightedCurrentStop = true;
           await this.highlightOffendingLine(userFrame.source.path, userFrame.line);
         }
       }
@@ -716,7 +840,7 @@ export class CviResourceTrackerService implements vscode.Disposable {
     this.pendingErrorMessage = '';
     this.isPendingErrorFatal = false;
     if (this.runtimeErrorDecorationType) {
-      for (const editor of vscode.window.visibleTextEditors) {
+      for (const editor of vscode.window.visibleTextEditors ?? []) {
         editor.setDecorations(this.runtimeErrorDecorationType, []);
       }
       this.runtimeErrorDecorationType.dispose();

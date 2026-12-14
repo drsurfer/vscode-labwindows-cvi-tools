@@ -155,7 +155,7 @@ export class CviThreadTrackerService implements vscode.Disposable {
                 // Intercept pause / exception "Signal 0" (non-suppressed genuine pause)
                 if (message.body && message.body.reason === 'exception') {
                   const desc = String(message.body.description || message.body.text || '');
-                  if (desc.includes('Signal 0') || desc.includes('SIGINT') || desc.includes('Interrupt') || desc.includes('0x0')) {
+                  if (desc.includes('Signal 0') || desc.includes('SIGINT') || desc.includes('Interrupt') || /\b0x0+\b/i.test(desc)) {
                     message.body.reason = 'pause';
                     message.body.description = 'Paused by user';
                     delete message.body.text;

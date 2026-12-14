@@ -142,8 +142,24 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
       Information: 2,
       Hint: 3
     },
+    MarkdownString: class MockMarkdownString {
+      constructor(public value: string = '') {}
+    },
+    TextEditorRevealType: {
+      Default: 0,
+      InCenter: 1,
+      InCenterIfOutsideViewport: 2,
+      AtTop: 3
+    },
+    OverviewRulerLane: {
+      Left: 1,
+      Center: 2,
+      Right: 4,
+      Full: 7
+    },
     window: {
       activeTextEditor: undefined as any,
+      visibleTextEditors: [] as any[],
       onDidChangeActiveTextEditor: () => new MockDisposable(),
       tabGroups: {
         all: [] as any[],

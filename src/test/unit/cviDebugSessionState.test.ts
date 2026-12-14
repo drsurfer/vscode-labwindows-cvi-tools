@@ -76,6 +76,54 @@ describe('CviDebugSessionState & Breakpoint Performance Tests', () => {
     }
   });
 
+  test('does NOT misclassify 64-bit hex addresses containing 0x0000... as Signal 0 live-breakpoint interrupts', () => {
+    const executedCommands: string[] = [];
+    const originalExec = vscode.commands.executeCommand;
+    (vscode.commands as any).executeCommand = async (cmd: string) => {
+      executedCommands.push(cmd);
+      return undefined;
+    };
+
+    try {
+      const svc = new CviDebugSessionStateService();
+      const sentRequests: Array<{ command: string; args: any }> = [];
+      const mockSession: any = {
+        id: 'sess-hex-addr',
+        name: 'CVI Debug (GDB): MTX',
+        type: 'cppdbg',
+        configuration: { cviProject: 'MTX.prj', stopAtEntry: false },
+        customRequest: async (command: string, args: any) => {
+          sentRequests.push({ command, args });
+          return {};
+        }
+      };
+
+      const tracker = svc.createTrackerForSession(mockSession);
+      tracker.onWillReceiveMessage?.({ type: 'request', command: 'configurationDone' });
+      tracker.onWillReceiveMessage?.({ type: 'request', command: 'setBreakpoints', arguments: {} });
+
+      const stoppedMsg: any = {
+        type: 'event',
+        event: 'stopped',
+        body: {
+          reason: 'exception',
+          text: 'Hit breakpoint 2 at 0x00007ff8e02b2a90.',
+          threadId: 1,
+          allThreadsStopped: true
+        }
+      };
+      tracker.onDidSendMessage?.(stoppedMsg);
+
+      assert.strictEqual(isSuppressedStoppedEvent(stoppedMsg), false, 'Breakpoint stop with 64-bit 0x0000... address must NOT be suppressed');
+      assert.strictEqual(sentRequests.length, 0, 'Must NOT auto-resume on real breakpoint exception');
+      assert.strictEqual(executedCommands.includes('workbench.view.debug'), true, 'Must reveal Debug sidebar');
+
+      svc.dispose();
+    } finally {
+      (vscode.commands as any).executeCommand = originalExec;
+    }
+  });
+
   test('does NOT suppress Signal 0 when user explicitly clicked Pause and switches to Debug sidebar', () => {
     const executedCommands: string[] = [];
     const originalExec = vscode.commands.executeCommand;

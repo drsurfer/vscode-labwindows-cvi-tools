@@ -45,7 +45,7 @@ function isInterruptSignalDescription(body: any): boolean {
     desc.includes('Signal 0') ||
     desc.includes('SIGINT') ||
     desc.includes('Interrupt') ||
-    desc.includes('0x0')
+    /\b0x0+\b/i.test(desc)
   );
 }
 

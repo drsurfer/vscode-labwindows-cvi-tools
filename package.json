@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI directly from Visual Studio Code.",
-  "version": "0.0.89",
+  "version": "0.0.90",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {

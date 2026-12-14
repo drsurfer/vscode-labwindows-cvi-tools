@@ -276,12 +276,17 @@ The extension inspects the target binary bitness (`cviArchitecture: 'x86' | 'x64
 
 ---
 
-### 6.5 Runtime Error Trap Adjustments (`ReportUPError`)
+### 6.5 Runtime Error Trap Architecture (`cvi_gdb_hooks.py` & `CviResourceTrackerService`)
 
-In 64-bit debugging sessions, the extension captured runtime errors by hooking internal runtime routines. In 32-bit targets, two critical adjustments were required:
-1. **Instruction Alignment**: An arbitrary offset of `ReportUPError+224` previously used in 64-bit configurations landed directly in the middle of a 5-byte instruction (`add $0xf74, %eax`) in 32-bit `cvirte.dll`. Setting a breakpoint at this unaligned offset caused Windows to trigger an invalid opcode exception (`STATUS_ILLEGAL_INSTRUCTION` / `SIGILL`).
-2. **Stack Integrity**: Executing a GDB `return` command inside `ReportUPError` caused stack corruption on 32-bit targets due to `stdcall` callee-cleanup calling conventions.
-3. **Resolution**: The runtime error trap was restructured to set breakpoints cleanly at function entry points without offset indexing, and the destructive `return` directive was removed, preserving complete runtime stability.
+To prevent native NI LabWindows/CVI modal error popups (`DialogBoxIndirectParamW`) and keep all runtime and static-library faults under GDB control across both **32-bit** and **64-bit** targets (`cvirte.dll` and `instrsup.dll`):
+
+1. **Dynamic Central Dispatcher Discovery**:
+   - Historically, hooking only `ReportUPError` / `_UPLibReportError` missed internal library validation paths (e.g., `Fmt`, `Scan`, `_UPLibChkString`), which call internal unexported helpers inside `cvirte.dll`/`instrsup.dll` directly and popped up native NI dialogs. Meanwhile, nesting `silent`, temporary breakpoints, `continue`, and `return` inside GDB `commands` caused GDB MI2 to emit `*stopped` without `reason`/`frame`, which `cppdbg` (`OpenDebugAD7`) silently dropped.
+   - `cvi_install_runtime_traps` in `data/scripts/cvi_gdb_hooks.py` listens for `cvirte.dll` / `instrsup.dll` loading, resolves exported `ReportUPError`, and disassembles its tail call to dynamically locate CVI's **central error dispatcher** and **`ReportRuntimeError`** without hardcoded offsets.
+2. **Clean Pause & Stack Preservation**:
+   - `_CviRuntimeErrorBp` (`internal=False`, no `silent`, no `return`) reads `severity` (`3` -> `FATAL`, `1`/`2` -> `CHECK`) and formatted error text on x64 (`$rcx`, `$rdx`) and x86 `cdecl` (`[esp+4]`, `[esp+8]`), emits an atomic `[CVI_RUNTIME_ERROR] severity=... msg=...` line, and returns `True` so `cppdbg` always pauses cleanly in VS Code before NI's dialog is created.
+3. **DAP Buffering & Fault Line Highlighting**:
+   - `CviResourceTrackerService` buffers chunked DAP `output` events, coordinates `stopped` / `output` arrival in either order, rewrites raw `Hit breakpoint ...` exception banners cleanly, handles unhandled CPU exceptions (`SIGSEGV`), and highlights the first user `.c` stack frame (`levels: 25`) in the editor.
 
 ---
 

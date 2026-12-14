@@ -13,6 +13,9 @@ import {
   resolveSourceFileAndFunction
 } from '../../model/cviResourceModel';
 import { CviStackFrameNode, CviResourceTreeProvider, CviStatusNode } from '../../providers/cviResourceTreeProvider';
+import * as vscode from 'vscode';
+import { buildRuntimeErrorTrapScript } from '../../services/cviDebugLauncherService';
+import { CviResourceTrackerService, parseCviRuntimeErrorTagLine } from '../../services/cviResourceTrackerService';
 
 describe('CviResourceTrackerService Model Tests', () => {
   test('formats bytes properly into human-readable strings', () => {
@@ -330,5 +333,163 @@ int main(void)
     assert.strictEqual(roots.length, 1);
     assert.ok(roots[0] instanceof CviStatusNode);
     assert.ok((roots[0].label as string).includes('Active Debug Session: Ready'));
+  });
+
+  test('parseCviRuntimeErrorTagLine parses structured FATAL/CHECK/LIB/ASSERT error records', () => {
+    assert.deepStrictEqual(
+      parseCviRuntimeErrorTagLine('[CVI_RUNTIME_ERROR] severity=FATAL msg=Dereference of null pointer.'),
+      { severity: 'FATAL', message: 'Dereference of null pointer.' }
+    );
+    assert.deepStrictEqual(
+      parseCviRuntimeErrorTagLine('[CVI_RUNTIME_ERROR] severity=CHECK msg=Attempt to read beyond end of string.'),
+      { severity: 'CHECK', message: 'Attempt to read beyond end of string.' }
+    );
+    assert.strictEqual(parseCviRuntimeErrorTagLine('unrelated output line'), undefined);
+  });
+
+  test('buildRuntimeErrorTrapScript uses dynamic Python traps and avoids broken silent+return hacks', () => {
+    const pyScript = buildRuntimeErrorTrapScript(true);
+    assert.strictEqual(pyScript, 'cvi_install_runtime_traps\n');
+
+    const fallbackScript = buildRuntimeErrorTrapScript(false);
+    assert.ok(!fallbackScript.includes('ReportUPError+247'), 'Must not rely on hardcoded +247 offset');
+    assert.ok(!fallbackScript.includes('\nsilent\n'), 'Must not use silent inside breakpoint commands');
+    assert.ok(!fallbackScript.includes('\nreturn\n'), 'Must not execute GDB return inside breakpoint commands');
+    assert.ok(fallbackScript.includes('break ReportUPError'));
+    assert.ok(fallbackScript.includes('break _UPLibReportError'));
+  });
+
+  test('CviResourceTrackerService buffers split DAP output, displays full detail, and highlights user frame regardless of event order', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-rt-test-'));
+    const cFile = path.join(tmpDir, 'controller_def.c');
+    fs.writeFileSync(cFile, 'void f(void) {\n  int x = 1;\n}\n', 'utf8');
+
+    const origRegTracker = vscode.debug.registerDebugAdapterTrackerFactory;
+    const origShowError = vscode.window.showErrorMessage;
+    const origShowWarning = vscode.window.showWarningMessage;
+    const origOpenDoc = vscode.workspace.openTextDocument;
+    const origShowDoc = vscode.window.showTextDocument;
+    const origCreateDec = (vscode.window as any).createTextEditorDecorationType;
+
+    const shownErrors: string[] = [];
+    const shownWarnings: string[] = [];
+    const revealedLines: Array<{ file: string; line: number }> = [];
+    let capturedFactory: any;
+
+    (vscode.debug as any).registerDebugAdapterTrackerFactory = (type: string, factory: any) => {
+      if (type === 'cppdbg') {
+        capturedFactory = factory;
+      }
+      return { dispose: () => {} };
+    };
+    (vscode.window as any).showErrorMessage = async (msg: string) => {
+      shownErrors.push(msg);
+      return undefined;
+    };
+    (vscode.window as any).showWarningMessage = async (msg: string) => {
+      shownWarnings.push(msg);
+      return undefined;
+    };
+    (vscode.workspace as any).openTextDocument = async (filePath: string) => ({
+      uri: { fsPath: filePath },
+      lineAt: (idx: number) => ({ range: { start: { line: idx, character: 0 }, end: { line: idx, character: 10 } } })
+    });
+    (vscode.window as any).showTextDocument = async (doc: any) => ({
+      document: doc,
+      selection: undefined,
+      revealRange: (range: any) => {
+        revealedLines.push({ file: doc.uri.fsPath, line: range.start.line + 1 });
+      },
+      setDecorations: () => {}
+    });
+    (vscode.window as any).createTextEditorDecorationType = () => ({ dispose: () => {} });
+
+    try {
+      const mockOut: any = { appendLine: () => {} };
+      const svc = new CviResourceTrackerService(mockOut);
+      const mockSession: any = {
+        id: 'sess-rt-err',
+        name: 'CVI Debug (GDB): MTX',
+        type: 'cppdbg',
+        configuration: { cviProject: 'MTX.prj', cviArchitecture: 'x64' },
+        customRequest: async (cmd: string) => {
+          if (cmd === 'stackTrace') {
+            return {
+              stackFrames: [
+                { id: 1, name: 'cvirte.dll!__CreatePtrInfoForWinMainCommandLine', line: 0 },
+                { id: 2, name: 'init_traces', source: { path: cFile }, line: 2 }
+              ]
+            };
+          }
+          return {};
+        }
+      };
+
+      const tracker = capturedFactory.createDebugAdapterTracker(mockSession);
+      assert.ok(tracker);
+
+      // Simulate stopped arriving BEFORE chunked legacy output
+      const stoppedMsg: any = {
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'exception', text: 'Hit breakpoint 2 at 0x00007ff8e02b2a90.', threadId: 1 }
+      };
+      await tracker.onDidSendMessage(stoppedMsg);
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'output',
+        body: { output: '[LABWINDOWS/CVI FATAL RUN-TIME ERROR]\n\n CVI Error: ' }
+      });
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'output',
+        body: { output: 'Dereference of null pointer.\n\n' }
+      });
+      await new Promise((r) => setTimeout(r, 20));
+
+      assert.strictEqual(shownErrors.length, 1);
+      assert.ok(shownErrors[0].includes('Dereference of null pointer.'), `Unexpected error alert: ${shownErrors[0]}`);
+      assert.deepStrictEqual(revealedLines, [{ file: cFile, line: 2 }]);
+
+      // Simulate continue then atomic CHECK error followed by stopped
+      await tracker.onDidSendMessage({ type: 'event', event: 'continued', body: {} });
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'output',
+        body: { output: '[CVI_RUNTIME_ERROR] severity=CHECK msg=Attempt to read beyond end of string.\n' }
+      });
+      const checkStopped: any = {
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'exception', text: 'Hit breakpoint 2 at 0x00007ff8e02b2a90.', threadId: 1 }
+      };
+      await tracker.onDidSendMessage(checkStopped);
+      await new Promise((r) => setTimeout(r, 20));
+
+      assert.strictEqual(shownWarnings.length, 1);
+      assert.ok(shownWarnings[0].includes('Attempt to read beyond end of string.'));
+      assert.ok(checkStopped.body.text.includes('Attempt to read beyond end of string.'));
+
+      // Simulate raw SIGSEGV without prior runtime error output
+      await tracker.onDidSendMessage({ type: 'event', event: 'continued', body: {} });
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'exception', text: 'Segmentation fault', threadId: 1 }
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.strictEqual(shownErrors.length, 2);
+      assert.ok(shownErrors[1].includes('Segmentation fault'));
+
+      svc.dispose();
+    } finally {
+      (vscode.debug as any).registerDebugAdapterTrackerFactory = origRegTracker;
+      (vscode.window as any).showErrorMessage = origShowError;
+      (vscode.window as any).showWarningMessage = origShowWarning;
+      (vscode.workspace as any).openTextDocument = origOpenDoc;
+      (vscode.window as any).showTextDocument = origShowDoc;
+      (vscode.window as any).createTextEditorDecorationType = origCreateDec;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

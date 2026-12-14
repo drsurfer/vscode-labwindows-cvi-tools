@@ -18,6 +18,18 @@ export interface ICviBuildLauncherHost {
   ): { mode: CviBuildMode; customName?: string; displayLabel: string };
 }
 
+export function buildRuntimeErrorTrapScript(hasPythonHooks: boolean): string {
+  if (hasPythonHooks) {
+    return 'cvi_install_runtime_traps\n';
+  }
+  return [
+    'break ReportUPError\ncommands\nprintf "\\n[CVI_RUNTIME_ERROR] severity=CHECK msg=\\n================================================================================\\n [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n Check Call Stack and Variables in VS Code to inspect the offending line.\\n================================================================================\\n\\n"\nend',
+    'break _UPLibReportError\ncommands\nprintf "\\n[CVI_RUNTIME_ERROR] severity=LIB msg=A LabWindows/CVI library function reported a run-time error.\\n================================================================================\\n [LABWINDOWS/CVI LIBRARY ERROR]\\n Execution paused: A LabWindows/CVI library function reported a run-time error.\\n Check Call Stack in VS Code to identify the library call.\\n================================================================================\\n\\n"\nend',
+    'break _UPLibBreakpoint\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI BREAKPOINT]\\n Execution paused: Breakpoint() triggered from LabWindows/CVI code.\\n================================================================================\\n\\n"\nend',
+    'break CVIAssert\ncommands\nprintf "\\n[CVI_RUNTIME_ERROR] severity=ASSERT msg=CVIAssert() failed.\\n================================================================================\\n [LABWINDOWS/CVI ASSERTION FAILURE]\\n Execution paused: A LabWindows/CVI assertion (CVIAssert) failed.\\n Check the offending condition and Call Stack in VS Code.\\n================================================================================\\n\\n"\nend'
+  ].join('\n') + '\n';
+}
+
 export class CviDebugLauncherService {
   constructor(
     private readonly parser: CviParser,
@@ -145,19 +157,7 @@ export class CviDebugLauncherService {
     const breakOnRuntimeErrors = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.breakOnRuntimeErrors', true);
     if (breakOnRuntimeErrors) {
       this.traceOutput.appendLine('[CVI Debug] Configured break interception for CVI runtime and library errors.');
-      if (is64) {
-        const hookOffset = 247;
-        const msgExpr = '(char*)$rdx';
-        const sevExpr = '$rcx';
-
-        gdbTrapScript += `break ReportUPError\ncommands\nsilent\ntb *ReportUPError+${hookOffset}\ncommands\nsilent\nprintf "\\n================================================================================\\n"\nif ${sevExpr} == 1\nprintf " [LABWINDOWS/CVI FATAL RUN-TIME ERROR]\\n A FATAL run-time memory error occurred in user code!\\n"\nelse\nprintf " [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n"\nend\nprintf "\\n CVI Error: %s\\n\\n", ${msgExpr}\nprintf " Offending line is highlighted in the VS Code editor.\\n"\nprintf " Check Call Stack and Variables in VS Code to inspect the state.\\n================================================================================\\n\\n"\nreturn\nend\ncontinue\nend\n`;
-      } else {
-        // 32-bit x86: ReportUPError is cdecl. Intercept at entry point safely without stack distortion
-        gdbTrapScript += `break ReportUPError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\\n Execution paused because a LabWindows/CVI Run-Time Check failed!\\n Check Call Stack and Variables in VS Code to inspect the offending line.\\n================================================================================\\n\\n"\nend\n`;
-      }
-      gdbTrapScript += `break _UPLibReportError\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI LIBRARY ERROR]\\n Execution paused: A LabWindows/CVI library function reported a run-time error.\\n Check Call Stack in VS Code to identify the library call.\\n================================================================================\\n\\n"\nend\n`;
-      gdbTrapScript += `break _UPLibBreakpoint\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI BREAKPOINT]\\n Execution paused: Breakpoint() triggered from LabWindows/CVI code.\\n================================================================================\\n\\n"\nend\n`;
-      gdbTrapScript += `break CVIAssert\ncommands\nprintf "\\n================================================================================\\n [LABWINDOWS/CVI ASSERTION FAILURE]\\n Execution paused: A LabWindows/CVI assertion (CVIAssert) failed.\\n Check the offending condition and Call Stack in VS Code.\\n================================================================================\\n\\n"\nend\n`;
+      gdbTrapScript += buildRuntimeErrorTrapScript(hasPythonHooks);
     }
     fs.writeFileSync(trapScriptPath, gdbTrapScript, 'utf8');
 
