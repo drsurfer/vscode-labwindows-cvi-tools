@@ -16,16 +16,16 @@ Manage, build, and debug **National Instruments™ LabWindows™/CVI™** worksp
 
 - **Full `.cws` & `.prj` Round-Trip Compatibility:** Open existing NI LabWindows/CVI workspaces and projects directly, edit virtual folders, build configurations, dependencies, and target settings, and keep everything compatible with the NI CVI IDE.
 - **Dual Build Engine (Discrete Ninja + Legacy `compile.exe`):**
-  - **Discrete Ninja Engine:** Drives NI's native toolchain (`clang.exe -cc1`, `rc.exe`, `cvilink.exe`) with multi-core parallelism (`-j`), incremental dependency tracking, Function Panel (`.fp`) recursive resolution, and isolated `.build.<project>/` folders.
+  - **Discrete Ninja Engine:** Drives NI's native toolchain (`clang.exe -cc1`, `rc.exe`, `cviprelink.exe`, `cvilink.exe`) with multi-core parallelism (`-j`), incremental dependency tracking, Function Panel (`.fp`) recursive resolution, DLL import-library/copy synchronization, and isolated `.build.<project>/` folders.
   - **Legacy Driver:** Invokes NI `compile.exe` directly when needed, with concise NI-style primary output (`LabWindows/CVI`) and full raw logs in `LabWindows/CVI Build Trace`.
   - Supports **Build**, **Rebuild**, **Clean**, **Batch Build** (including custom build configurations), and **Compile File** (`Ctrl+F7`).
 - **Modern Target Settings & Build Options UI:**
-  - Sidebar-driven **Target Settings** (`Application` with live `32×32` icon preview, `Runtime`, `Version & Signing` with live macro **Preview substitutions** and `Increment Version Numbers` Release auto-increment, `Build steps`, `Run & Debug`, `Dependencies`, and `Misc`).
+  - Sidebar-driven **Target Settings** for **Executable**, **Dynamic Link Library**, and **Static Library** targets (`Application` with live `32×32` icon preview, `Runtime`, `Version & Signing` with live macro **Preview substitutions** and `Increment Version Numbers` Release auto-increment, `Build steps`, `Run & Debug`, `Dependencies`, and `Misc`), served with externalized assets and strict nonce CSP.
   - **Build Options** editor featuring the full catalog of **139 Clang 3.3 warnings** with search, enable/disable, and promote-to-error controls.
   - Automatic **C/C++ IntelliSense** synchronization (`c_cpp_properties.json` + custom configuration provider) with `_CVI_`, NI SDK headers, and project defines.
 - **Native GDB Debugging & Resource Tracking:**
   - Zero-dependency bundled toolchain (`ninja.exe`, `gdb.exe`, `objcopy.exe`, Python 3.9) — no MSYS2 or manual setup required.
-  - Automatic PE DWARF symbol injection for step-into debugging, `DebugPrintf` / `OutputDebugString` capture, runtime error interception (`ReportUPError`), **Resource & Leak Tracking** (memory, panels, file handles), and live **CPU Stripchart & Thread Monitor**.
+  - Automatic PE DWARF symbol injection for step-into debugging, `DebugPrintf` / `OutputDebugString` capture, runtime & static-library error interception across `cvirte.dll` / `instrsup.dll` (`ReportUPError` / `ReportRuntimeError`), **Resource & Leak Tracking** (memory, panels, file handles), and live **CPU Stripchart & Thread Monitor**.
 - **Developer Productivity Helpers:**
   - Integrated **CVI Library & API Explorer** (`JC Lib`), CVI snippets, Doxygen function headers, `MakeColor(r, g, b)` color picker, decimal/hex/binary converter, VS Code Task Provider (`cvi`), `cvi-build` CLI, and GitHub Copilot Language Model Tools.
 

@@ -13,6 +13,13 @@ All notable changes to the "LabWindows/CVI Tools" extension will be documented i
 
 ## [0.0.89] - 2026-12-12
 
+### Added & Fixed (including v0.0.86–v0.0.88 build & target parity)
+- **Static Library & Dynamic Link Library Target Settings (`src/views/buildSettingsPanel.ts`, `src/model/cviTargetSettings.ts`)**:
+  - Added dedicated Target Settings layouts for **Static Library** (Library page + Build steps/Dependencies/Misc) and **Dynamic Link Library** (Dynamic Library page with `(TbD: Unsupported)` badges and Legacy option hiding).
+- **Ninja `cviprelink.exe`, DLL Import-Library Sync & Static Library Cleanup (`src/services/cviNinjaGenerator.ts`, `src/services/cviDiscreteBuildService.ts`, `src/cli/cviCli.ts`, `src/utils/cviInstallationDiscovery.ts`)**:
+  - Integrated `cviprelink.exe` discovery and Ninja DLL export prelinking alongside `syncDllImportLibrary()`, `resolveDllImportLibPaths()`, and `resolveDllCopyDestinations()` (copying DLLs to configured destinations, synchronizing `msvc`/`msvc64` import libraries, removing stale `.lib` files on zero-export DLLs, and matching behavior in `cvi-build` CLI).
+  - Added `cleanStaticLibraryMsvcOutputs()` to clean architecture-specific `msvc`/`msvc64` static library copies cleanly.
+
 ### Refactored & Improved
 - **Externalized Webview Assets & Strict Nonce CSP (`src/utils/webviewUtils.ts`, `media/webviews/*`)**:
   - Extracted embedded HTML, CSS, and client-side JavaScript from all 9 extension webviews (`buildSettingsPanel.ts`, `buildOptionsPanel.ts`, `homePanel.ts`, `cviCpuStripchartPanel.ts`, `cviColorValueService.ts`, and the 4 context tools in `cviContextToolsService.ts`) into dedicated `index.html`, `styles.css`, and `client.js` files under `media/webviews/<panel>/`.

@@ -33,10 +33,10 @@ The `labwindows-cvi-tools` extension brings these diagnostics natively into Visu
                                            │ GDB/MI Protocol
 ┌──────────────────────────────────────────▼──────────────────────────────────┐
 │ GNU Debugger (gdb.exe)                                                      │
-│   - Sourced Trap Script (`cvi_gdb_exit_trap.gdb`)                           │
+│   - Sourced Trap Script (`cvi_gdb_exit_trap.gdb` + `cvi_gdb_hooks.py`)      │
 │   - Silent Exit Leaks Traps (at `CloseCVIRTE` & `main` return)               │
-│   - Runtime Error Traps (`ReportUPError`, `_UPLibReportError`, `CVIAssert`) │
-│   - Frame Pop via `return` command (bypassing modal popups)                 │
+│   - Dynamic Runtime Error Traps (`cvirte.dll` / `instrsup.dll` dispatchers) │
+│   - Clean Python `stop() -> True` pause before modal `DialogBoxIndirectParamW`│
 └──────────────────────────────────────────▲──────────────────────────────────┘
                                            │ Windows Debugging API
 ┌──────────────────────────────────────────▼──────────────────────────────────┐
@@ -239,11 +239,10 @@ By default, `ReportUPError` displays a modal Windows dialog:
 - The modal dialog blocks execution and cannot be automated.
 
 ### 4.3 Breakpoint Interception
-To catch the error in Visual Studio Code before the dialog appears, the extension sets breakpoints on CVI diagnostic functions:
-- `ReportUPError`: Local variable uninitialized, array out-of-bounds, pointer corruption.
-- `_UPLibReportError`: Library function parameter and handle validation failures.
+To catch runtime and static-library validation errors in Visual Studio Code before NI's modal dialog (`DialogBoxIndirectParamW`) is created, `cvi_install_runtime_traps` in `data/scripts/cvi_gdb_hooks.py` dynamically inspects loaded `cvirte.dll` and `instrsup.dll` modules (both 32-bit and 64-bit) and sets breakpoints on:
+- CVI's **central runtime-error dispatcher** and **`ReportRuntimeError`** (resolved dynamically from `ReportUPError`, capturing both user-protection checks like `_LocalsRuntimeCheck` and internal static-library checks such as `Fmt` / `_UPLibChkString`).
 - `_UPLibBreakpoint`: Programmatic calls to `Breakpoint()`.
-- `CVIAssert`: Assertion failures.
+- `CVIAssert`: Assertion failures (plus unhandled CPU exceptions such as `SIGSEGV` handled by `CviResourceTrackerService`).
 
 ---
 
@@ -278,44 +277,16 @@ In `cviBuildService.ts`, `unknownBreakpointHandling: 'stop'` is injected into th
 
 ---
 
-### 4.5 Preventing the Modal Dialog on Resume: The GDB `return` Command
+### 4.5 Preventing the Modal Dialog cleanly via GDB Python (`cvi_gdb_hooks.py`)
 
-#### The Problem
-Even after intercepting the error and pausing at line 99, when the developer pressed **Continue (`F5`)** or **Step Over (`F10`)**, execution resumed right inside `ReportUPError`. As a result, the CVI modal popup (*"Non-Fatal Run-time Error"*) appeared anyway, blocking the application!
+#### Why Early `commands` + `return` Was Replaced (v0.0.90)
+Early versions used a GDB `commands` block on `ReportUPError` that executed `silent` / `tb` / `return` / `continue`. On Windows `cppdbg` (`OpenDebugAD7`), nested `silent` + `return` + `continue` inside `commands` emitted incomplete GDB/MI `*stopped` notifications without `reason`/`frame`, causing `cppdbg` to drop the pause and leave VS Code stuck in the *Running* state with no Call Stack or source highlight. Furthermore, hooking only `ReportUPError` missed static-library validation paths inside `cvirte.dll`/`instrsup.dll` that invoke internal error reporters directly.
 
-#### Root Cause
-Placing a standard breakpoint on a function pauses execution at its entry point, but when the user resumes, the function's instructions still execute.
-
-#### The Breakthrough: GDB `return` Frame Pop
-In GDB, the `return` command cancels execution of the current function call and immediately pops its stack frame, returning control to the caller:
-
-```gdb
-break ReportUPError
-commands
-printf "\n================================================================================\n"
-printf " [LABWINDOWS/CVI RUN-TIME CHECK ERROR]\n"
-printf " Execution paused because a LabWindows/CVI Run-Time Check failed!\n"
-printf " Offending line is highlighted in the VS Code editor.\n"
-printf " Common causes:\n"
-printf "   * Local variable referenced before being initialized\n"
-printf "   * Array index or pointer out of bounds\n"
-printf "   * Invalid pointer access detected by CVI runtime\n"
-printf " Check Call Stack and Variables in VS Code to inspect the state.\n"
-printf "================================================================================\n\n"
-return
-end
-```
-
-#### How it works:
-1. `_LocalsRuntimeCheck` calls `ReportUPError`.
-2. GDB catches `ReportUPError`.
-3. GDB executes `printf`, outputting the formatted explanation to the **Debug Console**.
-4. GDB executes `return`:
-   - `ReportUPError`'s stack frame is popped **before it can execute any instructions**.
-   - The code that creates the Windows modal dialog **never runs**.
-   - Control returns to the caller, exactly as if the user had clicked `[Ignore]` in the dialog!
-5. GDB stops execution, and the editor focuses on line 99 (`free(leakedString)`).
-6. When the developer presses **Continue (`F5`)** or **Step (`F10`)**, execution resumes smoothly in user code without any modal popup!
+#### The Current Architecture: `_CviRuntimeErrorBp` (`cvi_install_runtime_traps`)
+In `data/scripts/cvi_gdb_hooks.py`, `cvi_install_runtime_traps` uses a `gdb.events.new_objfile` hook (plus immediate inspection of already-loaded modules) to resolve exported `ReportUPError` in `cvirte.dll` and `instrsup.dll`, locate the central runtime-error dispatcher and `ReportRuntimeError` at runtime without hardcoded offsets, and install `_CviRuntimeErrorBp` (`internal=False`, no `silent`, no `return`):
+1. When a runtime or static-library error triggers, `_CviRuntimeErrorBp.stop()` extracts `severity` (`3` $\rightarrow$ `FATAL`, `1`/`2` $\rightarrow$ `CHECK`) and the formatted error message from the ABI arguments (x64 `$rcx`/`$rdx`, x86 `[esp+4]`/`[esp+8]`).
+2. It emits an atomic `[CVI_RUNTIME_ERROR] severity=... msg=...` record and returns `True` so GDB pauses cleanly right at entry **before** NI's modal `DialogBoxIndirectParamW` runs.
+3. `CviResourceTrackerService` buffers chunked DAP `output` events, handles `stopped` and `output` arriving in either order, searches up to 25 stack frames for the offending user `.c` line, and highlights it in the editor while the full Call Stack and Variables remain inspectable in VS Code.
 
 ---
 
