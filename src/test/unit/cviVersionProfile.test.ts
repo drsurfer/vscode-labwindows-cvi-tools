@@ -178,7 +178,7 @@ describe('CVI Version Profile & Multi-Version Compatibility Unit Tests', () => {
   });
 
   test('CviInstallationService.describe resolves bin/clang/3.3/clang.exe over legacy clang-cc.exe and 2.9/clang.exe', () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2017_install_mock_'));
+    const tempRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cvi2017_install_mock_')));
     const clangDir = path.join(tempRoot, 'CVI2017', 'bin', 'clang');
     fs.mkdirSync(path.join(clangDir, '2.9'), { recursive: true });
     fs.mkdirSync(path.join(clangDir, '3.3'), { recursive: true });
