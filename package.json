@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI directly from Visual Studio Code.",
-  "version": "0.0.90",
+  "version": "0.0.91",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -32,6 +32,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test out/test/unit/*.test.js out/test/e2e/*.test.js",
+    "test:release": "npm run compile && node --test --test-concurrency=1 out/test/release/*.test.js",
     "package": "npm test && vsce package"
   },
   "contributes": {

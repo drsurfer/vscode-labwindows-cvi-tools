@@ -368,12 +368,12 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
     }
   });
 
-  test('scanCFunctions anchors variable declarations past leading comment blocks (ni/test_new/test.c panelHandle -> line 26)', () => {
+  test('scanCFunctions anchors variable declarations past leading comment blocks (test-fixtures/test_new/test.c panelHandle -> line 26)', () => {
     const origSymbolKind = (mockVscode as any).SymbolKind;
     (mockVscode as any).SymbolKind = origSymbolKind ?? { Constant: 13, Variable: 12, Function: 11, Method: 5, Constructor: 8 };
     try {
       const { scanCFunctions } = require('../../services/cviSymbolService');
-      const testCPath = path.resolve(__dirname, '../../../ni/test_new/test.c');
+      const testCPath = path.resolve(__dirname, '../../../test-fixtures/test_new/test.c');
       if (fs.existsSync(testCPath)) {
         const source = fs.readFileSync(testCPath, 'utf8');
         const symbols = scanCFunctions(source, testCPath);

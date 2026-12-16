@@ -220,7 +220,7 @@ suite('PE Version Reader, Company Probe, and Numeric Version Auto-Increment Test
       assert.ok(afterWrite.includes('Numeric Prod Version = "5,6,7,8"'));
       assert.ok(afterWrite.includes('Increment Version Numbers = 18'), 'Expected bit 1 (2) + bit 4 (16) = 18');
 
-      const niSample = path.resolve(__dirname, '../../../ni/Console/User Interface Application.prj');
+      const niSample = path.resolve(__dirname, '../../../test-fixtures/Console/User Interface Application.prj');
       if (fs.existsSync(niSample)) {
         const sampleRel = parseNativeTargetSettings(niSample, 'release');
         assert.strictEqual(formatNumericVersionDots(sampleRel.versionInfo.numericFileVersion), '1.0.0+.0+');

@@ -7,8 +7,8 @@ import * as os from 'os';
 import { spawn, spawnSync } from 'child_process';
 
 describe('GDB Headless Integration & DebugPrintf Verification', () => {
-  const debugExePath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj_debug.exe');
-  const releaseExePath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj.exe');
+  const debugExePath = path.resolve(__dirname, '../../../test-fixtures/binaries/test_new_prj_debug.exe');
+  const releaseExePath = path.resolve(__dirname, '../../../test-fixtures/binaries/test_new_prj.exe');
   const exePath = fs.existsSync(debugExePath) ? debugExePath : releaseExePath;
   
   // Discover GDB executable
@@ -131,7 +131,7 @@ end
       });
 
       const commands = [
-        '-break-insert test.c:29',
+        '-break-insert test.c:104',
         '-exec-run',
         '-data-evaluate-expression (void)_SetCurrentDebuggingLevel(3)',
         '-exec-next',
@@ -159,10 +159,10 @@ end
         });
       });
 
-      // 1. Verify Breakpoint was reached in checkMacroStatus/test.c
+      // 1. Verify Breakpoint was reached in main/test.c
       assert.ok(
-        stdoutBuffer.includes('*stopped,reason="breakpoint-hit"') && stdoutBuffer.includes('line="29"'),
-        'GDB should hit breakpoint at line 29 (DebugPrintf)'
+        stdoutBuffer.includes('*stopped,reason="breakpoint-hit"') && stdoutBuffer.includes('line="104"'),
+        'GDB should hit breakpoint at line 104 (LoadPanel after DebugPrintf and malloc)'
       );
 
       // 2. Verify DebugPrintf was executed and emitted tagged console stream output

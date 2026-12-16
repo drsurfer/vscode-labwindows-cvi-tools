@@ -136,7 +136,7 @@ describe('DWARF .debug_line Prologue Coverage Patcher Unit Tests', () => {
   });
 
   test('CviGdbDebugService.enableDwarfSymbols skips redundant rename on already-renamed PE64 and verifies GDB line info', async () => {
-    const srcExe = path.resolve(__dirname, '../../../ni/test_2019/cvibuild.test_2019/Debug64/test_2019.exe');
+    const srcExe = path.resolve(__dirname, '../../../test-fixtures/binaries/test_2019_debug64.exe');
     const objcopyExe = path.resolve(__dirname, '../../../bin/toolchain/objcopy.exe');
     const gdbExe = path.resolve(__dirname, '../../../bin/toolchain/gdb.exe');
     if (!fs.existsSync(srcExe) || !fs.existsSync(objcopyExe) || !fs.existsSync(gdbExe)) {

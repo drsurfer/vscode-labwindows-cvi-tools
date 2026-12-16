@@ -2,6 +2,19 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.0.91] - 2026-12-16
+
+### Fixed & Improved
+- **CVI 2015/2017 DLL Linking Compatibility (`src/model/cviVersionProfile.ts`, `src/services/cviNinjaGenerator.ts`)**:
+  - Added `supportsEmbedSourceInfo` to `CviVersionProfile` (`false` for CVI 2015/2017, `true` for CVI 2019/2020/2026) and gated `-embedSourceInfo` and `-indefprot:` linker flags so Ninja DLL debug builds succeed cleanly on `cvilink.exe` 2015 and 2017.
+- **Exact-Entry GDB Hook for `SetEnableResourceTracking` (`data/scripts/cvi_gdb_hooks.py`)**:
+  - Replaced the qualified `cvirte!SetEnableResourceTracking` pending breakpoint with `_install_set_enable_resource_tracking_hook()` on `cvirte.dll` load targeting the exact entry address (`*addr`), preventing GDB's x86 prologue skip (`push %ebp; mov %esp, %ebp`) from misreading the return address instead of the `enable` argument on 32-bit targets.
+
+### Testing
+- **Tracked Multi-Version Fixtures & Pre-Release Matrix (`test-fixtures/`, `src/test/release/`)**:
+  - Migrated official IDE-generated fixtures (`exe_YYYY`, `con_YYYY`, `dll_YYYY`, `lib_YYYY` for CVI 2015, 2017, 2019, 2020, 2026) into `test-fixtures/` (excluding build artifact directories) and updated unit/e2e test paths.
+  - Added on-demand `npm run test:release` matrix verifying Discovery, IntelliSense, Ninja + `compile.exe` builds across all configurations, PE/COFF bitness/subsystem/exports, and headless GDB/DWARF/Resource-Tracking/Multi-thread/Runtime-Trap verification across all 5 NI CVI installations.
+
 ## [0.0.90] - 2026-12-14
 
 ### Fixed & Improved

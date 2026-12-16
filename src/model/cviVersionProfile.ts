@@ -12,6 +12,7 @@ export interface CviVersionProfile {
   readonly supportsAsciiInIdentifiers: boolean;
   readonly supportsNoBuiltinFunctions: boolean;
   readonly supportsLinkProjectFlag: boolean;
+  readonly supportsEmbedSourceInfo: boolean;
   readonly supportsPrjEncodingKey: boolean;
   readonly requiresDefaultOpenMpDefine: boolean;
 }
@@ -25,6 +26,7 @@ export const CVI_2015_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: false,
   supportsLinkProjectFlag: false,
+  supportsEmbedSourceInfo: false,
   supportsPrjEncodingKey: false,
   requiresDefaultOpenMpDefine: true
 });
@@ -38,6 +40,7 @@ export const CVI_2017_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: false,
   supportsLinkProjectFlag: false,
+  supportsEmbedSourceInfo: false,
   supportsPrjEncodingKey: false,
   requiresDefaultOpenMpDefine: false
 });
@@ -51,6 +54,7 @@ export const CVI_2019_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: false,
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
+  supportsEmbedSourceInfo: true,
   supportsPrjEncodingKey: false,
   requiresDefaultOpenMpDefine: false
 });
@@ -64,6 +68,7 @@ export const CVI_2020_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: true,
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
+  supportsEmbedSourceInfo: true,
   supportsPrjEncodingKey: true,
   requiresDefaultOpenMpDefine: false
 });
@@ -77,6 +82,7 @@ export const CVI_2026_PROFILE: CviVersionProfile = Object.freeze({
   supportsAsciiInIdentifiers: true,
   supportsNoBuiltinFunctions: true,
   supportsLinkProjectFlag: true,
+  supportsEmbedSourceInfo: true,
   supportsPrjEncodingKey: true,
   requiresDefaultOpenMpDefine: false
 });

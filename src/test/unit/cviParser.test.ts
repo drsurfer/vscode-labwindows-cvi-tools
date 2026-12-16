@@ -12,7 +12,7 @@ import { MockOutputChannel } from '../mockVscode';
 
 describe('CviParser Unit Tests', () => {
   const parser = new CviParser();
-  const testPrjPath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj.prj');
+  const testPrjPath = path.resolve(__dirname, '../../../test-fixtures/test_new/test_new_prj.prj');
 
   test('successfully parses real CVI .prj file', () => {
     if (!fs.existsSync(testPrjPath)) {
@@ -226,8 +226,8 @@ describe('CviParser Unit Tests', () => {
   });
 
   test('preserves CVI 2017 Version = 1700 formatVersion without injecting 2020 Encoding key on save', () => {
-    const srcPrj = path.resolve(__dirname, '../../../ni/test_2017/Test.prj');
-    const srcCws = path.resolve(__dirname, '../../../ni/test_2017/test.cws');
+    const srcPrj = path.resolve(__dirname, '../../../test-fixtures/exe_2017/Test.prj');
+    const srcCws = path.resolve(__dirname, '../../../test-fixtures/exe_2017/test.cws');
     if (!fs.existsSync(srcPrj) || !fs.existsSync(srcCws)) {
       return;
     }

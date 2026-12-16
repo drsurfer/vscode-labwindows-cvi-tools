@@ -12,7 +12,7 @@ import { CviNativeTargetSettings } from '../../model/cviTargetSettings';
 describe('CviNinjaGenerator Unit Tests', () => {
   const parser = new CviParser();
   const generator = new CviNinjaGenerator(parser);
-  const testPrjPath = path.resolve(__dirname, '../../../ni/test_new/test_new_prj.prj');
+  const testPrjPath = path.resolve(__dirname, '../../../test-fixtures/test_new/test_new_prj.prj');
 
   test('generates all discrete build files matching specification', () => {
     if (!fs.existsSync(testPrjPath)) {
@@ -1372,8 +1372,8 @@ describe('CviNinjaGenerator Unit Tests', () => {
   });
 
   describe('CVI 2017 Multi-Version Support & Flag Deduplication Tests', () => {
-    const test2017PrjPath = path.resolve(__dirname, '../../../ni/test_2017/Test.prj');
-    const test2017CwsPath = path.resolve(__dirname, '../../../ni/test_2017/test.cws');
+    const test2017PrjPath = path.resolve(__dirname, '../../../test-fixtures/exe_2017/Test.prj');
+    const test2017CwsPath = path.resolve(__dirname, '../../../test-fixtures/exe_2017/test.cws');
 
     test('dedupeCompilerOptions removes duplicate switches and duplicate -I paths while preserving order', () => {
       const input = [
@@ -1535,8 +1535,8 @@ describe('CviNinjaGenerator Unit Tests', () => {
     });
 
     test('generates CVI 2019 Ninja, CC_options.txt (-cvi-no-builtin-functions), link_options.txt (-project:) and 32/64-bit macros', () => {
-      const test2019PrjPath = path.resolve(__dirname, '../../../ni/test_2019/test_2019.prj');
-      const test2019CwsPath = path.resolve(__dirname, '../../../ni/test_2019/test_2019.cws');
+      const test2019PrjPath = path.resolve(__dirname, '../../../test-fixtures/exe_2019/test_2019.prj');
+      const test2019CwsPath = path.resolve(__dirname, '../../../test-fixtures/exe_2019/test_2019.cws');
       if (!fs.existsSync(test2019PrjPath) || !fs.existsSync(test2019CwsPath)) {
         return;
       }
@@ -1750,10 +1750,10 @@ describe('CviNinjaGenerator Unit Tests', () => {
     });
 
     test('generates CVI 2015 SP1 Ninja, CC_options.txt (without -fno-complex), link_options.txt, all 4 configs macros, and clang probe', (t) => {
-      const test2015PrjPath = path.resolve(__dirname, '../../../ni/test_2015/Test2015SP1.prj');
-      const test2015CwsPath = path.resolve(__dirname, '../../../ni/test_2015/Test2015SP1.cws');
+      const test2015PrjPath = path.resolve(__dirname, '../../../test-fixtures/exe_2015/Test2015SP1.prj');
+      const test2015CwsPath = path.resolve(__dirname, '../../../test-fixtures/exe_2015/Test2015SP1.cws');
       if (!fs.existsSync(test2015PrjPath) || !fs.existsSync(test2015CwsPath)) {
-        t.skip('Optional local ni/test_2015 Test2015SP1 fixture not present; skipping.');
+        t.skip('Optional local test-fixtures/exe_2015 Test2015SP1 fixture not present; skipping.');
         return;
       }
 
@@ -1865,9 +1865,9 @@ describe('CviNinjaGenerator Unit Tests', () => {
           assert.strictEqual(probed.has('-fno-complex'), false);
         }
 
-        // Verify CVI 2026 fixture (ni/test_2026/test_2026.prj) if present locally
-        const fixture2026 = path.resolve(__dirname, '../../../ni/test_2026/test_2026.prj');
-        const cws2026 = path.resolve(__dirname, '../../../ni/test_2026/test_2026.cws');
+        // Verify CVI 2026 fixture (test-fixtures/exe_2026/test_2026.prj) if present locally
+        const fixture2026 = path.resolve(__dirname, '../../../test-fixtures/exe_2026/test_2026.prj');
+        const cws2026 = path.resolve(__dirname, '../../../test-fixtures/exe_2026/test_2026.cws');
         if (fs.existsSync(fixture2026) && fs.existsSync(cws2026)) {
           const prj2026 = parser.parseProject(fixture2026);
           const ws2026 = parser.parseWorkspace(cws2026);

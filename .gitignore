@@ -30,3 +30,19 @@ Thumbs.db
 
 # Antigravity AI metadata
 antigravity/
+
+# CVI build artifacts inside tracked test fixtures
+test-fixtures/**/cvibuild.*/
+test-fixtures/**/cvicomments.*/
+test-fixtures/**/.build/
+test-fixtures/**/.build.*/
+test-fixtures/**/.vscode/
+test-fixtures/**/msvc/
+test-fixtures/**/msvc64/
+test-fixtures/**/*.code-workspace
+test-fixtures/**/*.exe
+test-fixtures/**/*.dll
+test-fixtures/**/*.lib
+test-fixtures/**/*.obj
+test-fixtures/**/*.res
+

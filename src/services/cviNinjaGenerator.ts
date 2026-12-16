@@ -1054,7 +1054,7 @@ export class CviNinjaGenerator {
       if (ignoreExports) {
         lines.push('-ignoreexports');
       }
-      if (isDebugging) {
+      if (isDebugging && versionProfile.supportsEmbedSourceInfo) {
         lines.push('-embedSourceInfo');
         for (const objPath of this.resolveSourceObjectPaths(project, outputDir, fpInfo)) {
           lines.push(`-indefprot:${objPath}.cvidefprots`);

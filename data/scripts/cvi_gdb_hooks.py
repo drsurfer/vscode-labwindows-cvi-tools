@@ -31,12 +31,29 @@ class _CviSetEnableResourceTrackingHook(gdb.Breakpoint):
             pass
         return False
 
-for sym in ['cvirte!SetEnableResourceTracking', 'SetEnableResourceTracking', '_SetEnableResourceTracking']:
+_cvi_hooked_res_tracking_addrs = set()
+
+def _install_set_enable_resource_tracking_hook():
     try:
-        _CviSetEnableResourceTrackingHook(sym)
-        break
+        out = gdb.execute('info functions ^SetEnableResourceTracking$', to_string=True) or ''
     except Exception:
-        pass
+        return False
+    any_installed = False
+    for m in re.finditer(r'(0x[0-9a-fA-F]+)\s+(?:[A-Za-z0-9_]+!)?SetEnableResourceTracking\b', out):
+        addr = int(m.group(1), 16)
+        if addr in _cvi_hooked_res_tracking_addrs:
+            any_installed = True
+            continue
+        _cvi_hooked_res_tracking_addrs.add(addr)
+        try:
+            # Hook exact entry address (*addr) so GDB does not skip push ebp and shift [esp+4] on x86
+            _CviSetEnableResourceTrackingHook(f'*{hex(addr)}')
+            any_installed = True
+        except Exception:
+            pass
+    return any_installed
+
+_install_set_enable_resource_tracking_hook()
 
 class _CviDebugPrintfHook(gdb.Breakpoint):
     """Silent internal breakpoint on OutputDebugStringA to capture DebugPrintf output."""
@@ -414,9 +431,19 @@ def _on_cvi_new_objfile(event):
         obj = getattr(event, 'new_objfile', None)
         fname = (getattr(obj, 'filename', '') or '').lower()
         if any(name in fname for name in ('cvirte', 'instrsup', 'cvi_lvrt')):
-            _install_dynamic_traps_for_loaded_runtimes()
+            _install_set_enable_resource_tracking_hook()
+            if _cvi_runtime_traps_requested:
+                _install_dynamic_traps_for_loaded_runtimes()
     except Exception:
         pass
+
+_cvi_runtime_traps_requested = False
+
+try:
+    gdb.events.new_objfile.connect(_on_cvi_new_objfile)
+    _cvi_new_objfile_connected = True
+except Exception:
+    pass
 
 class _CviInstallRuntimeTrapsCmd(gdb.Command):
     """Install architecture-agnostic runtime and library error traps on CVI runtime DLLs."""
@@ -424,7 +451,9 @@ class _CviInstallRuntimeTrapsCmd(gdb.Command):
         super().__init__('cvi_install_runtime_traps', gdb.COMMAND_USER)
 
     def invoke(self, arg, from_tty):
-        global _cvi_runtime_simple_installed, _cvi_new_objfile_connected
+        global _cvi_runtime_simple_installed, _cvi_new_objfile_connected, _cvi_runtime_traps_requested
+        _cvi_runtime_traps_requested = True
+        _install_set_enable_resource_tracking_hook()
         _install_dynamic_traps_for_loaded_runtimes()
         if not _cvi_new_objfile_connected:
             try:
