@@ -89,7 +89,7 @@
                 </div>
               </div>
               <div class="path">{{PROJECT_PATH}}</div>
-              <span class="tag">{{MODE}}</span><span class="tag">{{TARGET_TYPE}}</span>
+              <span class="tag">{{TARGET_TYPE}}</span><span class="tag">{{MODE}}</span>
               {{PROJECT_ACTIONS}}
             </article>
 
@@ -156,25 +156,23 @@
             <span>Compiler, native IDE, discrete Ninja build and environment configuration</span>
           </div>
           <article class="card installation-card">
-            <div class="installation-top-row">
-              <div class="installation-meta">
-                <div class="card-header">
-                  <div class="tile-icon">CFG</div>
-                  <div class="title-stack">
-                    <small>Selected installation</small>
-                    <strong>{{INSTALLATION_LABEL}}</strong>
-                  </div>
-                </div>
-                <div class="path">{{INSTALLATION}}</div>
-                <div class="installation-binaries">
-                  <span class="tag">{{COMPILER}}</span>
-                  <span class="tag">{{IDE}}</span>
-                </div>
+            <div class="card-header">
+              <div class="tile-icon">CFG</div>
+              <div class="title-stack">
+                <small>Selected installation</small>
+                <strong>{{INSTALLATION_LABEL}}</strong>
               </div>
+            </div>
+            <div class="installation-path-row">
+              <div class="path">{{INSTALLATION}}</div>
               <div class="installation-actions">
                 <button data-command="labwindowsCvi.configureInstallation">Select installation</button>
                 <button class="secondary" data-command="labwindowsCvi.checkPrerequisites" title="Run Environment Doctor to verify CVI, Ninja, GDB and C/C++ extension">Check prerequisites</button>
               </div>
+            </div>
+            <div class="installation-binaries">
+              <span class="tag">{{COMPILER}}</span>
+              <span class="tag">{{IDE}}</span>
             </div>
 
             <div class="build-engine-selector">

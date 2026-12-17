@@ -1,12 +1,13 @@
 (function () {
   'use strict';
 
-  const stateEl = document.getElementById('cvi-initial-state');
+  const hasDom = typeof document !== 'undefined';
+  const stateEl = hasDom ? document.getElementById('cvi-initial-state') : null;
   const initialState = stateEl ? JSON.parse(stateEl.textContent || '{}') : {};
 
-  const vscode = acquireVsCodeApi();
+  const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: function () {} };
   const seedText = initialState.seedText || '';
-  const $ = function (id) { return document.getElementById(id); };
+  const $ = function (id) { return hasDom ? document.getElementById(id) : null; };
   const EPS = 1e-12;
 
   function clamp(x, a, b) {
@@ -270,9 +271,9 @@
     return { w, hz, mag: cabs(h), phase: Math.atan2(h.im, h.re) };
   }
 
-  function freqResponse(b, a, N, axis) {
+  function freqResponse(b, a, N, axis, fsOverride) {
     const out = [];
-    const fs = parseNumber($('sampleRate').value, 48000);
+    const fs = fsOverride !== undefined ? fsOverride : parseNumber($('sampleRate') ? $('sampleRate').value : '', 48000);
     const nyq = fs / 2;
     const logAxis = axis === 'log';
     const minHz = Math.max(0.1, nyq / 10000);
@@ -493,6 +494,17 @@
     }
   }
 
+  function evaluateJurySecondOrder(a) {
+    const a1 = a.length > 1 ? a[1] : 0;
+    const a2 = a.length > 2 ? a[2] : 0;
+    const inSecondOrder = a.length === 3;
+    const c1 = 1 + a1 + a2;
+    const c2 = 1 - a1 + a2;
+    const c3 = 1 - a2;
+    const juryStable = inSecondOrder && c1 > 0 && c2 > 0 && c3 > 0;
+    return { inSecondOrder, a1, a2, c1, c2, c3, juryStable };
+  }
+
   function updateJuryTriangle(a) {
     const W = 460;
     const H = 330;
@@ -502,17 +514,12 @@
     const bottom = H - 48;
     const left = pad;
     const right = W - pad;
-    const a1 = a.length > 1 ? a[1] : 0;
-    const a2 = a.length > 2 ? a[2] : 0;
+    const jury = evaluateJurySecondOrder(a);
+    const { inSecondOrder, a1, a2, c1, c2, c3, juryStable } = jury;
+    const px = ((v) => cx + ((v / 2) * (right - left)) / 2)(Math.max(-2.2, Math.min(2.2, a1)));
+    const py = ((v) => top + ((1 - v) / 2) * (bottom - top))(Math.max(-1.2, Math.min(1.2, a2)));
     function x(v) { return cx + ((v / 2) * (right - left)) / 2; }
     function y(v) { return top + ((1 - v) / 2) * (bottom - top); }
-    const inSecondOrder = a.length === 3;
-    const c1 = 1 + a1 + a2;
-    const c2 = 1 - a1 + a2;
-    const c3 = 1 - a2;
-    const juryStable = inSecondOrder && c1 > 0 && c2 > 0 && c3 > 0;
-    const px = x(Math.max(-2.2, Math.min(2.2, a1)));
-    const py = y(Math.max(-1.2, Math.min(1.2, a2)));
     let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '"><rect width="' + W + '" height="' + H + '" fill="transparent"/>';
     for (let tx = -2; tx <= 2; tx += 1) {
       const xx = x(tx);
@@ -539,13 +546,26 @@
       '<br/>Conditions: 1+a1+a2 = ' + fmt(c1, 8) + ' &gt; 0, 1-a1+a2 = ' + fmt(c2, 8) + ' &gt; 0, 1-a2 = ' + fmt(c3, 8) + ' &gt; 0.';
   }
 
-  function updateStability() {
-    const d = normalizeBA(parseCoeffs($('bCoeffs').value), parseCoeffs($('aCoeffs').value));
-    const poleInfo = rootInfo(d.a, 48);
-    const zeroInfo = rootInfo(d.b, 48);
+  function evaluateStability(bCoeffs, aCoeffs, maxDegree) {
+    const d = normalizeBA(bCoeffs, aCoeffs);
+    const limit = maxDegree === undefined ? 48 : maxDegree;
+    const poleInfo = rootInfo(d.a, limit);
+    const zeroInfo = rootInfo(d.b, limit);
     const poles = poleInfo.roots;
     const zeros = zeroInfo.roots;
     const stable = !poleInfo.skipped && poles.every(function (p) { return cabs(p) < 1 - 1e-9; });
+    const maxPole = poles.length ? Math.max.apply(null, poles.map(cabs)) : 0;
+    return { normalized: d, poleInfo, zeroInfo, poles, zeros, stable, maxPole, jury: evaluateJurySecondOrder(d.a) };
+  }
+
+  function updateStability() {
+    const analysis = evaluateStability(parseCoeffs($('bCoeffs').value), parseCoeffs($('aCoeffs').value), 48);
+    const d = analysis.normalized;
+    const poleInfo = analysis.poleInfo;
+    const zeroInfo = analysis.zeroInfo;
+    const poles = analysis.poles;
+    const zeros = analysis.zeros;
+    const stable = analysis.stable;
     const allRoots = poles.concat(zeros);
     const maxR = Math.max(1.2, allRoots.length ? Math.max.apply(null, allRoots.map(cabs).map(function (x) { return Math.ceil(x * 10) / 10; })) : 1.2);
     const W = 420;
@@ -584,7 +604,7 @@
     });
     svg += '<text x="12" y="20" fill="currentColor" font-size="12">o zeros · x poles · graduated unit circle</text></svg>';
     $('poleZeroPlot').innerHTML = svg;
-    const maxPole = poles.length ? Math.max.apply(null, poles.map(cabs)) : 0;
+    const maxPole = analysis.maxPole;
     const skipMsg = (zeroInfo.skipped || poleInfo.skipped)
       ? '<div class="warning">Root display is limited to degree 48. ' +
         (zeroInfo.skipped ? 'Zeros skipped: numerator degree ' + zeroInfo.degree + '. ' : '') +
@@ -615,8 +635,8 @@
     }).join(' + ').split('+ -').join('- ');
   }
 
-  function updateStructures() {
-    const d = normalizeBA(parseCoeffs($('bCoeffs').value), parseCoeffs($('aCoeffs').value));
+  function buildFilterArtifacts(bCoeffs, aCoeffs) {
+    const d = normalizeBA(bCoeffs, aCoeffs);
     const b = d.b;
     const a = d.a;
     let eq = 'y[n] = ';
@@ -624,10 +644,7 @@
     for (let i = 1; i < a.length; i++) {
       eq += ' - (' + fmt(a[i], 8) + ') y[n-' + i + ']';
     }
-    $('differenceEquation').textContent = eq;
     const H = 'H(z) = (' + polyExpr('b', b) + ') / (' + polyExpr('a', a) + ')';
-    $('transferFunction').textContent = H;
-    $('zCurrent').textContent = H + '\n\nPoles are roots of the denominator after multiplying by z^N. Zeros are roots of the numerator.';
     const order = Math.max(b.length, a.length) - 1;
     const code = [];
     code.push('/* Generated by CVI digital filter designer. Coefficients are normalized with a0 = 1. */');
@@ -658,7 +675,20 @@
       code.push('    return y;');
       code.push('}');
     }
-    $('cImplementation').value = code.join('\n');
+    return {
+      normalized: d,
+      differenceEquation: eq,
+      transferFunction: H,
+      cImplementation: code.join('\n')
+    };
+  }
+
+  function updateStructures() {
+    const artifacts = buildFilterArtifacts(parseCoeffs($('bCoeffs').value), parseCoeffs($('aCoeffs').value));
+    $('differenceEquation').textContent = artifacts.differenceEquation;
+    $('transferFunction').textContent = artifacts.transferFunction;
+    $('zCurrent').textContent = artifacts.transferFunction + '\n\nPoles are roots of the denominator after multiplying by z^N. Zeros are roots of the numerator.';
+    $('cImplementation').value = artifacts.cImplementation;
   }
 
   function familyComparison() {
@@ -726,59 +756,100 @@
     vscode.postMessage({ type: 'insertFilterValue', text: text || '' });
   }
 
-  document.querySelectorAll('.tab').forEach(function (button) {
-    button.addEventListener('click', function () {
-      const mode = button.getAttribute('data-mode') || 'design';
-      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === button); });
-      ['Design', 'Response', 'Stability', 'Structures', 'Families', 'Ztransform'].forEach(function (name) {
-        const p = $('panel' + name);
-        if (p) p.hidden = name.toLowerCase() !== mode;
+  if (hasDom) {
+    document.querySelectorAll('.tab').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const mode = button.getAttribute('data-mode') || 'design';
+        document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === button); });
+        ['Design', 'Response', 'Stability', 'Structures', 'Families', 'Ztransform'].forEach(function (name) {
+          const p = $('panel' + name);
+          if (p) p.hidden = name.toLowerCase() !== mode;
+        });
+        updateAll();
       });
+    });
+
+    function bind(id, fn) {
+      const el = $(id);
+      if (!el) return;
+      ['input', 'change', 'keyup', 'compositionend'].forEach(function (evt) { el.addEventListener(evt, fn); });
+      el.addEventListener('paste', function () { setTimeout(fn, 0); });
+    }
+
+    ['designKind', 'filterType', 'sampleRate', 'f0', 'f1', 'qValue', 'gainDb', 'firTaps', 'firWindow'].forEach(function (id) {
+      bind(id, function () {
+        if ($('designKind').value !== 'manual') applyDesignToText();
+        else updateAll();
+      });
+    });
+
+    ['bCoeffs', 'aCoeffs', 'responsePoints', 'dbFloor', 'phaseMode', 'responseXAxis'].forEach(function (id) {
+      bind(id, updateAll);
+    });
+
+    $('applyDesign').addEventListener('click', applyDesignToText);
+    $('normalizeCoeffs').addEventListener('click', function () {
+      const d = normalizeBA(parseCoeffs($('bCoeffs').value), parseCoeffs($('aCoeffs').value));
+      $('bCoeffs').value = coeffText(d.b);
+      $('aCoeffs').value = coeffText(d.a);
       updateAll();
     });
-  });
-
-  function bind(id, fn) {
-    const el = $(id);
-    if (!el) return;
-    ['input', 'change', 'keyup', 'compositionend'].forEach(function (evt) { el.addEventListener(evt, fn); });
-    el.addEventListener('paste', function () { setTimeout(fn, 0); });
-  }
-
-  ['designKind', 'filterType', 'sampleRate', 'f0', 'f1', 'qValue', 'gainDb', 'firTaps', 'firWindow'].forEach(function (id) {
-    bind(id, function () {
-      if ($('designKind').value !== 'manual') applyDesignToText();
-      else updateAll();
+    $('copyCoeffs').addEventListener('click', function () {
+      copyText('b = [' + $('bCoeffs').value + ']\na = [' + $('aCoeffs').value + ']');
     });
-  });
+    $('insertCoeffs').addEventListener('click', function () {
+      insertText('static const double b[] = { ' + $('bCoeffs').value + ' };\nstatic const double a[] = { ' + $('aCoeffs').value + ' };');
+    });
+    $('copyImplementation').addEventListener('click', function () { copyText($('cImplementation').value); });
+    $('insertImplementation').addEventListener('click', function () { insertText($('cImplementation').value); });
 
-  ['bCoeffs', 'aCoeffs', 'responsePoints', 'dbFloor', 'phaseMode', 'responseXAxis'].forEach(function (id) {
-    bind(id, updateAll);
-  });
-
-  $('applyDesign').addEventListener('click', applyDesignToText);
-  $('normalizeCoeffs').addEventListener('click', function () {
-    const d = normalizeBA(parseCoeffs($('bCoeffs').value), parseCoeffs($('aCoeffs').value));
-    $('bCoeffs').value = coeffText(d.b);
-    $('aCoeffs').value = coeffText(d.a);
+    if (seedText && seedText.trim()) {
+      $('bCoeffs').value = seedText;
+      $('designKind').value = 'manual';
+    } else {
+      applyDesignToText();
+    }
     updateAll();
-  });
-  $('copyCoeffs').addEventListener('click', function () {
-    copyText('b = [' + $('bCoeffs').value + ']\na = [' + $('aCoeffs').value + ']');
-  });
-  $('insertCoeffs').addEventListener('click', function () {
-    insertText('static const double b[] = { ' + $('bCoeffs').value + ' };\nstatic const double a[] = { ' + $('aCoeffs').value + ' };');
-  });
-  $('copyImplementation').addEventListener('click', function () { copyText($('cImplementation').value); });
-  $('insertImplementation').addEventListener('click', function () { insertText($('cImplementation').value); });
-
-  if (seedText && seedText.trim()) {
-    $('bCoeffs').value = seedText;
-    $('designKind').value = 'manual';
-  } else {
-    applyDesignToText();
+    setTimeout(updateAll, 0);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(updateAll);
   }
-  updateAll();
-  setTimeout(updateAll, 0);
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(updateAll);
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      clamp,
+      fmt,
+      parseNumber,
+      parseCoeffs,
+      coeffText,
+      sinc,
+      windowValue,
+      normalizeBA,
+      designBiquad,
+      lowpassFir,
+      normalizeFirDc,
+      designFir,
+      c,
+      cadd,
+      csub,
+      cmul,
+      cdiv,
+      cabs,
+      cpowReal,
+      evalPoly,
+      roots,
+      rootInfo,
+      evalResponseAtHz,
+      freqResponse,
+      unwrap,
+      finiteRange,
+      niceStep,
+      nearestIndex,
+      hzLabel,
+      makeXTicks,
+      evaluateJurySecondOrder,
+      evaluateStability,
+      polyExpr,
+      buildFilterArtifacts
+    };
+  }
 }());

@@ -224,22 +224,22 @@ export class CviBuildService {
 
     const items: BuildModePickItem[] = [
       {
-        label: `$(gear) Debug x86`,
+        label: `$(gear) ${modeDescription('debug')}`,
         description: !currentCustom && currentMode === 'debug' ? '✓ compile.exe -debug' : 'compile.exe -debug',
         value: 'debug'
       },
       {
-        label: `$(rocket) Release x86`,
+        label: `$(rocket) ${modeDescription('release')}`,
         description: !currentCustom && currentMode === 'release' ? '✓ compile.exe -release' : 'compile.exe -release',
         value: 'release'
       },
       {
-        label: `$(gear) Debug x64`,
+        label: `$(gear) ${modeDescription('debug64')}`,
         description: !currentCustom && currentMode === 'debug64' ? '✓ compile.exe -debug64' : 'compile.exe -debug64',
         value: 'debug64'
       },
       {
-        label: `$(rocket) Release x64`,
+        label: `$(rocket) ${modeDescription('release64')}`,
         description: !currentCustom && currentMode === 'release64' ? '✓ compile.exe -release64' : 'compile.exe -release64',
         value: 'release64'
       }

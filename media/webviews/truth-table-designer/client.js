@@ -1,6 +1,7 @@
 (function () {
-  const vscode = acquireVsCodeApi();
-  const $ = function (id) { return document.getElementById(id); };
+  const hasDom = typeof document !== 'undefined';
+  const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: function () {} };
+  const $ = function (id) { return hasDom ? document.getElementById(id) : null; };
 
   function splitNames(text) {
     return String(text || '')
@@ -68,48 +69,49 @@
     return flags.map(function (f, i) { return bits[i] ? ('!' + f) : f; }).join(' || ');
   }
 
-  function truthRowsWithValues() {
-    const flags = getTruthFlags();
+  function truthRowsWithValues(flagsArg, outputsArg) {
+    const flags = flagsArg || getTruthFlags();
+    const map = outputsArg || truthOutputs;
     return comboRows(flags.length).map(function (bits) {
-      return { bits, out: truthOutputs.get(truthKey(bits)) || '0' };
+      return { bits, out: map.get(truthKey(bits)) || '0' };
     });
   }
 
-  function dnfExpr(lang) {
-    const flags = getTruthFlags();
-    const ones = truthRowsWithValues().filter(function (r) { return r.out === '1'; });
+  function dnfExpr(lang, flagsArg, outputsArg) {
+    const flags = flagsArg || getTruthFlags();
+    const ones = truthRowsWithValues(flags, outputsArg).filter(function (r) { return r.out === '1'; });
     if (!flags.length) return '0';
     if (!ones.length) return lang === 'python' ? 'False' : '0';
     return ones.map(function (r) { return '(' + termFor(flags, r.bits, lang) + ')'; }).join(lang === 'python' ? ' or ' : ' || ');
   }
 
-  function cnfExpr() {
-    const flags = getTruthFlags();
-    const zeros = truthRowsWithValues().filter(function (r) { return r.out === '0'; });
+  function cnfExpr(flagsArg, outputsArg) {
+    const flags = flagsArg || getTruthFlags();
+    const zeros = truthRowsWithValues(flags, outputsArg).filter(function (r) { return r.out === '0'; });
     if (!flags.length) return '1';
     if (!zeros.length) return '1';
     return zeros.map(function (r) { return '(' + maxTermFor(flags, r.bits) + ')'; }).join(' && ');
   }
 
-  function markdownTruth() {
-    const flags = getTruthFlags();
-    const out = cIdent($('truthOutputName').value || 'out');
+  function markdownTruth(flagsArg, outputNameArg, outputsArg) {
+    const flags = flagsArg || getTruthFlags();
+    const out = cIdent(outputNameArg !== undefined ? outputNameArg : ($('truthOutputName').value || 'out'));
     const header = '| ' + flags.concat([out]).join(' | ') + ' |';
     const sep = '| ' + flags.concat([out]).map(function () { return '---'; }).join(' | ') + ' |';
-    const rows = truthRowsWithValues().map(function (r) { return '| ' + r.bits.concat([r.out]).join(' | ') + ' |'; });
+    const rows = truthRowsWithValues(flags, outputsArg).map(function (r) { return '| ' + r.bits.concat([r.out]).join(' | ') + ' |'; });
     return [header, sep].concat(rows).join('\n');
   }
 
-  function csvTruth() {
-    const flags = getTruthFlags();
-    const out = cIdent($('truthOutputName').value || 'out');
-    return [flags.concat([out]).join(',')].concat(truthRowsWithValues().map(function (r) { return r.bits.concat([r.out]).join(','); })).join('\n');
+  function csvTruth(flagsArg, outputNameArg, outputsArg) {
+    const flags = flagsArg || getTruthFlags();
+    const out = cIdent(outputNameArg !== undefined ? outputNameArg : ($('truthOutputName').value || 'out'));
+    return [flags.concat([out]).join(',')].concat(truthRowsWithValues(flags, outputsArg).map(function (r) { return r.bits.concat([r.out]).join(','); })).join('\n');
   }
 
-  function cLookup() {
-    const flags = getTruthFlags();
-    const out = cIdent($('truthOutputName').value || 'out');
-    const rows = truthRowsWithValues();
+  function cLookup(flagsArg, outputNameArg, outputsArg) {
+    const flags = flagsArg || getTruthFlags();
+    const out = cIdent(outputNameArg !== undefined ? outputNameArg : ($('truthOutputName').value || 'out'));
+    const rows = truthRowsWithValues(flags, outputsArg);
     const values = rows.map(function (r) { return r.out === 'X' ? '0' : r.out; }).join(', ');
     const maskLines = flags.map(function (f, i) {
       const shift = flags.length - 1 - i;
@@ -222,9 +224,7 @@
   function enumName(name) { return 'STATE_' + cIdent(name).toUpperCase(); }
   function eventName(name) { return 'EV_' + cIdent(name).toUpperCase(); }
 
-  function updateMealyGenerated() {
-    const states = getMealyStates();
-    const inputs = getMealyInputs();
+  function buildMealyCode(states, inputs, transitionsMap) {
     const lines = [];
     lines.push('typedef enum');
     lines.push('{');
@@ -244,7 +244,7 @@
       lines.push('        switch (event)');
       lines.push('        {');
       inputs.forEach(function (inp) {
-        const rec = mealyTransitions.get(transitionKey(st, inp)) || { next: st, output: '0' };
+        const rec = transitionsMap.get(transitionKey(st, inp)) || { next: st, output: '0' };
         lines.push('        case ' + eventName(inp) + ': if (output) *output = ' + (rec.output || '0') + '; return ' + enumName(rec.next || st) + ';');
       });
       lines.push('        default: return state;');
@@ -253,7 +253,11 @@
     lines.push('    default: return state;');
     lines.push('    }');
     lines.push('}');
-    $('mealyGenerated').value = lines.join('\n');
+    return lines.join('\n');
+  }
+
+  function updateMealyGenerated() {
+    $('mealyGenerated').value = buildMealyCode(getMealyStates(), getMealyInputs(), mealyTransitions);
   }
 
   function mealyFaultExample() {
@@ -282,9 +286,9 @@
   function getMooreStates() { return unique(splitNames($('mooreStates').value)).slice(0, 20); }
   function getMooreInputs() { return unique(splitNames($('mooreInputs').value)).slice(0, 20); }
 
-  function mooreOutputMap() {
+  function parseMooreOutputMap(text) {
     const map = {};
-    String($('mooreOutputs').value || '').split(String.fromCharCode(10)).forEach(function (line) {
+    String(text || '').split(String.fromCharCode(10)).forEach(function (line) {
       const idx = String(line || '').indexOf(':');
       if (idx >= 0) {
         const name = cIdent(String(line).slice(0, idx).trim());
@@ -293,6 +297,10 @@
       }
     });
     return map;
+  }
+
+  function mooreOutputMap() {
+    return parseMooreOutputMap($('mooreOutputs').value);
   }
 
   function renderMoore() {
@@ -317,10 +325,7 @@
     updateMooreGenerated();
   }
 
-  function updateMooreGenerated() {
-    const states = getMooreStates();
-    const inputs = getMooreInputs();
-    const outs = mooreOutputMap();
+  function buildMooreCode(states, inputs, outs, transitionsMap) {
     const lines = [];
     lines.push('typedef enum');
     lines.push('{');
@@ -347,7 +352,7 @@
       lines.push('        switch (event)');
       lines.push('        {');
       inputs.forEach(function (inp) {
-        const next = mooreTransitions.get(transitionKey(st, inp)) || st;
+        const next = transitionsMap.get(transitionKey(st, inp)) || st;
         lines.push('        case ' + eventName(inp) + ': return ' + enumName(next) + ';');
       });
       lines.push('        default: return state;');
@@ -356,7 +361,11 @@
     lines.push('    default: return state;');
     lines.push('    }');
     lines.push('}');
-    $('mooreGenerated').value = lines.join('\n');
+    return lines.join('\n');
+  }
+
+  function updateMooreGenerated() {
+    $('mooreGenerated').value = buildMooreCode(getMooreStates(), getMooreInputs(), mooreOutputMap(), mooreTransitions);
   }
 
   function mooreFaultExample() {
@@ -374,49 +383,75 @@
     renderMoore();
   }
 
-  document.querySelectorAll('.tab').forEach(function (button) {
-    button.addEventListener('click', function () {
-      const mode = button.getAttribute('data-mode') || 'truth';
-      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === button); });
-      $('panelTruth').hidden = mode !== 'truth';
-      $('panelMealy').hidden = mode !== 'mealy';
-      $('panelMoore').hidden = mode !== 'moore';
-      if (mode === 'truth') renderTruthRows();
-      if (mode === 'mealy') renderMealy();
-      if (mode === 'moore') renderMoore();
+  if (hasDom) {
+    document.querySelectorAll('.tab').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const mode = button.getAttribute('data-mode') || 'truth';
+        document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === button); });
+        $('panelTruth').hidden = mode !== 'truth';
+        $('panelMealy').hidden = mode !== 'mealy';
+        $('panelMoore').hidden = mode !== 'moore';
+        if (mode === 'truth') renderTruthRows();
+        if (mode === 'mealy') renderMealy();
+        if (mode === 'moore') renderMoore();
+      });
     });
-  });
 
-  ['truthInputs', 'truthOutputName', 'truthInsertFormat'].forEach(function (id) {
-    $(id).addEventListener('input', renderTruthRows);
-    $(id).addEventListener('change', renderTruthRows);
-  });
-  $('truthAllZero').addEventListener('click', function () { setAllTruth('0'); });
-  $('truthAllOne').addEventListener('click', function () { setAllTruth('1'); });
-  $('truthOneWhenOnlyFirst').addEventListener('click', setTruthFirstOnly);
-  $('truthDefaultExample').addEventListener('click', setTruthSafetyExample);
-  $('copyTruth').addEventListener('click', function () { copyText($('truthGenerated').value); });
-  $('insertTruth').addEventListener('click', function () { insertText($('truthGenerated').value); });
+    ['truthInputs', 'truthOutputName', 'truthInsertFormat'].forEach(function (id) {
+      $(id).addEventListener('input', renderTruthRows);
+      $(id).addEventListener('change', renderTruthRows);
+    });
+    $('truthAllZero').addEventListener('click', function () { setAllTruth('0'); });
+    $('truthAllOne').addEventListener('click', function () { setAllTruth('1'); });
+    $('truthOneWhenOnlyFirst').addEventListener('click', setTruthFirstOnly);
+    $('truthDefaultExample').addEventListener('click', setTruthSafetyExample);
+    $('copyTruth').addEventListener('click', function () { copyText($('truthGenerated').value); });
+    $('insertTruth').addEventListener('click', function () { insertText($('truthGenerated').value); });
 
-  ['mealyStates', 'mealyInputs', 'mealyOutputDefault'].forEach(function (id) {
-    $(id).addEventListener('change', renderMealy);
-    $(id).addEventListener('input', function () { updateMealyGenerated(); });
-  });
-  $('mealyBuild').addEventListener('click', renderMealy);
-  $('mealyFaultExample').addEventListener('click', mealyFaultExample);
-  $('copyMealy').addEventListener('click', function () { copyText($('mealyGenerated').value); });
-  $('insertMealy').addEventListener('click', function () { insertText($('mealyGenerated').value); });
+    ['mealyStates', 'mealyInputs', 'mealyOutputDefault'].forEach(function (id) {
+      $(id).addEventListener('change', renderMealy);
+      $(id).addEventListener('input', function () { updateMealyGenerated(); });
+    });
+    $('mealyBuild').addEventListener('click', renderMealy);
+    $('mealyFaultExample').addEventListener('click', mealyFaultExample);
+    $('copyMealy').addEventListener('click', function () { copyText($('mealyGenerated').value); });
+    $('insertMealy').addEventListener('click', function () { insertText($('mealyGenerated').value); });
 
-  ['mooreStates', 'mooreInputs', 'mooreOutputs'].forEach(function (id) {
-    $(id).addEventListener('change', renderMoore);
-    $(id).addEventListener('input', function () { updateMooreGenerated(); });
-  });
-  $('mooreBuild').addEventListener('click', renderMoore);
-  $('mooreFaultExample').addEventListener('click', mooreFaultExample);
-  $('copyMoore').addEventListener('click', function () { copyText($('mooreGenerated').value); });
-  $('insertMoore').addEventListener('click', function () { insertText($('mooreGenerated').value); });
+    ['mooreStates', 'mooreInputs', 'mooreOutputs'].forEach(function (id) {
+      $(id).addEventListener('change', renderMoore);
+      $(id).addEventListener('input', function () { updateMooreGenerated(); });
+    });
+    $('mooreBuild').addEventListener('click', renderMoore);
+    $('mooreFaultExample').addEventListener('click', mooreFaultExample);
+    $('copyMoore').addEventListener('click', function () { copyText($('mooreGenerated').value); });
+    $('insertMoore').addEventListener('click', function () { insertText($('mooreGenerated').value); });
 
-  renderTruthRows();
-  renderMealy();
-  renderMoore();
+    renderTruthRows();
+    renderMealy();
+    renderMoore();
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      splitNames,
+      unique,
+      cIdent,
+      comboRows,
+      truthKey,
+      termFor,
+      maxTermFor,
+      truthRowsWithValues,
+      dnfExpr,
+      cnfExpr,
+      markdownTruth,
+      csvTruth,
+      cLookup,
+      transitionKey,
+      enumName,
+      eventName,
+      buildMealyCode,
+      parseMooreOutputMap,
+      buildMooreCode
+    };
+  }
 }());

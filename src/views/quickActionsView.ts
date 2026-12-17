@@ -77,19 +77,31 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
   }
 
   getChildren(element?: QuickActionNode): QuickActionNode[] {
+    if (element?.id === 'category_tools') {
+      return [
+        action('Character Table / Converter', 'labwindowsCvi.context.openCharacterTable', 'symbol-string', undefined, 'Open Character table / converter'),
+        action('Color Value Picker', 'labwindowsCvi.context.insertColorValue', 'symbol-color', undefined, 'Open Insert color value picker'),
+        action('Digital Filter Designer', 'labwindowsCvi.context.openDigitalFilterDesigner', 'pulse', undefined, 'Open Digital filter designer'),
+        action('Number / Bit Converter', 'labwindowsCvi.context.openNumberConverter', 'symbol-numeric', undefined, 'Open Number / bit converter'),
+        action('Truth Table / FSM Designer', 'labwindowsCvi.context.openTruthTableDesigner', 'table', undefined, 'Open Truth table / FSM designer')
+      ];
+    }
+
     const workspace = this.workspaces.currentWorkspace;
     const ref = this.workspaces.activeProjectRef;
     if (!workspace) {
       return [
         info('No workspace loaded', 'Open or create a CVI workspace to display the active target summary.', 'info'),
         action('Open workspace or project…', 'labwindowsCvi.openWorkspace', 'folder-opened'),
-        action('Create workspace and project…', 'labwindowsCvi.createWorkspaceProject', 'new-folder')
+        action('Create workspace and project…', 'labwindowsCvi.createWorkspaceProject', 'new-folder'),
+        toolsCategoryNode()
       ];
     }
     if (!ref?.exists) {
       return [
         info('No active project', 'Select an existing project in the workspace tree.', 'info'),
-        action('Open workspace or project…', 'labwindowsCvi.openWorkspace', 'folder-opened')
+        action('Open workspace or project…', 'labwindowsCvi.openWorkspace', 'folder-opened'),
+        toolsCategoryNode()
       ];
     }
 
@@ -98,7 +110,7 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
       return [];
     }
 
-    // Root level: return Top-Level "Build" and "Run" categories
+    // Root level: return Top-Level "Build", "Run", and "Tools" categories
     if (!element) {
       return [
         {
@@ -116,7 +128,8 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
           collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
           contextValue: 'cviQuickActionCategory',
           tooltip: 'Debugging and runtime launch options'
-        }
+        },
+        toolsCategoryNode()
       ];
     }
 
@@ -352,6 +365,17 @@ export class QuickActionsView implements vscode.TreeDataProvider<QuickActionNode
       dependencies: (settings.dependencies?.length ?? 0) === 0 ? 'None' : String(settings.dependencies.length)
     };
   }
+}
+
+function toolsCategoryNode(): QuickActionNode {
+  return {
+    id: 'category_tools',
+    label: 'Tools',
+    icon: 'wrench',
+    collapsibleState: vscode.TreeItemCollapsibleState.Collapsed,
+    contextValue: 'cviQuickActionCategory',
+    tooltip: 'Utility webviews for character tables, color picking, number conversion, truth tables, and digital filters'
+  };
 }
 
 function info(label: string, description: string, icon: string): QuickActionNode {

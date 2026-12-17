@@ -201,7 +201,7 @@ async function openCharacterTable(context: vscode.ExtensionContext): Promise<voi
   const initialText = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection) : 'A';
   const panel = vscode.window.createWebviewPanel(
     'cviCharacterTable',
-    'CVI: Character table / converter',
+    'Character table / converter',
     vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: webviewLocalResourceRoots(context.extensionUri) }
   );
@@ -231,7 +231,7 @@ async function openNumberConverter(context: vscode.ExtensionContext): Promise<vo
   const initial = escapeHtml(initialText && initialText.trim() ? initialText.trim() : '0x2A');
   const panel = vscode.window.createWebviewPanel(
     'cviNumberBitConverter',
-    'CVI: Number / bit converter',
+    'Number / bit converter',
     vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: webviewLocalResourceRoots(context.extensionUri) }
   );
@@ -261,7 +261,7 @@ async function openTruthTableDesigner(context: vscode.ExtensionContext): Promise
   const editor = vscode.window.activeTextEditor;
   const panel = vscode.window.createWebviewPanel(
     'cviTruthTableDesigner',
-    'CVI: Truth table / FSM designer',
+    'Truth table / FSM designer',
     vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: webviewLocalResourceRoots(context.extensionUri) }
   );
@@ -290,7 +290,7 @@ async function openDigitalFilterDesigner(context: vscode.ExtensionContext): Prom
   const initialText = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection) : '';
   const panel = vscode.window.createWebviewPanel(
     'cviDigitalFilterDesigner',
-    'CVI: Digital filter designer',
+    'Digital filter designer',
     vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: webviewLocalResourceRoots(context.extensionUri) }
   );

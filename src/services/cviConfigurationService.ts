@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { CviParser } from '../model/cviParser';
-import { CviBuildMode, CviWorkspaceProjectRef } from '../model/types';
+import { CviBuildMode, CviWorkspaceProjectRef, modeDescription } from '../model/types';
 import { CviWorkspaceService } from './cviWorkspaceService';
 
 export class CviConfigurationService {
@@ -52,25 +52,25 @@ export class CviConfigurationService {
         kind: vscode.QuickPickItemKind.Separator
       } as any,
       {
-        label: '$(gear) Debug x86',
+        label: `$(gear) ${modeDescription('debug')}`,
         description: !currentCustom && currentMode === 'debug' ? '✓ Standard 32-bit Debug configuration' : 'Standard 32-bit Debug configuration',
         actionId: 'setActive',
         standardMode: 'debug'
       },
       {
-        label: '$(rocket) Release x86',
+        label: `$(rocket) ${modeDescription('release')}`,
         description: !currentCustom && currentMode === 'release' ? '✓ Standard 32-bit Release configuration' : 'Standard 32-bit Release configuration',
         actionId: 'setActive',
         standardMode: 'release'
       },
       {
-        label: '$(gear) Debug x64',
+        label: `$(gear) ${modeDescription('debug64')}`,
         description: !currentCustom && currentMode === 'debug64' ? '✓ Standard 64-bit Debug configuration' : 'Standard 64-bit Debug configuration',
         actionId: 'setActive',
         standardMode: 'debug64'
       },
       {
-        label: '$(rocket) Release x64',
+        label: `$(rocket) ${modeDescription('release64')}`,
         description: !currentCustom && currentMode === 'release64' ? '✓ Standard 64-bit Release configuration' : 'Standard 64-bit Release configuration',
         actionId: 'setActive',
         standardMode: 'release64'
@@ -161,7 +161,7 @@ export class CviConfigurationService {
     const workspacePath = this.workspaces.currentWorkspace?.path;
     const sourceOptions: CopySourceItem[] = [
       {
-        label: '$(gear) Debug x64 (Standard 64-bit Debug)',
+        label: `$(gear) ${modeDescription('debug64')} (Standard 64-bit Debug)`,
         description: 'Copies 64-bit Debug settings from the current workspace/project',
         isCopy: true,
         value: 'debug64',
@@ -169,7 +169,7 @@ export class CviConfigurationService {
         isRelease: false
       },
       {
-        label: '$(rocket) Release x64 (Standard 64-bit Release)',
+        label: `$(rocket) ${modeDescription('release64')} (Standard 64-bit Release)`,
         description: 'Copies 64-bit Release settings from the current workspace/project',
         isCopy: true,
         value: 'release64',
@@ -177,7 +177,7 @@ export class CviConfigurationService {
         isRelease: true
       },
       {
-        label: '$(gear) Debug x86 (Standard 32-bit Debug)',
+        label: `$(gear) ${modeDescription('debug')} (Standard 32-bit Debug)`,
         description: 'Copies 32-bit Debug settings from the current workspace/project',
         isCopy: true,
         value: 'debug',
@@ -185,7 +185,7 @@ export class CviConfigurationService {
         isRelease: false
       },
       {
-        label: '$(rocket) Release x86 (Standard 32-bit Release)',
+        label: `$(rocket) ${modeDescription('release')} (Standard 32-bit Release)`,
         description: 'Copies 32-bit Release settings from the current workspace/project',
         isCopy: true,
         value: 'release',

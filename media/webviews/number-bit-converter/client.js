@@ -1,6 +1,7 @@
 (function () {
-  const vscode = acquireVsCodeApi();
-  const $ = function (id) { return document.getElementById(id); };
+  const hasDom = typeof document !== 'undefined';
+  const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: function () {} };
+  const $ = function (id) { return hasDom ? document.getElementById(id) : null; };
 
   function cleanToken(text) {
     return String(text || '').trim().replace(/_/g, '');
@@ -111,14 +112,15 @@
     return '0x' + Number(byte & 255).toString(16).toUpperCase().padStart(2, '0');
   }
 
-  function conversionOutputs() {
-    const width = widthValue();
-    const base = $('inputBase') ? $('inputBase').value : 'auto';
-    let parsed = parseBigIntLiteral($('numberInput') ? $('numberInput').value : '', base === 'gray' ? 'bin' : base);
+  function computeBaseConversion(opts) {
+    const width = opts && opts.width !== undefined ? opts.width : widthValue();
+    const base = opts && opts.base !== undefined ? opts.base : ($('inputBase') ? $('inputBase').value : 'auto');
+    const rawInput = opts && opts.input !== undefined ? opts.input : ($('numberInput') ? $('numberInput').value : '');
+    let parsed = parseBigIntLiteral(rawInput, base === 'gray' ? 'bin' : base);
     if (parsed === undefined) return { error: 'Unsupported number format.' };
     if (base === 'gray') parsed = grayToBinaryValue(parsed);
     const unsigned = twosComplementValue(parsed, width);
-    const signedMode = $('signedMode') && $('signedMode').value === 'signed';
+    const signedMode = opts && opts.signed !== undefined ? Boolean(opts.signed) : ($('signedMode') && $('signedMode').value === 'signed');
     const display = signedMode ? signedFromUnsigned(unsigned, width) : unsigned;
     const bits = binMsb(unsigned, width);
     const grayBits = binMsb(binaryToGrayValue(unsigned), width);
@@ -135,6 +137,10 @@
       oct: octValue(unsigned),
       byteshex: bytesOf(unsigned, width).map(byteHex).join(', ')
     };
+  }
+
+  function conversionOutputs() {
+    return computeBaseConversion({});
   }
 
   function updateConversion() {
@@ -162,17 +168,17 @@
     return out[key] || out.dec || '';
   }
 
-  function opResult() {
-    const width = Number.parseInt($('opWidth') ? $('opWidth').value : '32', 10) || 32;
+  function computeBitOperation(opts) {
+    const width = (opts && opts.width !== undefined ? opts.width : Number.parseInt($('opWidth') ? $('opWidth').value : '32', 10)) || 32;
     const m = maskFor(width);
-    const a = parseBigIntLiteral($('opA') ? $('opA').value : '', 'auto');
-    const bRaw = parseBigIntLiteral($('opB') ? $('opB').value : '', 'auto');
+    const a = parseBigIntLiteral(opts && opts.a !== undefined ? opts.a : ($('opA') ? $('opA').value : ''), 'auto');
+    const bRaw = parseBigIntLiteral(opts && opts.b !== undefined ? opts.b : ($('opB') ? $('opB').value : ''), 'auto');
     if (a === undefined || bRaw === undefined) return { error: 'Unsupported A or B value.' };
     const A = a & m;
     const B = bRaw & m;
     const shift = Number(bRaw % BigInt(width || 1));
     let r = 0n;
-    const op = $('bitOperation') ? $('bitOperation').value : 'and';
+    const op = (opts && opts.op) || ($('bitOperation') ? $('bitOperation').value : 'and');
     if (op === 'and') r = A & B;
     else if (op === 'or') r = A | B;
     else if (op === 'xor') r = A ^ B;
@@ -184,6 +190,10 @@
     else if (op === 'mask') r = A & ((1n << BigInt(Math.max(0, shift))) - 1n);
     r &= m;
     return { width, value: r, dec: r.toString(10), hex: hexValue(r, width), bin: '0b' + groupBits(binMsb(r, width)) };
+  }
+
+  function opResult() {
+    return computeBitOperation({});
   }
 
   function updateOps() {
@@ -213,9 +223,9 @@
     return out;
   }
 
-  function bytesFromArrayInput() {
-    const raw = $('arrayInput') ? $('arrayInput').value : '';
-    const mode = $('arrayInputMode') ? $('arrayInputMode').value : 'auto';
+  function bytesFromArrayInput(rawOverride, modeOverride) {
+    const raw = rawOverride !== undefined ? rawOverride : ($('arrayInput') ? $('arrayInput').value : '');
+    const mode = modeOverride !== undefined ? modeOverride : ($('arrayInputMode') ? $('arrayInputMode').value : 'auto');
     if (mode === 'text') return Array.from(raw).map(function (ch) { return ch.codePointAt(0) & 0xFF; });
     if (mode === 'binaryString') {
       const clean = raw.replace(/[^01]/g, '');
@@ -242,30 +252,48 @@
     return v;
   }
 
-  function updateArray() {
-    const bytes = bytesFromArrayInput();
-    if (!bytes) {
-      ['arrayBytes', 'arrayBits', 'arrayDec', 'arrayHex'].forEach(function (id) {
-        $(id).textContent = 'Unsupported byte array.';
-      });
-      $('arrayRows').innerHTML = '';
-      return;
-    }
+  function computeByteArray(opts) {
+    const bytes = bytesFromArrayInput(
+      opts && opts.raw !== undefined ? opts.raw : undefined,
+      opts && opts.inputMode !== undefined ? opts.inputMode : undefined
+    );
+    if (!bytes) return { error: 'Unsupported byte array.' };
     const source = bytes.map(function (v, i) { return { byte: v, sourceIndex: i }; });
-    if ($('arrayDirection') && $('arrayDirection').value === 'reverse') source.reverse();
-    const bitOrder = $('bitOrder') ? $('bitOrder').value : 'msb';
+    const direction = opts && opts.direction !== undefined ? opts.direction : ($('arrayDirection') ? $('arrayDirection').value : 'normal');
+    if (direction === 'reverse') source.reverse();
+    const bitOrder = opts && opts.bitOrder !== undefined ? opts.bitOrder : ($('bitOrder') ? $('bitOrder').value : 'msb');
     const orderedBits = source.map(function (entry) {
       const bits = byteBits(entry.byte);
       return bitOrder === 'lsb' ? bits.split('').reverse().join('') : bits;
     });
-    const aggregate = aggregateBytes(source.map(function (e) { return e.byte; }), $('aggregateEndian') ? $('aggregateEndian').value : 'big');
-    $('arrayBytes').textContent = source.map(function (e) { return byteHex(e.byte); }).join(', ');
-    $('arrayBits').textContent = orderedBits.join(' ');
-    $('arrayDec').textContent = aggregate.toString(10);
-    $('arrayHex').textContent = '0x' + aggregate.toString(16).toUpperCase();
-    $('arrayRows').innerHTML = source.map(function (e, i) {
+    const endian = opts && opts.aggregateEndian !== undefined ? opts.aggregateEndian : ($('aggregateEndian') ? $('aggregateEndian').value : 'big');
+    const aggregate = aggregateBytes(source.map(function (e) { return e.byte; }), endian);
+    return {
+      source,
+      bitOrder,
+      bytesText: source.map(function (e) { return byteHex(e.byte); }).join(', '),
+      bitsText: orderedBits.join(' '),
+      decText: aggregate.toString(10),
+      hexText: '0x' + aggregate.toString(16).toUpperCase()
+    };
+  }
+
+  function updateArray() {
+    const res = computeByteArray({});
+    if (res.error) {
+      ['arrayBytes', 'arrayBits', 'arrayDec', 'arrayHex'].forEach(function (id) {
+        $(id).textContent = res.error;
+      });
+      $('arrayRows').innerHTML = '';
+      return;
+    }
+    $('arrayBytes').textContent = res.bytesText;
+    $('arrayBits').textContent = res.bitsText;
+    $('arrayDec').textContent = res.decText;
+    $('arrayHex').textContent = res.hexText;
+    $('arrayRows').innerHTML = res.source.map(function (e, i) {
       const bits = byteBits(e.byte);
-      const selected = bitOrder === 'lsb' ? bits.split('').reverse().join('') : bits;
+      const selected = res.bitOrder === 'lsb' ? bits.split('').reverse().join('') : bits;
       return '<tr><td>' + i + '</td><td>' + e.sourceIndex + '</td><td>' + e.byte + '</td><td>' + byteHex(e.byte) + '</td><td>' + bits + '</td><td>' + selected + '</td></tr>';
     }).join('');
   }
@@ -287,60 +315,88 @@
     });
   }
 
-  ['numberInput', 'inputBase', 'bitWidth', 'customWidth', 'signedMode', 'insertFormat'].forEach(function (id) {
-    bind(id, updateConversion);
-  });
-  ['opA', 'opB', 'bitOperation', 'opWidth'].forEach(function (id) {
-    bind(id, updateOps);
-  });
-  ['arrayInput', 'arrayInputMode', 'arrayDirection', 'bitOrder', 'aggregateEndian'].forEach(function (id) {
-    bind(id, updateArray);
-  });
-
-  document.querySelectorAll('.tab').forEach(function (button) {
-    button.addEventListener('click', function () {
-      const mode = button.getAttribute('data-mode') || 'convert';
-      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === button); });
-      $('panelConvert').hidden = mode !== 'convert';
-      $('panelOps').hidden = mode !== 'ops';
-      $('panelArray').hidden = mode !== 'array';
-      refreshAll();
+  if (hasDom) {
+    ['numberInput', 'inputBase', 'bitWidth', 'customWidth', 'signedMode', 'insertFormat'].forEach(function (id) {
+      bind(id, updateConversion);
     });
-  });
+    ['opA', 'opB', 'bitOperation', 'opWidth'].forEach(function (id) {
+      bind(id, updateOps);
+    });
+    ['arrayInput', 'arrayInputMode', 'arrayDirection', 'bitOrder', 'aggregateEndian'].forEach(function (id) {
+      bind(id, updateArray);
+    });
 
-  function copyText(text) {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text || '');
-    } catch {
-      // ignore
+    document.querySelectorAll('.tab').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const mode = button.getAttribute('data-mode') || 'convert';
+        document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === button); });
+        $('panelConvert').hidden = mode !== 'convert';
+        $('panelOps').hidden = mode !== 'ops';
+        $('panelArray').hidden = mode !== 'array';
+        refreshAll();
+      });
+    });
+
+    function copyText(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text || '');
+      } catch {
+        // ignore
+      }
+      vscode.postMessage({ type: 'copyNumberValue', text: text || '' });
     }
-    vscode.postMessage({ type: 'copyNumberValue', text: text || '' });
+
+    $('copyConversion').addEventListener('click', function () {
+      const out = conversionOutputs();
+      if (out.error) return;
+      copyText('dec: ' + out.dec + '\nhex: ' + out.hex + '\nbin MSB: ' + out.binmsb + '\nbin LSB: ' + out.binlsb + '\ngray: ' + out.gray + '\nbytes: ' + out.byteshex);
+    });
+    $('insertConversion').addEventListener('click', function () {
+      vscode.postMessage({ type: 'insertNumberValue', text: selectedConversionValue() });
+    });
+    $('copyOp').addEventListener('click', function () {
+      const out = opResult();
+      if (!out.error) copyText(out.hex);
+    });
+    $('insertOp').addEventListener('click', function () {
+      const out = opResult();
+      if (!out.error) vscode.postMessage({ type: 'insertNumberValue', text: out.hex });
+    });
+    $('copyArray').addEventListener('click', function () {
+      copyText('bytes: ' + $('arrayBytes').textContent + '\nbits: ' + $('arrayBits').textContent + '\ndec: ' + $('arrayDec').textContent + '\nhex: ' + $('arrayHex').textContent);
+    });
+    $('insertArray').addEventListener('click', function () {
+      vscode.postMessage({ type: 'insertNumberValue', text: $('arrayBits').textContent || '' });
+    });
+
+    refreshAll();
+    setTimeout(refreshAll, 0);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refreshAll);
   }
 
-  $('copyConversion').addEventListener('click', function () {
-    const out = conversionOutputs();
-    if (out.error) return;
-    copyText('dec: ' + out.dec + '\nhex: ' + out.hex + '\nbin MSB: ' + out.binmsb + '\nbin LSB: ' + out.binlsb + '\ngray: ' + out.gray + '\nbytes: ' + out.byteshex);
-  });
-  $('insertConversion').addEventListener('click', function () {
-    vscode.postMessage({ type: 'insertNumberValue', text: selectedConversionValue() });
-  });
-  $('copyOp').addEventListener('click', function () {
-    const out = opResult();
-    if (!out.error) copyText(out.hex);
-  });
-  $('insertOp').addEventListener('click', function () {
-    const out = opResult();
-    if (!out.error) vscode.postMessage({ type: 'insertNumberValue', text: out.hex });
-  });
-  $('copyArray').addEventListener('click', function () {
-    copyText('bytes: ' + $('arrayBytes').textContent + '\nbits: ' + $('arrayBits').textContent + '\ndec: ' + $('arrayDec').textContent + '\nhex: ' + $('arrayHex').textContent);
-  });
-  $('insertArray').addEventListener('click', function () {
-    vscode.postMessage({ type: 'insertNumberValue', text: $('arrayBits').textContent || '' });
-  });
-
-  refreshAll();
-  setTimeout(refreshAll, 0);
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refreshAll);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      cleanToken,
+      maskFor,
+      parseBigIntLiteral,
+      twosComplementValue,
+      signedFromUnsigned,
+      padBits,
+      binMsb,
+      groupBits,
+      binaryToGrayValue,
+      grayToBinaryValue,
+      hexValue,
+      octValue,
+      bytesOf,
+      byteHex,
+      parseByteTokens,
+      bytesFromArrayInput,
+      byteBits,
+      aggregateBytes,
+      computeBaseConversion,
+      computeBitOperation,
+      computeByteArray
+    };
+  }
 }());

@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { formatConfigurationLabel } from '../services/cviBuildDiagnostics';
 import { CviBuildService } from '../services/cviBuildService';
 import { CviInstallationService } from '../services/cviInstallationService';
 import { CviWorkspaceService } from '../services/cviWorkspaceService';
@@ -19,7 +20,12 @@ export class HomePanel implements vscode.Disposable {
   ) {
     this.disposables.push(this.workspaces.onDidChange(() => this.update()));
     this.disposables.push(vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('labwindowsCvi.showHomeOnStartup') || e.affectsConfiguration('labwindowsCvi.buildEngine')) {
+      if (
+        e.affectsConfiguration('labwindowsCvi.showHomeOnStartup') ||
+        e.affectsConfiguration('labwindowsCvi.buildEngine') ||
+        e.affectsConfiguration('labwindowsCvi.buildMode') ||
+        e.affectsConfiguration('labwindowsCvi.customBuildConfiguration')
+      ) {
         this.update();
       }
     }));
@@ -222,11 +228,13 @@ export class HomePanel implements vscode.Disposable {
     const installationLabel = installation
       ? (installation.version ? `LabWindows/CVI ${installation.version}` : (installation.label || 'LabWindows/CVI'))
       : 'No LabWindows/CVI installation selected';
-    const mode = this.builds.buildMode;
+    const cfg = vscode.workspace.getConfiguration('labwindowsCvi');
+    const customConfig = cfg.get<string>('customBuildConfiguration', '').trim();
+    const mode = formatConfigurationLabel(this.builds.buildMode, customConfig);
     const activeProjectDetails = activeProject ? this.workspaces.getProject(activeProject) : undefined;
     const extensionVersion = String(this.context.extension?.packageJSON?.version ?? '0.0.0');
-    const showAtStartup = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('showHomeOnStartup', true);
-    const buildEngine = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('buildEngine', 'ninja');
+    const showAtStartup = cfg.get<boolean>('showHomeOnStartup', true);
+    const buildEngine = cfg.get<string>('buildEngine', 'ninja');
 
     this.panel.webview.html = renderHtml(this.panel.webview, this.context.extensionUri, {
       workspace: workspace?.path,

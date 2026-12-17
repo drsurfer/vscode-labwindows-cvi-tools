@@ -202,7 +202,7 @@ interface WebviewMessage {
 }
 
 interface PackEditorMessage {
-  type: 'savePack' | 'openJson' | 'showInput' | 'showConfirm' | 'showPick' | 'runPackTool';
+  type: 'savePack' | 'openJson' | 'showInput' | 'showConfirm' | 'showPick' | 'showAlert' | 'runPackTool';
   pack?: LibraryPackFile;
   operation?: string;
   title?: string;
@@ -16412,7 +16412,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     } else if (mode === 'choices') {
       const imported = normalizeChoices([...(Array.isArray(param.presets) ? param.presets : []), ...(Array.isArray(param.options) ? param.options : [])]);
       if (!imported.length) {
-        alert('This parameter does not have presets or options to import yet.');
+        showAlert('This parameter does not have presets or options to import yet.');
         return;
       }
       config.sections = buildPickerItemsFromChoiceList(imported);
@@ -16420,7 +16420,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     } else if (mode === 'builtIn') {
       const builtInTemplate = getBuiltInPickerTemplateForEditor(fn, paramIndex);
       if (!builtInTemplate) {
-        alert('No built-in picker template is available for this parameter.');
+        showAlert('No built-in picker template is available for this parameter.');
         return;
       }
       param.pickerConfig = clonePickerData(builtInTemplate);
@@ -17616,6 +17616,10 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     vscode.postMessage({ type: 'showInput', operation, title: options && options.title || '', prompt: options && options.prompt || '', value: options && options.value || '', placeHolder: options && options.placeHolder || '', payload: options && options.payload });
   }
 
+  function showAlert(message) {
+    vscode.postMessage({ type: 'showAlert', message: String(message || '') });
+  }
+
   function requestConfirm(operation, options) {
     vscode.postMessage({ type: 'showConfirm', operation, title: options && options.title || '', message: options && options.message || '', confirmLabel: options && options.confirmLabel || 'Confirm', payload: options && options.payload });
   }
@@ -17627,7 +17631,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
   function moveLibraryToEnvironmentPrompt() {
     if (selection.kind !== 'library') return;
     const items = getEnvironments().map((environment, environmentIndex) => ({ label: environment.name || 'Environment', description: environmentIndex === selection.environmentIndex ? 'Current environment' : 'Move library here', detail: ((environment.libraries || []).length) + ' libraries', value: String(environmentIndex) })).filter((item) => Number(item.value) !== selection.environmentIndex);
-    if (!items.length) { alert('No other environment is available for this library.'); return; }
+    if (!items.length) { showAlert('No other environment is available for this library.'); return; }
     requestPick('moveLibraryToEnvironment', { title: 'Move library to another environment', placeHolder: 'Choose the target environment', items: items, payload: { environmentIndex: selection.environmentIndex, libraryIndex: selection.libraryIndex } });
   }
 
@@ -17636,7 +17640,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     if (selection.kind !== 'library' || checked.length <= 1) { moveLibraryToEnvironmentPrompt(); return; }
     const sourceEnvironmentIndex = Number(checked[0].environmentIndex);
     const items = getEnvironments().map((environment, environmentIndex) => ({ label: environment.name || 'Environment', description: environmentIndex === sourceEnvironmentIndex ? 'Current environment' : 'Move selected libraries here', detail: ((environment.libraries || []).length) + ' libraries', value: String(environmentIndex) })).filter((item) => Number(item.value) !== sourceEnvironmentIndex);
-    if (!items.length) { alert('No other environment is available for the selected libraries.'); return; }
+    if (!items.length) { showAlert('No other environment is available for the selected libraries.'); return; }
     requestPick('moveCheckedLibrariesToEnvironment', { title: 'Move selected libraries to another environment', placeHolder: 'Choose the target environment', items: items, payload: { items: checked } });
   }
 
@@ -17649,7 +17653,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
         items.push({ label: library.name || 'Library', description: environment.name || 'Environment', detail: ((library.categories || []).length) + ' categories', value: String(environmentIndex) + ':' + String(libraryIndex) });
       });
     });
-    if (!items.length) { alert('No other library is available for this category.'); return; }
+    if (!items.length) { showAlert('No other library is available for this category.'); return; }
     requestPick('moveCategoryToLibrary', { title: 'Move category to another library', placeHolder: 'Choose the target library', items: items, payload: { environmentIndex: selection.environmentIndex, libraryIndex: selection.libraryIndex, categoryIndex: selection.categoryIndex } });
   }
 
@@ -17665,7 +17669,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
         items.push({ label: library.name || 'Library', description: environment.name || 'Environment', detail: ((library.categories || []).length) + ' categories', value: String(environmentIndex) + ':' + String(libraryIndex) });
       });
     });
-    if (!items.length) { alert('No other library is available for the selected categories.'); return; }
+    if (!items.length) { showAlert('No other library is available for the selected categories.'); return; }
     requestPick('moveCheckedCategoriesToLibrary', { title: 'Move selected categories to another library', placeHolder: 'Choose the target library', items: items, payload: { items: checked } });
   }
 
@@ -17680,7 +17684,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
         });
       });
     });
-    if (!items.length) { alert('No other category is available for this symbol.'); return; }
+    if (!items.length) { showAlert('No other category is available for this symbol.'); return; }
     requestPick('moveFunctionToCategory', { title: 'Move symbol to another category', placeHolder: 'Choose the target category', items: items, payload: { environmentIndex: selection.environmentIndex, libraryIndex: selection.libraryIndex, categoryIndex: selection.categoryIndex, functionIndex: selection.functionIndex, groupPath: Array.isArray(selection.groupPath) ? selection.groupPath : [] } });
   }
 
@@ -17699,7 +17703,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
         });
       });
     });
-    if (!items.length) { alert('No other category is available for the selected symbols.'); return; }
+    if (!items.length) { showAlert('No other category is available for the selected symbols.'); return; }
     requestPick('moveCheckedFunctionsToCategory', { title: 'Move selected symbols to another category', placeHolder: 'Choose the target category', items: items, payload: { items: checked } });
   }
 
@@ -17724,7 +17728,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     const category = getCategory(selection);
     if (!category) return;
     const items = buildGroupPickItemsForCategory(category, { includeRoot: true, excludePath: selection.groupPath || [], disablePrefixOf: selection.groupPath || [] }).filter((item) => item.value !== (Array.isArray(selection.groupPath) && selection.groupPath.length > 1 ? selection.groupPath.slice(0, -1).join('.') : 'root'));
-    if (!items.length) { alert('No other target is available for this group.'); return; }
+    if (!items.length) { showAlert('No other target is available for this group.'); return; }
     requestPick('moveGroupToParent', { title: 'Move group', placeHolder: 'Choose the target parent', items: items, payload: { environmentIndex: selection.environmentIndex, libraryIndex: selection.libraryIndex, categoryIndex: selection.categoryIndex, groupPath: Array.isArray(selection.groupPath) ? selection.groupPath : [] } });
   }
 
@@ -17736,7 +17740,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     const currentParent = Array.isArray(checked[0].groupPath) && checked[0].groupPath.length > 1 ? checked[0].groupPath.slice(0, -1).join('.') : 'root';
     const excluded = new Set(checked.map((item) => Array.isArray(item.groupPath) && item.groupPath.length ? item.groupPath.join('.') : 'root'));
     const items = buildGroupPickItemsForCategory(category, { includeRoot: true }).filter((item) => item.value !== currentParent && !excluded.has(item.value));
-    if (!items.length) { alert('No other target is available for the selected groups.'); return; }
+    if (!items.length) { showAlert('No other target is available for the selected groups.'); return; }
     requestPick('moveCheckedGroupsToParent', { title: 'Move selected groups', placeHolder: 'Choose the target parent', items: items, payload: { items: checked } });
   }
 
@@ -17746,7 +17750,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     if (!category) return;
     const current = Array.isArray(selection.groupPath) && selection.groupPath.length ? selection.groupPath.join('.') : 'root';
     const items = buildGroupPickItemsForCategory(category, { includeRoot: true }).filter((item) => item.value !== current);
-    if (!items.length) { alert('No other target is available for this symbol in the current category.'); return; }
+    if (!items.length) { showAlert('No other target is available for this symbol in the current category.'); return; }
     requestPick('moveFunctionToGroup', { title: 'Move symbol inside category', placeHolder: 'Choose the target group or category root', items: items, payload: { environmentIndex: selection.environmentIndex, libraryIndex: selection.libraryIndex, categoryIndex: selection.categoryIndex, functionIndex: selection.functionIndex, groupPath: Array.isArray(selection.groupPath) ? selection.groupPath : [] } });
   }
 
@@ -17757,7 +17761,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     if (!category) return;
     const current = Array.isArray(checked[0].groupPath) && checked[0].groupPath.length ? checked[0].groupPath.join('.') : 'root';
     const items = buildGroupPickItemsForCategory(category, { includeRoot: true }).filter((item) => item.value !== current);
-    if (!items.length) { alert('No other target is available for the selected symbols in the current category.'); return; }
+    if (!items.length) { showAlert('No other target is available for the selected symbols in the current category.'); return; }
     requestPick('moveCheckedFunctionsToGroup', { title: 'Move selected symbols inside category', placeHolder: 'Choose the target group or category root', items: items, payload: { items: checked } });
   }
 
@@ -18639,7 +18643,7 @@ function buildPackEditorHtml(pack: LibraryPackFile, loadedPack: LoadedPack): str
     if (!action) return;
     if (!writable && action !== 'openJson') return;
     switch (action) {
-      case 'savePack': { const errors = validatePack(); if (errors.length) { alert('Please fix validation issues before saving.'); render(); return; } vscode.postMessage({ type: 'savePack', pack: pack }); return; }
+      case 'savePack': { const errors = validatePack(); if (errors.length) { showAlert('Please fix validation issues before saving.'); render(); return; } vscode.postMessage({ type: 'savePack', pack: pack }); return; }
       case 'openJson': vscode.postMessage({ type: 'openJson' }); return;
       case 'deleteCurrentSelection': {
         const deleteState = getHeaderDeleteState();
@@ -19723,6 +19727,11 @@ export function activate(context: vscode.ExtensionContext, waitForPackSeed?: Pro
       if (message?.type === 'showConfirm') {
         const picked = await vscode.window.showWarningMessage(message.message ?? 'Confirm action', { modal: true, detail: message.title }, message.confirmLabel ?? 'Confirm');
         await panel.webview.postMessage({ type: 'confirmResult', operation: message.operation, confirmed: picked === (message.confirmLabel ?? 'Confirm'), payload: message.payload });
+        return;
+      }
+
+      if (message?.type === 'showAlert') {
+        await vscode.window.showWarningMessage(message.message || 'Notice', { modal: true });
         return;
       }
 

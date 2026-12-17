@@ -496,17 +496,18 @@ button.secondary:hover {
   padding: 18px;
 }
 
-.installation-top-row {
+.installation-path-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
 }
 
-.installation-meta {
+.installation-path-row .path {
   flex: 1;
   min-width: 250px;
+  margin: 0;
 }
 
 .installation-binaries {

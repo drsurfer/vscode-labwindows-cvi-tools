@@ -2,6 +2,25 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.1.0] - 2026-12-17
+
+### Added
+- **Tools Submenu in Actions View (`src/views/quickActionsView.ts`)**:
+  - Exposed the 5 utility webviews (`Character Table / Converter`, `Color Value Picker`, `Digital Filter Designer`, `Number / Bit Converter`, `Truth Table / FSM Designer`) under a collapsible `Tools` category in the `Actions` view (available with or without a loaded workspace/project).
+- **Standalone Tool Logic Exports & Exhaustive Unit Tests (`media/webviews/*/client.js`, `src/test/unit/digitalFilterDesigner.test.ts`, `src/test/unit/truthTableAndTools.test.ts`)**:
+  - Exported pure computation/generation functions from all 5 tool webview scripts in dual-environment mode (browser DOM + CommonJS) with zero duplicated logic.
+  - Added exhaustive unit tests for `digital-filter-designer` (all 8 RBJ IIR biquad types, FIR windowed-sinc types/windows/taps/symmetry, complex math, Bode/unwrapped phase, Durand-Kerner roots, Jury triangle stability, and C code generation), `truth-table-designer` (DNF/CNF, Markdown/CSV/C lookup, Mealy/Moore FSMs), `number-bit-converter`, `character-table`, and `color-value-picker`.
+
+### Fixed & Improved
+- **Clean Tool Tab Titles & Standalone Color Picker (`src/services/cviContextToolsService.ts`, `src/services/cviColorValueService.ts`)**:
+  - Removed the `CVI: ` prefix from the 5 utility webview tab titles and allowed `Insert color value` to open without an active editor (checking for an active editor only on `Insert`).
+- **VS Code Styled Alerts in Visual Pack Editor (`src/jcLibEmbedded.ts`)**:
+  - Replaced 13 browser `alert(...)` calls inside the Visual Pack Editor webview with `showAlert` messages handled via `vscode.window.showWarningMessage(..., { modal: true })`.
+- **Outline Empty-State Reset (`src/providers/cviFileSymbolsProvider.ts`, `src/extension.ts`)**:
+  - Added `syncOutlineWithEditors` across active editor and tab close events so the `Outline` card resets to its initial empty state (`No file selected`) when all C/C++ source/header windows are closed.
+- **Home Page Layout & Unified Configuration Labels (`media/webviews/home/`, `src/views/homePanel.ts`, `src/extension.ts`, `src/services/cviBuildDiagnostics.ts`, `src/services/cviBuildService.ts`, `src/services/cviConfigurationService.ts`)**:
+  - Aligned `Select installation` and `Check prerequisites` horizontally with the installation path field, placed the configuration tag to the right of the target type, and unified `Debug x86 / Release x86 / Debug x64 / Release x64` formatting across Home, configuration pickers, and the status bar via a shared `formatConfigurationLabel` / `modeDescription` helper.
+
 ## [0.0.91] - 2026-12-16
 
 ### Fixed & Improved

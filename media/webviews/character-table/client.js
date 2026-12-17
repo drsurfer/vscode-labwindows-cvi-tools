@@ -1,7 +1,8 @@
 (function () {
   'use strict';
 
-  const stateEl = document.getElementById('cvi-initial-state');
+  const hasDom = typeof document !== 'undefined';
+  const stateEl = hasDom ? document.getElementById('cvi-initial-state') : null;
   const initialState = stateEl ? JSON.parse(stateEl.textContent || '{}') : {};
 
   const vscode = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : { postMessage: function () {} };
@@ -9,7 +10,7 @@
   const tableData = initialState.tableData || [];
 
   function byId(id) {
-    return document.getElementById(id);
+    return hasDom ? document.getElementById(id) : null;
   }
 
   const textInput = byId('textInput');
@@ -262,33 +263,52 @@
     updateAsciiTable();
   }
 
-  if (textInput && !textInput.value) textInput.value = initialText;
-  if (numericInput && !numericInput.value) numericInput.value = valuesFromText(initialText, 'codepoint').join(' ');
-  [textInput, textEncoding, valueFormat, separator].forEach(function (el) {
-    bindLiveUpdate(el, updateTextToValues);
-  });
-  [numericInput, numericBase, numericEncoding].forEach(function (el) {
-    bindLiveUpdate(el, updateValuesToText);
-  });
-  [tableRange, tableFilter].forEach(function (el) {
-    bindLiveUpdate(el, updateAsciiTable);
-  });
-  document.querySelectorAll('.mode-tab').forEach(function (button) {
-    button.addEventListener('click', function () {
-      setMode(button.getAttribute('data-mode') || 'textToValues');
+  if (hasDom) {
+    if (textInput && !textInput.value) textInput.value = initialText;
+    if (numericInput && !numericInput.value) numericInput.value = valuesFromText(initialText, 'codepoint').join(' ');
+    [textInput, textEncoding, valueFormat, separator].forEach(function (el) {
+      bindLiveUpdate(el, updateTextToValues);
     });
-  });
+    [numericInput, numericBase, numericEncoding].forEach(function (el) {
+      bindLiveUpdate(el, updateValuesToText);
+    });
+    [tableRange, tableFilter].forEach(function (el) {
+      bindLiveUpdate(el, updateAsciiTable);
+    });
+    document.querySelectorAll('.mode-tab').forEach(function (button) {
+      button.addEventListener('click', function () {
+        setMode(button.getAttribute('data-mode') || 'textToValues');
+      });
+    });
 
-  const copyValues = byId('copyValues');
-  if (copyValues) copyValues.addEventListener('click', function () { copyText(valuesOutput ? valuesOutput.value : ''); });
-  const copyDecoded = byId('copyDecoded');
-  if (copyDecoded) copyDecoded.addEventListener('click', function () { copyText(decodedOutput ? decodedOutput.value : ''); });
-  const insertValues = byId('insertValues');
-  if (insertValues) insertValues.addEventListener('click', function () { vscode.postMessage({ type: 'insertCharacterValue', text: valuesOutput ? valuesOutput.value : '' }); });
-  const insertDecoded = byId('insertDecoded');
-  if (insertDecoded) insertDecoded.addEventListener('click', function () { vscode.postMessage({ type: 'insertCharacterValue', text: decodedOutput ? decodedOutput.value : '' }); });
+    const copyValues = byId('copyValues');
+    if (copyValues) copyValues.addEventListener('click', function () { copyText(valuesOutput ? valuesOutput.value : ''); });
+    const copyDecoded = byId('copyDecoded');
+    if (copyDecoded) copyDecoded.addEventListener('click', function () { copyText(decodedOutput ? decodedOutput.value : ''); });
+    const insertValues = byId('insertValues');
+    if (insertValues) insertValues.addEventListener('click', function () { vscode.postMessage({ type: 'insertCharacterValue', text: valuesOutput ? valuesOutput.value : '' }); });
+    const insertDecoded = byId('insertDecoded');
+    if (insertDecoded) insertDecoded.addEventListener('click', function () { vscode.postMessage({ type: 'insertCharacterValue', text: decodedOutput ? decodedOutput.value : '' }); });
 
-  refreshAllConverters();
-  setTimeout(refreshAllConverters, 0);
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refreshAllConverters);
+    refreshAllConverters();
+    setTimeout(refreshAllConverters, 0);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refreshAllConverters);
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      clampByte,
+      toHex,
+      toBin,
+      htmlEsc,
+      utf8EncodeCodePoint,
+      utf8BytesForString,
+      stringFromUtf8Bytes,
+      valuesFromText,
+      formatValue,
+      normalizeNumericToken,
+      parseValues,
+      textFromValues
+    };
+  }
 }());

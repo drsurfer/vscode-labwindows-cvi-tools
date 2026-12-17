@@ -1,22 +1,23 @@
 (function () {
-  const stateEl = document.getElementById('cvi-initial-state');
+  const hasDom = typeof document !== 'undefined';
+  const stateEl = hasDom ? document.getElementById('cvi-initial-state') : null;
   const initialState = stateEl ? JSON.parse(stateEl.textContent || '{}') : {};
 
-  const vscode = acquireVsCodeApi();
-  const color = document.getElementById('color');
-  const hex = document.getElementById('hex');
-  const red = document.getElementById('red');
-  const green = document.getElementById('green');
-  const blue = document.getElementById('blue');
-  const alpha = document.getElementById('alpha');
-  const alphaRange = document.getElementById('alphaRange');
-  const brightness = document.getElementById('brightness');
-  const brightnessValue = document.getElementById('brightnessValue');
-  const format = document.getElementById('format');
-  const output = document.getElementById('output');
-  const alphaOverlay = document.getElementById('alphaOverlay');
-  const brightnessTrack = document.getElementById('brightnessTrack');
-  const swatches = document.getElementById('swatches');
+  const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: function () {} };
+  const color = hasDom ? document.getElementById('color') : null;
+  const hex = hasDom ? document.getElementById('hex') : null;
+  const red = hasDom ? document.getElementById('red') : null;
+  const green = hasDom ? document.getElementById('green') : null;
+  const blue = hasDom ? document.getElementById('blue') : null;
+  const alpha = hasDom ? document.getElementById('alpha') : null;
+  const alphaRange = hasDom ? document.getElementById('alphaRange') : null;
+  const brightness = hasDom ? document.getElementById('brightness') : null;
+  const brightnessValue = hasDom ? document.getElementById('brightnessValue') : null;
+  const format = hasDom ? document.getElementById('format') : null;
+  const output = hasDom ? document.getElementById('output') : null;
+  const alphaOverlay = hasDom ? document.getElementById('alphaOverlay') : null;
+  const brightnessTrack = hasDom ? document.getElementById('brightnessTrack') : null;
+  const swatches = hasDom ? document.getElementById('swatches') : null;
   const presets = [
     '#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF', '#FFFF00',
     '#FF00FF', '#00FFFF', '#808080', '#C0C0C0', '#800000', '#008000',
@@ -38,9 +39,10 @@
     return clampByte(value).toString(16).toUpperCase().padStart(2, '0');
   }
 
-  function normalizeHex(value) {
+  function normalizeHex(value, fallbackHex) {
     const raw = String(value || '').trim().replace(/^#/, '').replace(/^0x/i, '');
-    return /^[0-9A-Fa-f]{6}$/.test(raw) ? ('#' + raw.toUpperCase()) : color.value.toUpperCase();
+    if (/^[0-9A-Fa-f]{6}$/.test(raw)) return '#' + raw.toUpperCase();
+    return fallbackHex || (color && color.value ? color.value.toUpperCase() : '#000000');
   }
 
   function rgbFromHexValue(hx) {
@@ -161,41 +163,57 @@
     setColorFromHex(hexFromRgb(rgb.r, rgb.g, rgb.b), false);
   }
 
-  color.addEventListener('input', () => setColorFromHex(color.value, true));
-  hex.addEventListener('input', () => setColorFromHex(hex.value, true));
-  red.addEventListener('input', () => setColorFromHex(hexFromChannels(), true));
-  green.addEventListener('input', () => setColorFromHex(hexFromChannels(), true));
-  blue.addEventListener('input', () => setColorFromHex(hexFromChannels(), true));
-  alpha.addEventListener('input', renderAll);
-  alphaRange.addEventListener('input', () => {
-    alpha.value = alphaRange.value;
-    renderAll();
-  });
-  brightness.addEventListener('input', () => setColorFromBrightness(brightness.value));
-  brightnessValue.addEventListener('input', () => setColorFromBrightness(brightnessValue.value));
-  format.addEventListener('change', renderAll);
+  if (hasDom) {
+    color.addEventListener('input', () => setColorFromHex(color.value, true));
+    hex.addEventListener('input', () => setColorFromHex(hex.value, true));
+    red.addEventListener('input', () => setColorFromHex(hexFromChannels(), true));
+    green.addEventListener('input', () => setColorFromHex(hexFromChannels(), true));
+    blue.addEventListener('input', () => setColorFromHex(hexFromChannels(), true));
+    alpha.addEventListener('input', renderAll);
+    alphaRange.addEventListener('input', () => {
+      alpha.value = alphaRange.value;
+      renderAll();
+    });
+    brightness.addEventListener('input', () => setColorFromBrightness(brightness.value));
+    brightnessValue.addEventListener('input', () => setColorFromBrightness(brightnessValue.value));
+    format.addEventListener('change', renderAll);
 
-  document.getElementById('insertBtn').addEventListener('click', () =>
-    vscode.postMessage({ type: 'insertColor', text: output.value })
-  );
-  document.getElementById('copyBtn').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(output.value);
-    } catch {
-      // Clipboard API may be unavailable; extension host handles copy fallback
-    }
-    vscode.postMessage({ type: 'copyColor', text: output.value });
-  });
-  document.getElementById('cancelBtn').addEventListener('click', () =>
-    vscode.postMessage({ type: 'cancel' })
-  );
+    document.getElementById('insertBtn').addEventListener('click', () =>
+      vscode.postMessage({ type: 'insertColor', text: output.value })
+    );
+    document.getElementById('copyBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(output.value);
+      } catch {
+        // Clipboard API may be unavailable; extension host handles copy fallback
+      }
+      vscode.postMessage({ type: 'copyColor', text: output.value });
+    });
+    document.getElementById('cancelBtn').addEventListener('click', () =>
+      vscode.postMessage({ type: 'cancel' })
+    );
 
-  swatches.innerHTML = presets
-    .map((preset) => '<button type="button" class="swatch" title="' + preset + '" data-color="' + preset + '" style="background:' + preset + '"></button>')
-    .join('');
-  swatches.querySelectorAll('.swatch').forEach((button) =>
-    button.addEventListener('click', () => setColorFromHex(button.getAttribute('data-color'), true))
-  );
+    swatches.innerHTML = presets
+      .map((preset) => '<button type="button" class="swatch" title="' + preset + '" data-color="' + preset + '" style="background:' + preset + '"></button>')
+      .join('');
+    swatches.querySelectorAll('.swatch').forEach((button) =>
+      button.addEventListener('click', () => setColorFromHex(button.getAttribute('data-color'), true))
+    );
 
-  setColorFromHex(initialState.initialHex || '#000000', true);
+    setColorFromHex(initialState.initialHex || '#000000', true);
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      clampByte,
+      clampPercent,
+      hexByte,
+      normalizeHex,
+      rgbFromHexValue,
+      rgbToHsv,
+      hsvToRgb,
+      hexFromRgb,
+      formatValue
+    };
+  }
 }());

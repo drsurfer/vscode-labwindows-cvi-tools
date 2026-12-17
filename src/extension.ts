@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { CviParser } from './model/cviParser';
 import { resolveBuildConfigFlags } from './model/cviBuildOptionsModel';
 import { CviTreeProvider, CviTreeNode, FileNode, FolderNode, ProjectNode } from './providers/cviTreeProvider';
-import { CviFileSymbolsProvider } from './providers/cviFileSymbolsProvider';
+import { CviFileSymbolsProvider, syncOutlineWithEditors } from './providers/cviFileSymbolsProvider';
 import { CviBuildService } from './services/cviBuildService';
 import { CviCppToolsService } from './services/cviCppToolsService';
 import { CviInstallationService } from './services/cviInstallationService';
@@ -33,7 +33,8 @@ import { CviThreadTreeProvider } from './providers/cviThreadTreeProvider';
 import { CviCpuStripchartPanel } from './views/cviCpuStripchartPanel';
 import { CviConfigurationService } from './services/cviConfigurationService';
 import { CviPrerequisitesService } from './services/cviPrerequisitesService';
-import { CviDiscreteBuildService, formatCviShortConfigLabel } from './services/cviDiscreteBuildService';
+import { formatConfigurationLabel } from './services/cviBuildDiagnostics';
+import { CviDiscreteBuildService } from './services/cviDiscreteBuildService';
 import { CviTaskProvider } from './services/cviTaskProvider';
 import { registerCviLanguageModelTools } from './services/cviLanguageModelTools';
 import { createAutoScrollingOutputChannel } from './utils/outputAutoScroll';
@@ -296,8 +297,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const activeRef = workspaces.activeProjectRef;
     const targetType = activeRef?.exists ? workspaces.getProject(activeRef)?.targetType : undefined;
     const customConfig = vscode.workspace.getConfiguration('labwindowsCvi').get<string>('customBuildConfiguration', '').trim();
-    const baseModeText = formatCviShortConfigLabel(builds.buildMode);
-    const modeText = customConfig || baseModeText;
+    const baseModeText = formatConfigurationLabel(builds.buildMode);
+    const modeText = formatConfigurationLabel(builds.buildMode, customConfig);
     const targetText = targetType === 'Dynamic Link Library' ? 'DLL' : targetType === 'Static Library' ? 'LIB' : targetType === 'Executable' ? 'EXE' : '---';
     const isExeTarget = targetType === 'Executable';
     const isDebugConfig = isActiveDebugBuildConfig();
@@ -390,10 +391,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
-      if (editor?.document.uri.scheme === 'file' && isSourceOrHeader(editor.document.uri.fsPath)) {
-        fileSymbolsProvider.setSelectedFile(editor.document.uri.fsPath);
-      }
+      syncOutlineWithEditors(fileSymbolsProvider, editor);
     }),
+    ...(typeof vscode.window.tabGroups?.onDidChangeTabs === 'function'
+      ? [vscode.window.tabGroups.onDidChangeTabs((event) => {
+          if (event.closed.length > 0) {
+            syncOutlineWithEditors(fileSymbolsProvider, vscode.window.activeTextEditor);
+          }
+        })]
+      : []),
     workspaces.onDidChange(() => {
       if (disposed || !vscode.workspace.isTrusted || workspaces.isSwitchingWorkspace) {
         return;

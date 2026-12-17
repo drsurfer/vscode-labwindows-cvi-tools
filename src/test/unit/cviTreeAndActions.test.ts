@@ -98,11 +98,24 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
 
     const view = new QuickActionsView(mockWorkspaces, mockBuilds, mockProjectSettings);
 
-    // Root children: must contain only 'Build' and 'Run' (no legacy root summary node)
+    // Root children: must contain 'Build', 'Run', and 'Tools' (no legacy root summary node)
     const rootChildren = view.getChildren();
-    assert.strictEqual(rootChildren.length, 2, 'Should only have 2 top-level categories');
+    assert.strictEqual(rootChildren.length, 3, 'Should have Build, Run, and Tools top-level categories');
     assert.strictEqual(rootChildren[0].label, 'Build');
     assert.strictEqual(rootChildren[1].label, 'Run');
+    assert.strictEqual(rootChildren[2].label, 'Tools');
+
+    const toolsChildren = view.getChildren(rootChildren[2]);
+    assert.deepStrictEqual(
+      toolsChildren.map((c) => c.command?.command),
+      [
+        'labwindowsCvi.context.openCharacterTable',
+        'labwindowsCvi.context.insertColorValue',
+        'labwindowsCvi.context.openDigitalFilterDesigner',
+        'labwindowsCvi.context.openNumberConverter',
+        'labwindowsCvi.context.openTruthTableDesigner'
+      ]
+    );
 
     // Build children
     const buildChildren = view.getChildren(rootChildren[0]);
@@ -140,6 +153,19 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
     assert.ok(runLabels.includes('Working directory'));
     assert.ok(runLabels.includes('Environment'));
 
+    view.dispose();
+  });
+
+  test('QuickActionsView exposes Tools submenu even without a loaded workspace', () => {
+    const view = new QuickActionsView(
+      { currentWorkspace: undefined, activeProjectRef: undefined, onDidChange: () => ({ dispose: () => {} }) } as any,
+      { buildMode: 'debug', isBuilding: false, onDidChangeBuilding: () => ({ dispose: () => {} }) } as any,
+      { getSettings: () => ({}) } as any
+    );
+    const roots = view.getChildren();
+    const tools = roots.find((n) => n.label === 'Tools');
+    assert.ok(tools, 'Tools category must be visible even without a workspace');
+    assert.strictEqual(view.getChildren(tools).length, 5);
     view.dispose();
   });
 
@@ -286,6 +312,19 @@ describe('CVI Tree Ordering & QuickActionsView Unit Tests', () => {
     assert.strictEqual(projectOnlyNode.collapsibleState, vscode.TreeItemCollapsibleState.None, 'Project only should not be expandable when disabled');
     assert.ok(projectOnlyNode.description?.includes('Disabled'), 'Description should indicate disabled state');
 
+    view.dispose();
+  });
+
+  test('QuickActionsView exposes Tools submenu even without a loaded workspace', () => {
+    const view = new QuickActionsView(
+      { currentWorkspace: undefined, activeProjectRef: undefined, onDidChange: () => ({ dispose: () => {} }) } as any,
+      { buildMode: 'debug', isBuilding: false, onDidChangeBuilding: () => ({ dispose: () => {} }) } as any,
+      { getSettings: () => ({}) } as any
+    );
+    const roots = view.getChildren();
+    const tools = roots.find((n) => n.label === 'Tools');
+    assert.ok(tools, 'Tools category must be visible even without a workspace');
+    assert.strictEqual(view.getChildren(tools).length, 5);
     view.dispose();
   });
 

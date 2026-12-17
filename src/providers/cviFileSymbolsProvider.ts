@@ -375,3 +375,64 @@ export class CviFileSymbolsProvider implements vscode.TreeDataProvider<FileSymbo
     }
   }
 }
+
+/**
+ * Collects file-system paths of currently open text tabs (or visible editors as fallback).
+ */
+export function collectOpenTextFilePaths(): string[] {
+  const paths = new Set<string>();
+  const tabGroups = (vscode.window as unknown as { tabGroups?: { all?: Array<{ tabs?: Array<{ input?: unknown }> }> } }).tabGroups;
+  if (tabGroups && Array.isArray(tabGroups.all)) {
+    for (const group of tabGroups.all) {
+      for (const tab of group.tabs ?? []) {
+        const input = tab?.input as { uri?: vscode.Uri } | undefined;
+        if (input?.uri?.scheme === 'file' && input.uri.fsPath) {
+          paths.add(path.normalize(input.uri.fsPath));
+        }
+      }
+    }
+    return Array.from(paths);
+  }
+  const visibleEditors = vscode.window.visibleTextEditors;
+  if (Array.isArray(visibleEditors)) {
+    for (const ed of visibleEditors) {
+      if (ed?.document?.uri?.scheme === 'file' && ed.document.uri.fsPath) {
+        paths.add(path.normalize(ed.document.uri.fsPath));
+      }
+    }
+  }
+  return Array.from(paths);
+}
+
+/**
+ * Keeps the Outline view synchronized with open C/C++ source/header editors, clearing it to the
+ * initial empty state once all source/header windows are closed.
+ */
+export function syncOutlineWithEditors(
+  provider: Pick<CviFileSymbolsProvider, 'getSelectedFile' | 'setSelectedFile'>,
+  activeEditor: vscode.TextEditor | undefined,
+  openFilePaths: readonly string[] = collectOpenTextFilePaths()
+): void {
+  if (activeEditor?.document?.uri?.scheme === 'file' && isSourceOrHeader(activeEditor.document.uri.fsPath)) {
+    provider.setSelectedFile(activeEditor.document.uri.fsPath);
+    return;
+  }
+
+  const openSourcePaths = openFilePaths
+    .filter((filePath) => isSourceOrHeader(filePath))
+    .map((filePath) => path.normalize(filePath));
+
+  if (openSourcePaths.length === 0) {
+    provider.setSelectedFile(undefined);
+    return;
+  }
+
+  const current = provider.getSelectedFile();
+  if (current) {
+    const normalizedCurrent = path.normalize(current).toLowerCase();
+    const stillOpen = openSourcePaths.some((filePath) => filePath.toLowerCase() === normalizedCurrent);
+    if (!stillOpen) {
+      provider.setSelectedFile(undefined);
+    }
+  }
+}

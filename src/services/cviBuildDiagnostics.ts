@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { CviBuildMode, modeDescription } from '../model/types';
 import { normalizeRuntimePath } from '../utils/pathUtils';
 import { formatWindowsLocalDateTime } from '../utils/win32Utils';
 
@@ -15,23 +16,15 @@ export interface ParsedCviDiagnostic {
   rawLine: string;
 }
 
-export function formatConfigurationLabel(mode: string, customConfig?: string): string {
+export function formatConfigurationLabel(mode: CviBuildMode | string, customConfig?: string): string {
   const trimmed = customConfig?.trim();
   if (trimmed) {
     return trimmed;
   }
-  switch (mode) {
-    case 'debug':
-      return 'Debug x86';
-    case 'release':
-      return 'Release x86';
-    case 'debug64':
-      return 'Debug x64';
-    case 'release64':
-      return 'Release x64';
-    default:
-      return mode;
+  if (mode === 'debug' || mode === 'release' || mode === 'debug64' || mode === 'release64') {
+    return modeDescription(mode);
   }
+  return mode;
 }
 
 export function formatCviDiagnosticConcise(diagnostic: ParsedCviDiagnostic): string {

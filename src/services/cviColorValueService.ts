@@ -33,12 +33,9 @@ export class CviColorValueService {
 
   async openColorValuePicker(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) {
-      vscode.window.showErrorMessage('Open a C/CVI editor before inserting a color value.');
-      return;
-    }
-
-    const selectedText = editor.document.getText(editor.selection).trim();
+    const selectedText = editor && !editor.selection.isEmpty
+      ? editor.document.getText(editor.selection).trim()
+      : '';
     const initialHex = /^#?[0-9A-Fa-f]{6}$/.test(selectedText) || /^0x[0-9A-Fa-f]{6}$/.test(selectedText)
       ? normalizeColorHexInput(selectedText)
       : '#000000';
@@ -46,7 +43,7 @@ export class CviColorValueService {
     const initialFormat = inferInitialFormat(selectedText);
     const panel = vscode.window.createWebviewPanel(
       'cviColorValuePicker',
-      'CVI: Insert color value',
+      'Insert color value',
       vscode.ViewColumn.Beside,
       {
         enableScripts: true,
@@ -72,6 +69,10 @@ export class CviColorValueService {
       }
       if (payload.type === 'insertColor' && typeof payload.text === 'string') {
         const activeEditor = vscode.window.activeTextEditor || editor;
+        if (!activeEditor) {
+          void vscode.window.showErrorMessage('Open a text editor before inserting a color value.');
+          return;
+        }
         await insertTextAtEditorSelections(activeEditor, payload.text);
         panel.dispose();
       }
