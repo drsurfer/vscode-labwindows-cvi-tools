@@ -25,7 +25,7 @@ Manage, build, and debug **National Instruments™ LabWindows™/CVI™** worksp
   - Automatic **C/C++ IntelliSense** synchronization (`c_cpp_properties.json` + custom configuration provider) with `_CVI_`, NI SDK headers, and project defines.
 - **Native GDB Debugging & Resource Tracking:**
   - Zero-dependency bundled toolchain (`ninja.exe`, `gdb.exe`, `objcopy.exe`, Python 3.9) — no MSYS2 or manual setup required.
-  - Automatic PE DWARF symbol injection for step-into debugging, `DebugPrintf` / `OutputDebugString` capture, runtime & static-library error interception across `cvirte.dll` / `instrsup.dll` (`ReportUPError` / `ReportRuntimeError`), **Resource & Leak Tracking** (memory, panels, file handles), and live **CPU Stripchart & Thread Monitor**.
+  - Automatic PE DWARF symbol injection for step-into debugging, `DebugPrintf` / `OutputDebugString` capture, runtime & static-library error interception across `cvirte.dll` / `instrsup.dll` (`ReportUPError` / `ReportRuntimeError`) with unconditional suppression of legacy NI modal error dialogs (`DialogBoxIndirectParamW`) even on **Continue** (plus configurable `labwindowsCvi.debug.showRuntimeErrorToasts`), **Resource & Leak Tracking** (memory, panels, file handles), and live **CPU Stripchart & Thread Monitor**.
 - **Developer Productivity Helpers:**
   - Integrated **CVI Library & API Explorer** (`JC Lib`), CVI snippets, Doxygen function headers, `Actions -> Tools` utility suite (**Character Table / Converter**, **Color Value Picker**, **Digital Filter Designer**, **Number / Bit Converter**, **Truth Table / FSM Designer**), VS Code Task Provider (`cvi`), `cvi-build` CLI, and GitHub Copilot Language Model Tools.
 

@@ -18,7 +18,7 @@ For each installed version:
    - PE/COFF architecture verification (32-bit `0x014c` vs 64-bit `0x8664`), PE subsystem (`GUI = 2` vs `Console = 3`), DLL import `.lib` exporting `Hello` (`dll_YYYY`), and canonical `msvc`/`msvc64` copies (`lib_YYYY`).
    - Real execution of Release GUI binaries and all Console builds (`--ok` → exit `0`).
 3. **GDB / DWARF / Resource Tracking Debugging:**
-   - On `exe_YYYY` (`Debug` and `Debug64`, both Ninja and `compile.exe`): `enableDwarfSymbols`, `F11` step-into via function pointer, variable watch (`int`, `double`, `struct`, array, `static`), `DebugPrintf`, live/exit Resource Tracking (zero 51/65-byte phantom leaks + intentional leak detection), multi-threaded dump (`scheduler-locking on`), and runtime error traps (`cvi_install_runtime_traps`) without modal dialogs.
+   - On `exe_YYYY` (`Debug` and `Debug64`, both Ninja and `compile.exe`): `enableDwarfSymbols`, `F11` step-into via function pointer, variable watch (`int`, `double`, `struct`, array, `static`), `DebugPrintf`, live/exit Resource Tracking (zero 51/65-byte phantom leaks + intentional leak detection), multi-threaded dump (`scheduler-locking on`), and runtime error traps (`cvi_install_runtime_traps` + `cvi_install_dialog_suppressor`, verifying `[CVI_RUNTIME_ERROR_DIALOG_SUPPRESSED]` on `-exec-continue`) without modal dialogs.
    - On `con_YYYY` (`Debug` and `Debug64`, Ninja): breakpoint at `main`, `argc` inspection, clean exit.
 
 ## Execution Commands

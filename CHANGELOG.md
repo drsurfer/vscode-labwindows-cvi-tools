@@ -2,6 +2,22 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.1.1] - 2026-12-18
+
+### Fixed & Improved
+- **Complete Legacy NI Modal Dialog Suppression in GDB (`data/scripts/cvi_gdb_hooks.py`, `src/services/cviDebugLauncherService.ts`)**:
+  - Added dynamic discovery (`_find_rte_dialog_func`) and an unconditional silent internal breakpoint (`_CviSuppressRteDialogBp` / `cvi_install_dialog_suppressor`) on CVI's modal runtime error dialog builder (`show_rte_dialog_build` -> `USER32!DialogBoxIndirectParamW`) across both 64-bit (`System32\cvirte.dll`) and 32-bit (`SysWOW64\cvirte.dll`), plus `instrsup.dll` / `cvi_lvrt.dll`.
+  - Returning `Continue` (`0x3e9`) directly on entry prevents NI's legacy `FATAL RUN-TIME ERROR` / `NON-FATAL RUN-TIME ERROR` modal dialog (and its `-1` `MessageBoxW` fallback) from ever opening—even after resuming (`F5` / Continue / Step) from a paused error or when `labwindowsCvi.debug.breakOnRuntimeErrors` is disabled—keeping debugging strictly inside VS Code / GDB.
+  - Fixed a 32-bit double-stop bug on `SysWOW64\cvirte.dll`: reading `caller_pc` directly from `*(esp)` / `*(rsp)` at `report_rte` entry instead of relying on `frame.older()` prevents `report_rte` from pausing a second time immediately after `central`.
+- **Configurable Runtime Error Toast Setting (`package.json`, `src/services/cviResourceTrackerService.ts`)**:
+  - Added `labwindowsCvi.debug.showRuntimeErrorToasts` (boolean, default `true`) to toggle VS Code toast notifications for Error and Warning messages (`FATAL`, `CHECK`, `LIB`, `ASSERT`) during GDB debugging while always preserving Output logging and inline editor highlighting.
+- **CI Test & GitHub Actions Alignment (`src/test/unit/cviNinjaGenerator.test.ts`, `.github/workflows/ci.yml`)**:
+  - Isolated `generates all discrete build files matching specification` with a temporary fake CVI root (`cvistart.lib`, `cvi.lib`) so `npm test` passes on CI runners without NI CVI installed, and upgraded `actions/checkout` / `actions/setup-node` to `v6` (Node.js 24 native).
+
+### Testing
+- Added unit tests for `_CviSuppressRteDialogBp` / `cvi_install_dialog_suppressor` and `debug.showRuntimeErrorToasts` (`src/test/unit/cviResourceTrackerService.test.ts`, `src/test/mockVscode.ts`).
+- Extended `src/test/release/cviVersionMatrix.test.ts` (`--mode=runtime-err`) to resume with `-exec-continue` after the initial trap pause and assert `[CVI_RUNTIME_ERROR_DIALOG_SUPPRESSED]` on both x86 and x64 targets.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

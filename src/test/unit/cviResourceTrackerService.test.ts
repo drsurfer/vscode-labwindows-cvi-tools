@@ -357,6 +357,91 @@ int main(void)
     assert.ok(!fallbackScript.includes('\nreturn\n'), 'Must not execute GDB return inside breakpoint commands');
     assert.ok(fallbackScript.includes('break ReportUPError'));
     assert.ok(fallbackScript.includes('break _UPLibReportError'));
+
+    const hooksScriptPath = path.resolve(__dirname, '../../../data/scripts/cvi_gdb_hooks.py');
+    const hooksSource = fs.readFileSync(hooksScriptPath, 'utf8');
+    assert.ok(hooksSource.includes('class _CviSuppressRteDialogBp'), 'cvi_gdb_hooks.py must define _CviSuppressRteDialogBp');
+    assert.ok(hooksSource.includes('cvi_install_dialog_suppressor'), 'cvi_gdb_hooks.py must expose cvi_install_dialog_suppressor');
+    assert.ok(hooksSource.includes('_RTE_DIALOG_RETVAL_CONTINUE = 0x3e9'), 'Suppressor must return Continue (0x3e9) to skip DialogBoxIndirectParamW');
+    assert.ok(hooksSource.includes("set $rip = "), 'Suppressor must handle x86-64 return');
+    assert.ok(hooksSource.includes("set $eip = "), 'Suppressor must handle x86 return');
+  });
+
+  test('CviResourceTrackerService respects debug.showRuntimeErrorToasts setting while preserving output logging', async () => {
+    const origRegTracker = vscode.debug.registerDebugAdapterTrackerFactory;
+    const origShowError = vscode.window.showErrorMessage;
+    const origShowWarning = vscode.window.showWarningMessage;
+    const origGetConfig = vscode.workspace.getConfiguration;
+
+    const shownErrors: string[] = [];
+    const shownWarnings: string[] = [];
+    const loggedLines: string[] = [];
+    let capturedFactory: any;
+
+    (vscode.debug as any).registerDebugAdapterTrackerFactory = (type: string, factory: any) => {
+      if (type === 'cppdbg') {
+        capturedFactory = factory;
+      }
+      return { dispose: () => {} };
+    };
+    (vscode.window as any).showErrorMessage = async (msg: string) => {
+      shownErrors.push(msg);
+      return undefined;
+    };
+    (vscode.window as any).showWarningMessage = async (msg: string) => {
+      shownWarnings.push(msg);
+      return undefined;
+    };
+    (vscode.workspace as any).getConfiguration = () => ({
+      get: (key: string, defaultVal: any) => (key === 'debug.showRuntimeErrorToasts' ? false : defaultVal),
+      update: async () => {}
+    });
+
+    try {
+      const mockOut: any = { appendLine: (line: string) => loggedLines.push(line) };
+      const svc = new CviResourceTrackerService(mockOut);
+      const mockSession: any = {
+        id: 'sess-rt-no-toast',
+        name: 'CVI Debug (GDB): MTX',
+        type: 'cppdbg',
+        configuration: { cviProject: 'MTX.prj', cviArchitecture: 'x64' },
+        customRequest: async () => ({ stackFrames: [] })
+      };
+      const tracker = capturedFactory.createDebugAdapterTracker(mockSession);
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'output',
+        body: { output: '[CVI_RUNTIME_ERROR] severity=FATAL msg=Null pointer argument to library function.\n' }
+      });
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'exception', text: 'Hit breakpoint 2 at 0x00007ff8e02b2a90.', threadId: 1 }
+      });
+      await tracker.onDidSendMessage({ type: 'event', event: 'continued', body: {} });
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'output',
+        body: { output: '[CVI_RUNTIME_ERROR] severity=CHECK msg=Uninitialized local variable.\n' }
+      });
+      await tracker.onDidSendMessage({
+        type: 'event',
+        event: 'stopped',
+        body: { reason: 'exception', text: 'Hit breakpoint 2 at 0x00007ff8e02b2a90.', threadId: 1 }
+      });
+      await new Promise((r) => setTimeout(r, 20));
+
+      assert.strictEqual(shownErrors.length, 0, 'FATAL toast must be suppressed when showRuntimeErrorToasts is false');
+      assert.strictEqual(shownWarnings.length, 0, 'CHECK toast must be suppressed when showRuntimeErrorToasts is false');
+      assert.ok(loggedLines.some((l) => l.includes('Null pointer argument to library function.')), 'FATAL error must still be logged to Output');
+      assert.ok(loggedLines.some((l) => l.includes('Uninitialized local variable.')), 'CHECK error must still be logged to Output');
+      svc.dispose();
+    } finally {
+      (vscode.debug as any).registerDebugAdapterTrackerFactory = origRegTracker;
+      (vscode.window as any).showErrorMessage = origShowError;
+      (vscode.window as any).showWarningMessage = origShowWarning;
+      (vscode.workspace as any).getConfiguration = origGetConfig;
+    }
   });
 
   test('CviResourceTrackerService buffers split DAP output, displays full detail, and highlights user frame regardless of event order', async () => {

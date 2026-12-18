@@ -285,8 +285,12 @@ To prevent native NI LabWindows/CVI modal error popups (`DialogBoxIndirectParamW
    - `cvi_install_runtime_traps` in `data/scripts/cvi_gdb_hooks.py` listens for `cvirte.dll` / `instrsup.dll` loading, resolves exported `ReportUPError`, and disassembles its tail call to dynamically locate CVI's **central error dispatcher** and **`ReportRuntimeError`** without hardcoded offsets.
 2. **Clean Pause & Stack Preservation**:
    - `_CviRuntimeErrorBp` (`internal=False`, no `silent`, no `return`) reads `severity` (`3` -> `FATAL`, `1`/`2` -> `CHECK`) and formatted error text on x64 (`$rcx`, `$rdx`) and x86 `cdecl` (`[esp+4]`, `[esp+8]`), emits an atomic `[CVI_RUNTIME_ERROR] severity=... msg=...` line, and returns `True` so `cppdbg` always pauses cleanly in VS Code before NI's dialog is created.
-3. **DAP Buffering & Fault Line Highlighting**:
-   - `CviResourceTrackerService` buffers chunked DAP `output` events, coordinates `stopped` / `output` arrival in either order, rewrites raw `Hit breakpoint ...` exception banners cleanly, handles unhandled CPU exceptions (`SIGSEGV`), and highlights the first user `.c` stack frame (`levels: 25`) in the editor.
+   - To avoid double-pausing on stripped 32-bit `SysWOW64\cvirte.dll`, `report_rte` reads `caller_pc` directly from `*(esp)` / `*(rsp)` at function entry instead of relying on `frame.older()`.
+3. **Unconditional Legacy Modal Dialog Suppression (`_CviSuppressRteDialogBp`)**:
+   - Pressing **Continue (`F5`) / Step** after a pause in `central`, calling `ReportRuntimeError` directly, or running with `labwindowsCvi.debug.breakOnRuntimeErrors` set to `false` could still enter `show_rte_dialog_build` and pop up NI's modal `DialogBoxIndirectParamW` dialog (`FATAL RUN-TIME ERROR`).
+   - `cvi_install_dialog_suppressor` (always installed alongside `cvi_gdb_hooks.py`) dynamically scans `ReportRuntimeError` (following one nested wrapper on 32-bit) for the `call` compared against `0x3e8`/`0x3e9`/`0x3ea` (`Break`/`Continue`/`Kill`), hooks `show_rte_dialog_build` with an `internal=True` breakpoint, and immediately performs a `cdecl` return with `0x3e9` (`Continue`), emitting `[CVI_RUNTIME_ERROR_DIALOG_SUPPRESSED]`. Neither `DialogBoxIndirectParamW` nor its `-1` `MessageBoxW` fallback can ever execute.
+4. **DAP Buffering, Toast Toggle & Fault Line Highlighting**:
+   - `CviResourceTrackerService` buffers chunked DAP `output` events, coordinates `stopped` / `output` arrival in either order, rewrites raw `Hit breakpoint ...` exception banners cleanly, handles unhandled CPU exceptions (`SIGSEGV`), highlights the first user `.c` stack frame (`levels: 25`) in the editor, and gates VS Code Error/Warning toast notifications via `labwindowsCvi.debug.showRuntimeErrorToasts` (default `true`).
 
 ---
 

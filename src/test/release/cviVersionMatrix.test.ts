@@ -349,6 +349,13 @@ async function verifyGuiExeDebugSession(options: {
       rteSession.consoleOutput.includes('[CVI_RUNTIME_ERROR]'),
       `Expected [CVI_RUNTIME_ERROR] banner from cvi_install_runtime_traps. Console:\n${rteSession.consoleOutput}`
     );
+    // Resuming after the runtime error pause must NEVER open NI's legacy modal dialog.
+    await rteSession.send('-exec-continue');
+    await rteSession.waitForStop(15000);
+    assert.ok(
+      rteSession.consoleOutput.includes('[CVI_RUNTIME_ERROR_DIALOG_SUPPRESSED]'),
+      `Expected legacy NI modal dialog suppressor to fire on Continue. Console:\n${rteSession.consoleOutput}`
+    );
   } finally {
     await rteSession.close();
   }

@@ -139,6 +139,8 @@ export class CviDebugLauncherService {
       // Install Python internal silent exit trap hooks on all main ret addresses and termination functions
       const explicitAddrsArg = mainRetAddrs.join(' ');
       gdbTrapScript += `cvi_install_exit_trap "${exitDumpPathNormalized}" ${explicitAddrsArg}\n`;
+      // Always suppress NI's modal runtime error dialog (even if breakOnRuntimeErrors is disabled or user continues)
+      gdbTrapScript += 'cvi_install_dialog_suppressor\n';
       for (const retAddr of mainRetAddrs) {
         this.traceOutput.appendLine(`[CVI Debug] Configured silent internal exit leak trap at main return: ${retAddr}`);
       }

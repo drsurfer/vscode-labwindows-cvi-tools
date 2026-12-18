@@ -75,6 +75,7 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
   const config: Record<string, any> = {
     'labwindowsCvi.debug.showDebugOutputWindow': true,
     'labwindowsCvi.debug.clearDebugOutputOnStart': true,
+    'labwindowsCvi.debug.showRuntimeErrorToasts': true,
     'labwindowsCvi.resourceTracking.autoRefreshOnBreakpoint': true,
     ...configOverrides
   };

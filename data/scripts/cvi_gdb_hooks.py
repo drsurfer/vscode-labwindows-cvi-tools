@@ -276,11 +276,20 @@ class _CviRuntimeErrorBp(gdb.Breakpoint):
 
             if self.kind == 'report_rte' and self.central_range is not None:
                 try:
-                    older = frame.older()
-                    if older is not None:
-                        caller_pc = int(older.pc())
-                        if self.central_range[0] <= caller_pc <= self.central_range[1]:
-                            return False
+                    caller_pc = None
+                    inferior = gdb.selected_inferior()
+                    if '64' in arch:
+                        rsp = int(frame.read_register('rsp'))
+                        caller_pc = struct.unpack('<Q', inferior.read_memory(rsp, 8))[0]
+                    else:
+                        esp = int(frame.read_register('esp'))
+                        caller_pc = struct.unpack('<I', inferior.read_memory(esp, 4))[0]
+                    if caller_pc is None:
+                        older = frame.older()
+                        if older is not None:
+                            caller_pc = int(older.pc())
+                    if caller_pc is not None and self.central_range[0] <= caller_pc <= self.central_range[1]:
+                        return False
                 except Exception:
                     pass
 
@@ -361,9 +370,49 @@ class _CviRuntimeErrorBp(gdb.Breakpoint):
         return True
 
 _cvi_hooked_report_up_addrs = set()
+_cvi_hooked_dialog_addrs = set()
 _cvi_runtime_fallback_installed = False
 _cvi_runtime_simple_installed = False
 _cvi_new_objfile_connected = False
+_cvi_dialog_suppressor_requested = False
+
+_RTE_DIALOG_RETVAL_CONTINUE = 0x3e9
+
+class _CviSuppressRteDialogBp(gdb.Breakpoint):
+    """Silent internal breakpoint on CVI's modal runtime error dialog builder.
+    Returns Continue (0x3e9) immediately without opening NI's DialogBoxIndirectParamW popup,
+    keeping debugging strictly inside GDB even after Continue/Step or when breakOnRuntimeErrors is disabled.
+    """
+    def __init__(self, spec):
+        super().__init__(spec, internal=True)
+
+    def stop(self):
+        try:
+            frame = gdb.newest_frame()
+            arch = frame.architecture().name()
+            inferior = gdb.selected_inferior()
+            if '64' in arch:
+                try:
+                    rsp = int(frame.read_register('rsp'))
+                except Exception:
+                    rsp = int(gdb.parse_and_eval('(unsigned long long)$rsp'))
+                ret_addr = struct.unpack('<Q', inferior.read_memory(rsp, 8))[0]
+                gdb.execute(f'set $rax = {hex(_RTE_DIALOG_RETVAL_CONTINUE)}', to_string=True)
+                gdb.execute(f'set $rsp = {hex(rsp + 8)}', to_string=True)
+                gdb.execute(f'set $rip = {hex(ret_addr)}', to_string=True)
+            else:
+                try:
+                    esp = int(frame.read_register('esp'))
+                except Exception:
+                    esp = int(gdb.parse_and_eval('(unsigned long)$esp'))
+                ret_addr = struct.unpack('<I', inferior.read_memory(esp, 4))[0]
+                gdb.execute(f'set $eax = {hex(_RTE_DIALOG_RETVAL_CONTINUE)}', to_string=True)
+                gdb.execute(f'set $esp = {hex(esp + 4)}', to_string=True)
+                gdb.execute(f'set $eip = {hex(ret_addr)}', to_string=True)
+            gdb.write('[CVI_RUNTIME_ERROR_DIALOG_SUPPRESSED] Bypassed legacy NI modal dialog (returned Continue).\n', gdb.STDOUT)
+        except Exception as ex:
+            gdb.write(f'[CVI_RUNTIME_ERROR_DIALOG_SUPPRESSED_ERROR] {ex}\n', gdb.STDOUT)
+        return False
 
 def _disassemble_last_direct_call_before_ret(arch, start_addr, max_bytes):
     insns = arch.disassemble(start_addr, start_addr + max_bytes)
@@ -379,17 +428,87 @@ def _disassemble_last_direct_call_before_ret(arch, start_addr, max_bytes):
             last_call = int(m.group(1), 16)
     return None, end_addr
 
-def _install_dynamic_traps_for_loaded_runtimes():
-    global _cvi_runtime_fallback_installed
+def _scan_for_rte_dialog_call(arch, start_addr, max_bytes):
+    insns = list(arch.disassemble(start_addr, start_addr + max_bytes))
+    callees = []
+    for idx, ins in enumerate(insns):
+        asm = ins['asm'].strip()
+        m = re.match(r'^call[ql]?\s+(0x[0-9a-fA-F]+)\b', asm)
+        if not m:
+            continue
+        target = int(m.group(1), 16)
+        lookahead = insns[idx + 1:idx + 7]
+        for next_ins in lookahead:
+            next_asm = next_ins['asm'].strip()
+            if re.search(r'\bcmp[qlb]?\s+\$0x3e[89a]\b', next_asm):
+                return target, callees
+        if target not in callees:
+            callees.append(target)
+    return None, callees
+
+def _find_rte_dialog_func(arch, report_rte_addr):
+    dialog_addr, callees = _scan_for_rte_dialog_call(arch, report_rte_addr, 1600)
+    if dialog_addr:
+        return dialog_addr
+    # On 32-bit cvirte.dll, ReportRuntimeError delegates to a small wrapper that calls
+    # show_rte_dialog_build and compares eax against 0x3e8/0x3e9/0x3ea.
+    for callee in callees:
+        try:
+            nested_target, _ = _scan_for_rte_dialog_call(arch, callee, 160)
+            if nested_target:
+                return nested_target
+        except Exception:
+            pass
+    return None
+
+def _install_dialog_suppressor_for_addr(arch, report_rte_addr):
+    if not report_rte_addr:
+        return False
     try:
-        out = gdb.execute('info functions ^ReportUPError$', to_string=True) or ''
+        dialog_addr = _find_rte_dialog_func(arch, report_rte_addr)
+        if not dialog_addr:
+            return False
+        if dialog_addr in _cvi_hooked_dialog_addrs:
+            return True
+        _cvi_hooked_dialog_addrs.add(dialog_addr)
+        _CviSuppressRteDialogBp(f'*{hex(dialog_addr)}')
+        return True
     except Exception:
         return False
 
+def _resolve_report_up_addrs():
+    try:
+        out = gdb.execute('info functions ^ReportUPError$', to_string=True) or ''
+    except Exception:
+        return []
     addrs = []
     for m in re.finditer(r'(0x[0-9a-fA-F]+)\s+(?:[A-Za-z0-9_]+!)?ReportUPError\b', out):
         addrs.append(int(m.group(1), 16))
+    return addrs
 
+def _install_dialog_suppressors_for_loaded_runtimes():
+    addrs = _resolve_report_up_addrs()
+    if not addrs:
+        return False
+    try:
+        arch = gdb.selected_inferior().architecture()
+    except Exception:
+        return False
+    any_installed = False
+    for report_up_addr in addrs:
+        try:
+            central_addr, _ = _disassemble_last_direct_call_before_ret(arch, report_up_addr, 340)
+            if central_addr:
+                report_rte_addr, _ = _disassemble_last_direct_call_before_ret(arch, central_addr, 1600)
+                if _install_dialog_suppressor_for_addr(arch, report_rte_addr):
+                    any_installed = True
+        except Exception:
+            pass
+    return any_installed
+
+def _install_dynamic_traps_for_loaded_runtimes():
+    global _cvi_runtime_fallback_installed
+    addrs = _resolve_report_up_addrs()
     if not addrs:
         return False
 
@@ -408,6 +527,7 @@ def _install_dynamic_traps_for_loaded_runtimes():
             central_addr, _ = _disassemble_last_direct_call_before_ret(arch, report_up_addr, 340)
             if central_addr:
                 report_rte_addr, central_end = _disassemble_last_direct_call_before_ret(arch, central_addr, 1600)
+                _install_dialog_suppressor_for_addr(arch, report_rte_addr)
                 _CviRuntimeErrorBp(f'*{hex(central_addr)}', 'central')
                 if report_rte_addr and report_rte_addr != central_addr:
                     _CviRuntimeErrorBp(f'*{hex(report_rte_addr)}', 'report_rte', central_range=(central_addr, central_end))
@@ -432,6 +552,8 @@ def _on_cvi_new_objfile(event):
         fname = (getattr(obj, 'filename', '') or '').lower()
         if any(name in fname for name in ('cvirte', 'instrsup', 'cvi_lvrt')):
             _install_set_enable_resource_tracking_hook()
+            if _cvi_dialog_suppressor_requested:
+                _install_dialog_suppressors_for_loaded_runtimes()
             if _cvi_runtime_traps_requested:
                 _install_dynamic_traps_for_loaded_runtimes()
     except Exception:
@@ -445,16 +567,34 @@ try:
 except Exception:
     pass
 
+class _CviInstallDialogSuppressorCmd(gdb.Command):
+    """Install silent suppressor preventing NI's modal runtime error dialog from ever opening."""
+    def __init__(self):
+        super().__init__('cvi_install_dialog_suppressor', gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        global _cvi_dialog_suppressor_requested, _cvi_new_objfile_connected
+        _cvi_dialog_suppressor_requested = True
+        _install_dialog_suppressors_for_loaded_runtimes()
+        if not _cvi_new_objfile_connected:
+            try:
+                gdb.events.new_objfile.connect(_on_cvi_new_objfile)
+                _cvi_new_objfile_connected = True
+            except Exception:
+                pass
+
 class _CviInstallRuntimeTrapsCmd(gdb.Command):
     """Install architecture-agnostic runtime and library error traps on CVI runtime DLLs."""
     def __init__(self):
         super().__init__('cvi_install_runtime_traps', gdb.COMMAND_USER)
 
     def invoke(self, arg, from_tty):
-        global _cvi_runtime_simple_installed, _cvi_new_objfile_connected, _cvi_runtime_traps_requested
+        global _cvi_runtime_simple_installed, _cvi_new_objfile_connected, _cvi_runtime_traps_requested, _cvi_dialog_suppressor_requested
+        _cvi_dialog_suppressor_requested = True
         _cvi_runtime_traps_requested = True
         _install_set_enable_resource_tracking_hook()
         _install_dynamic_traps_for_loaded_runtimes()
+        _install_dialog_suppressors_for_loaded_runtimes()
         if not _cvi_new_objfile_connected:
             try:
                 gdb.events.new_objfile.connect(_on_cvi_new_objfile)
@@ -472,6 +612,7 @@ class _CviInstallRuntimeTrapsCmd(gdb.Command):
 try:
     _CviDumpResourcesCmd()
     _CviInstallExitTrapCmd()
+    _CviInstallDialogSuppressorCmd()
     _CviInstallRuntimeTrapsCmd()
 except Exception:
     pass

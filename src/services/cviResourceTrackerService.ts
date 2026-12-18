@@ -739,21 +739,30 @@ export class CviResourceTrackerService implements vscode.Disposable {
 
     if (!this.hasNotifiedCurrentRuntimeError) {
       this.hasNotifiedCurrentRuntimeError = true;
+      const showToasts = vscode.workspace.getConfiguration('labwindowsCvi').get<boolean>('debug.showRuntimeErrorToasts', true);
       const detail = this.pendingErrorMessage ? `: ${this.pendingErrorMessage}` : '';
       if (severity === 'FATAL') {
         this.output.appendLine(`[CVI Runtime] 🛑 LabWindows/CVI FATAL Run-Time Error encountered!${detail}`);
-        void vscode.window.showErrorMessage(`LabWindows/CVI FATAL Run-Time Error${detail}`);
+        if (showToasts) {
+          void vscode.window.showErrorMessage(`LabWindows/CVI FATAL Run-Time Error${detail}`);
+        }
       } else if (severity === 'CHECK') {
         this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Run-Time Check Error encountered!${detail}`);
-        void vscode.window.showWarningMessage(`LabWindows/CVI Run-Time Check${detail}`);
+        if (showToasts) {
+          void vscode.window.showWarningMessage(`LabWindows/CVI Run-Time Check${detail}`);
+        }
       } else if (severity === 'LIB') {
         const libMsg = this.pendingErrorMessage || 'A library function reported an error. Check Call Stack in VS Code.';
         this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Library Error encountered! ${libMsg}`);
-        void vscode.window.showWarningMessage(`LabWindows/CVI Library Error: ${libMsg}`);
+        if (showToasts) {
+          void vscode.window.showWarningMessage(`LabWindows/CVI Library Error: ${libMsg}`);
+        }
       } else {
         const assertMsg = this.pendingErrorMessage || 'CVIAssert() failed. Check Call Stack in VS Code.';
         this.output.appendLine(`[CVI Runtime] ⚠️ LabWindows/CVI Assertion Failed! ${assertMsg}`);
-        void vscode.window.showWarningMessage(`LabWindows/CVI Assertion: ${assertMsg}`);
+        if (showToasts) {
+          void vscode.window.showWarningMessage(`LabWindows/CVI Assertion: ${assertMsg}`);
+        }
       }
     }
 
