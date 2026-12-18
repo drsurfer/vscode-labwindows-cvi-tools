@@ -27,14 +27,14 @@ Manage, build, and debug **National Instruments™ LabWindows™/CVI™** worksp
   - Zero-dependency bundled toolchain (`ninja.exe`, `gdb.exe`, `objcopy.exe`, Python 3.9) — no MSYS2 or manual setup required.
   - Automatic PE DWARF symbol injection for step-into debugging, `DebugPrintf` / `OutputDebugString` capture, runtime & static-library error interception across `cvirte.dll` / `instrsup.dll` (`ReportUPError` / `ReportRuntimeError`), **Resource & Leak Tracking** (memory, panels, file handles), and live **CPU Stripchart & Thread Monitor**.
 - **Developer Productivity Helpers:**
-  - Integrated **CVI Library & API Explorer** (`JC Lib`), CVI snippets, Doxygen function headers, `MakeColor(r, g, b)` color picker, decimal/hex/binary converter, VS Code Task Provider (`cvi`), `cvi-build` CLI, and GitHub Copilot Language Model Tools.
+  - Integrated **CVI Library & API Explorer** (`JC Lib`), CVI snippets, Doxygen function headers, `Actions -> Tools` utility suite (**Character Table / Converter**, **Color Value Picker**, **Digital Filter Designer**, **Number / Bit Converter**, **Truth Table / FSM Designer**), VS Code Task Provider (`cvi`), `cvi-build` CLI, and GitHub Copilot Language Model Tools.
 
 ---
 
 ## Requirements
 
 - **Visual Studio Code** `^1.90.0` (Windows)
-- **National Instruments LabWindows/CVI** (`2013`, `2015`/`SP1`, `2017`/`SP1`, `2019`, `2020`, or `2026`) installed on Windows.
+- **National Instruments LabWindows/CVI** (`2015`/`SP1`, `2017`/`SP1`, `2019`, `2020`, or `2026`) installed on Windows.
 - *(Recommended for native debugging & IntelliSense)*: [C/C++ Extension for VS Code](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools).
 
 ---
@@ -43,7 +43,7 @@ Manage, build, and debug **National Instruments™ LabWindows™/CVI™** worksp
 
 1. Open a folder containing your `.cws` workspace or `.prj` project in VS Code (or use **Open Workspace or Project...** from the **LabWindows/CVI** sidebar).
 2. Click the **LabWindows/CVI** icon in the Activity Bar to browse projects, virtual folders, and source files.
-3. Use the **Actions** view or the **Status Bar** (`D32`/`R32`/`D64`/`R64`/`Custom`, `EXE`/`DLL`/`LIB`, Build, Run, Debug) to compile, build, and debug with `F5`.
+3. Use the **Actions** view (`Build`, `Run`, `Tools`) or the **Status Bar** (`Debug x86`/`Release x86`/`Debug x64`/`Release x64`/`Custom`, `EXE`/`DLL`/`LIB`, Build, Run, Debug) to compile, build, and debug with `F5`.
 
 ---
 

@@ -2,7 +2,7 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
-## [0.1.0] - 2026-12-17
+## [0.1.0] - 2026-12-18
 
 ### Added
 - **Tools Submenu in Actions View (`src/views/quickActionsView.ts`)**:
@@ -20,6 +20,8 @@ All notable changes to the "LabWindows/CVI Tools" extension will be documented i
   - Added `syncOutlineWithEditors` across active editor and tab close events so the `Outline` card resets to its initial empty state (`No file selected`) when all C/C++ source/header windows are closed.
 - **Home Page Layout & Unified Configuration Labels (`media/webviews/home/`, `src/views/homePanel.ts`, `src/extension.ts`, `src/services/cviBuildDiagnostics.ts`, `src/services/cviBuildService.ts`, `src/services/cviConfigurationService.ts`)**:
   - Aligned `Select installation` and `Check prerequisites` horizontally with the installation path field, placed the configuration tag to the right of the target type, and unified `Debug x86 / Release x86 / Debug x64 / Release x64` formatting across Home, configuration pickers, and the status bar via a shared `formatConfigurationLabel` / `modeDescription` helper.
+- **Documentation & Packaging Alignment (`README.md`, `PROJECT_ROADBOOK.md`, `package.json`, `.vscodeignore`, `src/test/release/README.md`)**:
+  - Aligned project documentation to `0.1.0` and the supported `2015`–`2026` LabWindows/CVI baseline, and excluded untracked local `ni/` scratch files from `.vscodeignore`.
 
 ## [0.0.91] - 2026-12-16
 

@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.0.91` (December 2026)  
+> **Current Version:** `0.1.0` (December 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -11,7 +11,7 @@
 ## 1. Project Identity & Architecture Overview
 
 ### 1.1 Executive Summary
-`labwindows-cvi-tools` is a production-grade development environment for Visual Studio Code tailored for ANSI C applications built with **National Instruments LabWindows™/CVI™** (versions 2013 through 2020+). It overcomes the historical limitations of the proprietary NI CVI IDE by providing:
+`labwindows-cvi-tools` is a production-grade development environment for Visual Studio Code tailored for ANSI C applications built with **National Instruments LabWindows™/CVI™** (versions 2015 through 2026). It overcomes the historical limitations of the proprietary NI CVI IDE by providing:
 1. **High-Fidelity Workspace & Project Management:** Full roundtrip serialization of CVI workspace (`.cws`) and project (`.prj`) INI documents, virtual folder hierarchies, file inclusion/exclusion, and per-configuration target options.
 2. **Dual-Engine Build Pipeline:**
    - **Discrete Ninja Engine:** Generates `build.ninja` and drives NI's native compiler toolchain directly (`clang.exe -cc1`, `rc.exe`, `cvilink.exe`) with multi-core parallelism (`-j <N>`), incremental dependency tracking (`deps = gcc`), Function Panel (`.fp`) recursive dependency resolution, 100% legacy-aligned compiler predefined macro synthesis (`cvi_defines`), and isolated intermediate artifact placement in `.build/<Config>/`.
@@ -34,16 +34,17 @@
 │  [Activity Bar & Sidebars]                                                  │
 │   ├── CVI Workspace Explorer (cviTreeProvider.ts)                           │
 │   │    └── Bitness Annotation .lib (32/64 bit via COFF Header Inspection)   │
-│   ├── CVI Actions (quickActionsView.ts: Build & Run Hierarchy)              │
-│   ├── Outline & Symbols (cviFileSymbolsProvider.ts - PlatformIO style)      │
+│   ├── CVI Actions (quickActionsView.ts: Build, Run & Tools Hierarchy)        │
+│   ├── Outline & Symbols (cviFileSymbolsProvider.ts - auto-resets on close)  │
 │   ├── Library Explorer (jcLibEmbedded.ts)                                   │
 │   ├── Resource Tracking View (cviResourceTreeProvider.ts)                   │
 │   └── Process Threads [Experimental] (cviThreadTreeProvider.ts)             │
 │                                                                             │
-│  [Webview Configuration Panels]                                             │
-│   ├── Build Options Panel (buildOptionsPanel.ts)                            │
-│   ├── Target Settings Panel (buildSettingsPanel.ts)                         │
-│   └── CPU Stripchart & Thread Telemetry (cviCpuStripchartPanel.ts)          │
+│  [Webview Panels & Engineering Utilities]                                   │
+│   ├── Home, Build Options & Target Settings (homePanel / buildOptions / Settings)
+│   ├── CPU Stripchart & Thread Telemetry (cviCpuStripchartPanel.ts)          │
+│   └── Actions -> Tools (character-table, color-value-picker,                │
+│       digital-filter-designer, number-bit-converter, truth-table-designer)  │
 │                                                                             │
 │  [Editor & Core Services]                                                   │
 │   ├── Encoding & Sanitizer (cviEncodingService.ts - Windows-1252/ANSI)      │
@@ -315,6 +316,7 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
 - **v0.0.86 – v0.0.89:** Dedicated **Static Library** and **Dynamic Link Library** Target Settings pages (`BuildSettingsPanel`) alongside Ninja `cviprelink.exe` export generation, `syncDllImportLibrary` / `resolveDllCopyDestinations` (including `cviCli.ts` parity and zero-export DLL cleanup), and `cleanStaticLibraryMsvcOutputs`; externalized embedded HTML, CSS, and client-side JavaScript from all 9 extension webviews (`buildSettingsPanel.ts`, `buildOptionsPanel.ts`, `homePanel.ts`, `cviCpuStripchartPanel.ts`, `cviColorValueService.ts`, and `cviContextToolsService.ts`) into `media/webviews/<panel>/{index.html,styles.css,client.js}` loaded via `webview.asWebviewUri()` (`webviewUtils.ts`), enforced strict `script-src 'nonce-...'` CSP with `addEventListener`/event delegation instead of inline `on*` handlers, and added `webviewAssets.test.ts`.
 - **v0.0.90:** Replaced the nested `silent` + `tb *ReportUPError+247` + `return` GDB trap with dynamic Python breakpoints (`cvi_install_runtime_traps` in `data/scripts/cvi_gdb_hooks.py`) resolving CVI's central runtime-error dispatcher and `ReportRuntimeError` across 32-bit and 64-bit `cvirte.dll`/`instrsup.dll`; fixed `cppdbg` pause loss, `FATAL` (`severity=3`) classification, static-library string/check popup bypasses, split DAP output buffering, raw `SIGSEGV` highlighting (`CviResourceTrackerService`), and `0x0000...` interrupt regex false positives (`CviDebugSessionStateService`, `CviThreadTrackerService`).
 - **v0.0.91:** Added `supportsEmbedSourceInfo` gating in `cviVersionProfile.ts` / `cviNinjaGenerator.ts` fixing Ninja DLL debug builds on CVI 2015/2017; updated `data/scripts/cvi_gdb_hooks.py` to hook `SetEnableResourceTracking` at its exact entry address (`*addr`) across x86/x64 `cvirte.dll` loads; migrated official multi-version IDE fixtures into `test-fixtures/` and added the on-demand `npm run test:release` matrix covering CVI 2015, 2017, 2019, 2020, and 2026 (`exe`, `con`, `dll`, `lib` × `Ninja`/`compile.exe` × all configs + GDB diagnostics).
+- **v0.1.0:** Added `Tools` submenu in `Actions` (`QuickActionsView`) exposing the 5 utility webviews (`character-table`, `color-value-picker` now openable without an active editor, `digital-filter-designer`, `number-bit-converter`, `truth-table-designer`) without `CVI:` tab prefixes; exported pure webview logic cleanly (browser + CommonJS) with exhaustive unit tests (`digitalFilterDesigner.test.ts`, `truthTableAndTools.test.ts`); replaced 13 browser `alert()` calls in `jcLibEmbedded.ts` with VS Code modal alerts; reset `Outline` to its empty state when all source editors/tabs close (`syncOutlineWithEditors`); aligned Home page installation buttons/configuration tag and unified `Debug x86`/`Release x86`/`Debug x64`/`Release x64` labels across Home, pickers, and Status Bar (`formatConfigurationLabel`/`modeDescription`).
 
 ---
 
@@ -364,7 +366,7 @@ For all development sessions, the following operational protocol is **strictly m
    ```pwsh
    npm run compile && npm test
    ```
-   All unit tests (currently 169 tests across 26 suites) must pass with zero failures:
+   All unit tests (currently 186 tests across 29 suites) must pass with zero failures:
    ```pwsh
    npm run compile && node --test out/test/unit/*.test.js
    ```
@@ -376,7 +378,7 @@ For all development sessions, the following operational protocol is **strictly m
    ```cmd
    cmd /c install.bat
    ```
-5. **Local Git Commit (NO PUSH):** Commit all changes locally with a descriptive message. **NEVER push to remote (`git push` is forbidden)**:
+5. **Local Git Commit (Push Only on Explicit Release Request):** Commit all changes locally with a descriptive message. **Never push to remote unless explicitly requested for a release**:
    ```pwsh
    git add .
    git commit -m "Descriptive summary of changes (v0.0.x)"

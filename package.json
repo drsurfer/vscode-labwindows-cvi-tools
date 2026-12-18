@@ -1951,7 +1951,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Known LabWindows/CVI installation root directories. Example: C:\\Program Files (x86)\\National Instruments\\CVI2012"
+          "description": "Known LabWindows/CVI installation root directories. Example: C:\\Program Files (x86)\\National Instruments\\CVI2020"
         },
         "labwindowsCvi.activeInstallation": {
           "type": "string",
