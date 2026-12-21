@@ -14,3 +14,10 @@ media/jc/**
 antigravity/**
 ni/**
 test-fixtures/**
+out/test/**
+.github/**
+build.cmd
+install.bat
+tsconfig.json
+TODO.md
+PROJECT_ROADBOOK.md

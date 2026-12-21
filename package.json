@@ -1,10 +1,15 @@
 {
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
-  "description": "Manage LabWindows/CVI directly from Visual Studio Code.",
+  "description": "Manage, build (Ninja or compile.exe), and debug National Instruments LabWindows/CVI projects natively in VS Code.",
   "version": "0.1.2",
   "publisher": "drsurfer",
   "license": "MIT",
+  "galleryBanner": {
+    "color": "#0b3d3d",
+    "theme": "dark"
+  },
+  "qna": "marketplace",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -16,15 +21,21 @@
     "ms-vscode.cpptools"
   ],
   "categories": [
-    "Other",
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers",
+    "Other"
   ],
   "keywords": [
     "LabWindows",
     "CVI",
     "National Instruments",
     "NI",
-    "C"
+    "C",
+    "ANSI C",
+    "Debugger",
+    "GDB",
+    "Ninja",
+    "Instrumentation"
   ],
   "main": "./out/extension.js",
   "scripts": {
