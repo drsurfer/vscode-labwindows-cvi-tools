@@ -15,7 +15,7 @@ All notable changes to the "LabWindows/CVI Tools" extension will be documented i
 - **Cleaner Build Configuration Picker (`src/services/cviBuildService.ts`)**:
   - Removed legacy `compile.exe -<mode>` and `-config="..."` CLI strings from `selectBuildMode()` QuickPick descriptions regardless of active build engine (Ninja or Legacy).
 - **`Ctrl+Shift+B` Build Keybinding (`package.json`)**:
-  - Mapped `Ctrl+Shift+B` (`Cmd+Shift+B` on macOS) to `labwindowsCvi.build` when `labwindowsCvi.activeProjectExists && !inDebugMode` so active CVI projects build with the extension instead of triggering CMake tasks.
+  - Mapped `Ctrl+Shift+B` to `labwindowsCvi.build` when `labwindowsCvi.activeProjectExists && !inDebugMode` so active CVI projects build with the extension instead of triggering CMake tasks.
 
 ### Testing
 - Updated and added unit tests covering `cppStandard: 'c++14'`, startup `sync()` deduplication, `isCpptoolsOutputChannelDocument()` / `installStartupOutputChannelGuard()`, `findImplementation()` and Outline double-click jump, cleaned configuration picker descriptions, and the `ctrl+shift+b` keybinding.

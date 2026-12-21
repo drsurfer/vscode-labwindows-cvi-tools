@@ -320,12 +320,6 @@
         "title": "Replace File in Project..."
       },
       {
-        "command": "labwindowsCvi.build",
-        "key": "ctrl+shift+b",
-        "mac": "cmd+shift+b",
-        "when": "labwindowsCvi.activeProjectExists && !inDebugMode"
-      },
-      {
         "command": "labwindowsCvi.compileFile",
         "title": "Compile File",
         "icon": "$(file-binary)"
@@ -2261,13 +2255,11 @@
     "keybindings": [
       {
         "command": "labwindowsCvi.library.findFunction",
-        "key": "ctrl+alt+p",
-        "mac": "cmd+alt+p"
+        "key": "ctrl+alt+p"
       },
       {
         "command": "labwindowsCvi.insertSnippet",
         "key": "ctrl+alt+i",
-        "mac": "cmd+alt+i",
         "when": "editorTextFocus"
       },
       {
@@ -2278,13 +2270,11 @@
       {
         "command": "labwindowsCvi.build",
         "key": "ctrl+shift+b",
-        "mac": "cmd+shift+b",
         "when": "labwindowsCvi.activeProjectExists && !inDebugMode"
       },
       {
         "command": "labwindowsCvi.compileFile",
         "key": "ctrl+f7",
-        "mac": "cmd+f7",
         "when": "editorTextFocus && (editorLangId == c || resourceExtname == .c) && !inDebugMode"
       },
       {

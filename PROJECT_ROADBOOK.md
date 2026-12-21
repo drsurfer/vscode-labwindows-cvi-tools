@@ -1,7 +1,7 @@
 # PROJECT ROADBOOK: LabWindows/CVI Tools for Visual Studio Code
 ## Single Source of Truth: Architectural Reference, Technical Knowledge Base & Evolution Roadmap
 
-> **Current Version:** `0.1.1` (December 2026)  
+> **Current Version:** `0.1.2` (December 2026)  
 > **Publisher ID:** `drsurfer` | **Repository:** [vscode-labwindows-cvi-tools](https://github.com/drsurfer/vscode-labwindows-cvi-tools)  
 > **Target:** Development, maintenance, and architectural evolution of the Visual Studio Code extension for National Instruments LabWindows™/CVI™ (ANSI C)  
 > **Purpose of this Document:** Serve as a comprehensive, self-contained single source of truth describing current project state, internal architecture, critical Win32/GDB/Ninja/CVI engineering solutions, post-mortem lessons learned, and future evolution hypotheses. Designed to provide any engineer or LLM agent with full context to operate directly on the repository without requiring conversation history.
@@ -35,7 +35,7 @@
 │   ├── CVI Workspace Explorer (cviTreeProvider.ts)                           │
 │   │    └── Bitness Annotation .lib (32/64 bit via COFF Header Inspection)   │
 │   ├── CVI Actions (quickActionsView.ts: Build, Run & Tools Hierarchy)        │
-│   ├── Outline & Symbols (cviFileSymbolsProvider.ts - auto-resets on close)  │
+│   ├── Outline & Symbols (cviFileSymbolsProvider.ts - decl→impl + auto-reset)│
 │   ├── Library Explorer (jcLibEmbedded.ts)                                   │
 │   ├── Resource Tracking View (cviResourceTreeProvider.ts)                   │
 │   └── Process Threads [Experimental] (cviThreadTreeProvider.ts)             │
@@ -49,7 +49,7 @@
 │  [Editor & Core Services]                                                   │
 │   ├── Encoding & Sanitizer (cviEncodingService.ts - Windows-1252/ANSI)      │
 │   ├── Project Model & Modular Facade (cviParser.ts)                         │
-│   ├── IntelliSense Bridge (cviCppToolsService.ts)                           │
+│   ├── IntelliSense Bridge (cviCppToolsService.ts - c++14 + Output guard)    │
 │   ├── Configs Manager (cviConfigurationService.ts)                          │
 │   ├── Prerequisites & CVI Doctor (cviPrerequisitesService.ts)               │
 │   └── Macro Expansion & Environment (cviMacroService.ts - 17 CVI Macros)    │
@@ -318,6 +318,7 @@ Variable expansion is delegated natively to `cmd.exe`, preventing regex replacem
 - **v0.0.91:** Added `supportsEmbedSourceInfo` gating in `cviVersionProfile.ts` / `cviNinjaGenerator.ts` fixing Ninja DLL debug builds on CVI 2015/2017; updated `data/scripts/cvi_gdb_hooks.py` to hook `SetEnableResourceTracking` at its exact entry address (`*addr`) across x86/x64 `cvirte.dll` loads; migrated official multi-version IDE fixtures into `test-fixtures/` and added the on-demand `npm run test:release` matrix covering CVI 2015, 2017, 2019, 2020, and 2026 (`exe`, `con`, `dll`, `lib` × `Ninja`/`compile.exe` × all configs + GDB diagnostics).
 - **v0.1.0:** Added `Tools` submenu in `Actions` (`QuickActionsView`) exposing the 5 utility webviews (`character-table`, `color-value-picker` now openable without an active editor, `digital-filter-designer`, `number-bit-converter`, `truth-table-designer`) without `CVI:` tab prefixes; exported pure webview logic cleanly (browser + CommonJS) with exhaustive unit tests (`digitalFilterDesigner.test.ts`, `truthTableAndTools.test.ts`); replaced 13 browser `alert()` calls in `jcLibEmbedded.ts` with VS Code modal alerts; reset `Outline` to its empty state when all source editors/tabs close (`syncOutlineWithEditors`); aligned Home page installation buttons/configuration tag and unified `Debug x86`/`Release x86`/`Debug x64`/`Release x64` labels across Home, pickers, and Status Bar (`formatConfigurationLabel`/`modeDescription`).
 - **v0.1.1:** Added unconditional dynamic suppression (`_CviSuppressRteDialogBp` / `cvi_install_dialog_suppressor` in `data/scripts/cvi_gdb_hooks.py` & `cviDebugLauncherService.ts`) of NI's modal `show_rte_dialog_build` / `DialogBoxIndirectParamW` runtime error dialog across x86 and x64 `cvirte.dll`/`instrsup.dll` (returning `Continue` `0x3e9` so legacy modal popups never appear even on `Continue`/`Step` or when `breakOnRuntimeErrors` is off); fixed 32-bit double-pausing in `report_rte` by reading `caller_pc` from `*(esp)`/`*(rsp)`; added `labwindowsCvi.debug.showRuntimeErrorToasts` (default `true`); isolated `cviNinjaGenerator.test.ts` for CI runners without NI CVI and upgraded GitHub Actions to `v6`; extended `cviVersionMatrix.test.ts` to assert dialog suppression after `-exec-continue`.
+- **v0.1.2:** Pinned `cppStandard` to `"c++14"` across generated `.vscode/c_cpp_properties.json`, `provideConfigurations()`, workspace `C_Cpp.default.cppStandard`, and `.code-workspace` templates to eliminate `ms-vscode.cpptools` downgrade warnings against NI Clang 3.3; deduplicated startup `cppTools.sync()` (`skipSync` on `autoRepairStaleProviderSelection()`); added `isCpptoolsOutputChannelDocument()` and time-bounded `installStartupOutputChannelGuard()` (`outputAutoScroll.ts`) to keep the Output panel on `LabWindows/CVI` during startup; added `CviSymbolService.findImplementation()` with Outline double-click jump and **Go to Implementation** context menu (`labwindowsCvi.goToFileSymbolImplementation`); removed `compile.exe -<mode>` and `-config="..."` CLI strings from `selectBuildMode()`; mapped `Ctrl+Shift+B` to `labwindowsCvi.build` (`when: labwindowsCvi.activeProjectExists && !inDebugMode`); and cleaned up stray/non-Windows `"mac"` keybinding entries in `package.json`.
 
 ---
 
@@ -367,7 +368,7 @@ For all development sessions, the following operational protocol is **strictly m
    ```pwsh
    npm run compile && npm test
    ```
-   All unit tests (currently 186 tests across 29 suites) must pass with zero failures:
+   All unit tests (currently 189 tests across 29 suites) must pass with zero failures:
    ```pwsh
    npm run compile && node --test out/test/unit/*.test.js
    ```
