@@ -151,7 +151,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
   });
 
   describe('CviCppToolsService Dynamic Configuration', () => {
-    test('adapts intelliSenseMode, cStandard, defines, and omits cppStandard for C-only workspaces', async () => {
+    test('adapts intelliSenseMode, cStandard, defines, and always sets cppStandard to c++14 for NI Clang 3.3 compatibility', async () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-cpptools-dyn-'));
       const cviRoot = path.join(tmpDir, 'cvi');
       fs.mkdirSync(path.join(cviRoot, 'include'), { recursive: true });
@@ -217,7 +217,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
       (mockVscode.workspace as any).getWorkspaceFolder = () => ({ uri: { fsPath: tmpDir } });
 
       try {
-        // 1. x86 Debug + C99 disabled -> windows-clang-x86, c89, no cppStandard
+        // 1. x86 Debug + C99 disabled -> windows-clang-x86, c89, cppStandard c++14
         mockBuildMode = 'debug';
         mockCustomConfig = '';
         const jsonPath = await svc.sync(workspace, false);
@@ -226,7 +226,7 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         assert.strictEqual(written.enableConfigurationSquiggles, false, 'Managed c_cpp_properties.json must disable configuration squiggles to prevent Output channel stealing');
         assert.strictEqual(written.configurations[0].intelliSenseMode, 'windows-clang-x86');
         assert.strictEqual(written.configurations[0].cStandard, 'c89');
-        assert.strictEqual('cppStandard' in written.configurations[0], false, 'cppStandard should be omitted for C-only projects');
+        assert.strictEqual(written.configurations[0].cppStandard, 'c++14', 'cppStandard must always be c++14 to avoid cpptools Clang 3.3 downgrade warnings');
         assert.ok(written.configurations[0].defines.includes('_CVI_=2000'), 'Managed defines must include _CVI_=2000 for CVI 2020');
         assert.ok(written.configurations[0].defines.includes('_CVI_DEBUG_'));
         assert.ok(written.configurations[0].defines.includes('_NI_mswin32_'));
@@ -261,11 +261,28 @@ describe('CVI Build Logging & Debug Provider Unit Tests', () => {
         written = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
         assert.strictEqual(written.configurations[0].intelliSenseMode, 'windows-clang-x64');
         assert.strictEqual(written.configurations[0].cStandard, 'c99');
-        assert.strictEqual(written.configurations[0].cppStandard, 'c++17');
+        assert.strictEqual(written.configurations[0].cppStandard, 'c++14');
         assert.ok(written.configurations[0].defines.includes('NDEBUG'));
         assert.ok(written.configurations[0].defines.includes('_WIN64'));
         assert.ok(traceLines.some((l) => l.includes('Synchronized C/C++ IntelliSense configuration')), 'IntelliSense sync message must go to Build Trace channel');
         assert.strictEqual(mainLines.length, 0, 'IntelliSense sync must not pollute main LabWindows/CVI output channel');
+
+        // 3. autoRepairStaleProviderSelection(..., true) skips duplicate sync during startup
+        let syncCalls = 0;
+        const origSync = svc.sync.bind(svc);
+        (svc as any).sync = async (...args: [any, boolean?]) => {
+          syncCalls += 1;
+          return origSync(...args);
+        };
+        (mockVscode.workspace as any).isTrusted = true;
+        (mockVscode.workspace as any).getConfiguration = () => ({
+          get: <T>(_key: string, defaultValue?: T): T => defaultValue as T,
+          inspect: () => ({})
+        });
+        await svc.autoRepairStaleProviderSelection(workspace, true);
+        assert.strictEqual(syncCalls, 0, 'autoRepairStaleProviderSelection(..., true) must not trigger a duplicate sync');
+        await svc.autoRepairStaleProviderSelection(workspace, false);
+        assert.strictEqual(syncCalls, 1, 'autoRepairStaleProviderSelection(..., false) must still sync when requested');
       } finally {
         mockVscode.workspace.getConfiguration = origGetConfiguration;
         (mockVscode.workspace as any).getWorkspaceFolder = origGetWorkspaceFolder;

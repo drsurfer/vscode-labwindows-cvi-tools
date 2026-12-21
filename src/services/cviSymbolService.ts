@@ -44,6 +44,89 @@ export class CviSymbolService {
     return scanCFunctions(fs.readFileSync(filePath, 'utf8'), filePath);
   }
 
+  /**
+   * Finds the matching implementation (`isDefinition === true`) for a declaration symbol.
+   * Searches the declaring file first, then source files in the active project/workspace
+   * (prioritizing a `.c` file matching the header basename).
+   */
+  async findImplementation(symbol: CviSourceSymbol): Promise<CviSourceSymbol | undefined> {
+    if (!symbol?.name) {
+      return undefined;
+    }
+
+    const matchesDefinition = (candidate: CviSourceSymbol): boolean =>
+      candidate.isDefinition === true && candidate.name === symbol.name;
+
+    const pickBest = (candidates: CviSourceSymbol[]): CviSourceSymbol | undefined => {
+      if (!candidates.length) {
+        return undefined;
+      }
+      if (symbol.qualifiedName) {
+        const exact = candidates.find((c) => c.qualifiedName === symbol.qualifiedName);
+        if (exact) {
+          return exact;
+        }
+      }
+      return candidates[0];
+    };
+
+    const normalizedSource = path.resolve(symbol.filePath);
+    const sameFileSymbols = await this.symbolsForFile(normalizedSource);
+    const sameFileMatch = pickBest(sameFileSymbols.filter(matchesDefinition));
+    if (sameFileMatch) {
+      return sameFileMatch;
+    }
+
+    const workspace = this.workspaces?.currentWorkspace;
+    const candidateFiles: string[] = [];
+    const seen = new Set<string>([normalizedSource.toLowerCase()]);
+    const addCandidate = (filePath: string): void => {
+      const resolved = path.resolve(filePath);
+      const key = resolved.toLowerCase();
+      if (seen.has(key) || !isSourceOrHeader(resolved) || !fs.existsSync(resolved)) {
+        return;
+      }
+      const ext = path.extname(resolved).toLowerCase();
+      if (['.h', '.hh', '.hpp', '.hxx'].includes(ext)) {
+        return;
+      }
+      seen.add(key);
+      candidateFiles.push(resolved);
+    };
+
+    const sourceParsed = path.parse(normalizedSource);
+    for (const ext of ['.c', '.cpp', '.cc', '.cxx']) {
+      addCandidate(path.join(sourceParsed.dir, `${sourceParsed.name}${ext}`));
+    }
+
+    if (workspace) {
+      const activeRef = this.workspaces.activeProjectRef;
+      const orderedRefs = [
+        ...(activeRef?.exists ? [activeRef] : []),
+        ...workspace.projects.filter((p) => p.exists && p.absolutePath !== activeRef?.absolutePath)
+      ];
+      for (const ref of orderedRefs) {
+        const project = this.workspaces.getProject(ref);
+        if (!project) {
+          continue;
+        }
+        for (const entry of project.files) {
+          addCandidate(entry.absolutePath);
+        }
+      }
+    }
+
+    for (const filePath of candidateFiles) {
+      const defs = (await this.symbolsForFile(filePath)).filter(matchesDefinition);
+      const match = pickBest(defs);
+      if (match) {
+        return match;
+      }
+    }
+
+    return undefined;
+  }
+
   completionSymbols(): CviCompletionSymbol[] {
     return dedupeCompletionSymbols([
       ...this.projectCompletionSymbols(),

@@ -12,6 +12,8 @@ import {
 
 type FileSymbolNode = CviSourceSymbol | { kind: 'placeholder'; label: string };
 
+const OUTLINE_DOUBLE_CLICK_MS = 450;
+
 export class CviFileSymbolsProvider implements vscode.TreeDataProvider<FileSymbolNode> {
   private readonly changeEmitter = new vscode.EventEmitter<FileSymbolNode | undefined | null | void>();
   readonly onDidChangeTreeData = this.changeEmitter.event;
@@ -21,6 +23,7 @@ export class CviFileSymbolsProvider implements vscode.TreeDataProvider<FileSymbo
   private followCursor = true;
   private filterText = '';
   private filterOnType = false;
+  private lastReveal?: { key: string; timestamp: number };
 
   constructor(private readonly symbols: CviSymbolService) {}
 
@@ -135,7 +138,43 @@ export class CviFileSymbolsProvider implements vscode.TreeDataProvider<FileSymbo
     return this.selectedFile ? this.symbols.symbolsForFile(this.selectedFile) : [];
   }
 
-  async reveal(symbol: CviSourceSymbol): Promise<void> {
+  async reveal(symbol: CviSourceSymbol, now = Date.now()): Promise<void> {
+    const key = `${path.resolve(symbol.filePath).toLowerCase()}:${symbol.line}:${symbol.character}:${symbol.qualifiedName || symbol.name}`;
+    const isDoubleClick = Boolean(
+      this.lastReveal &&
+      this.lastReveal.key === key &&
+      now - this.lastReveal.timestamp <= OUTLINE_DOUBLE_CLICK_MS
+    );
+    this.lastReveal = { key, timestamp: now };
+
+    if (symbol.isDeclaration && isDoubleClick) {
+      this.lastReveal = undefined;
+      const jumped = await this.goToImplementation(symbol);
+      if (jumped) {
+        return;
+      }
+    }
+
+    await this.openSymbolLocation(symbol);
+  }
+
+  async goToImplementation(symbol?: CviSourceSymbol): Promise<boolean> {
+    if (!symbol) {
+      return false;
+    }
+    const implementation = await this.symbols.findImplementation(symbol);
+    if (!implementation) {
+      void vscode.window.setStatusBarMessage(
+        `CVI: no implementation found for ${symbol.label || symbol.qualifiedName || symbol.name}`,
+        2200
+      );
+      return false;
+    }
+    await this.openSymbolLocation(implementation);
+    return true;
+  }
+
+  private async openSymbolLocation(symbol: CviSourceSymbol): Promise<void> {
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(symbol.filePath));
     const editor = await vscode.window.showTextDocument(document, { preview: true, preserveFocus: true });
     const position = new vscode.Position(symbol.line, symbol.character);
@@ -312,8 +351,10 @@ export class CviFileSymbolsProvider implements vscode.TreeDataProvider<FileSymbo
     if (sym.isDeclaration) {
       item.description = 'declaration';
     }
-    item.tooltip = `${sym.signature}\n${sym.filePath}:${sym.line + 1}`;
-    item.contextValue = 'cviFileSymbol';
+    item.tooltip = sym.isDeclaration
+      ? `${sym.signature}\n${sym.filePath}:${sym.line + 1}\nDouble-click to go to implementation`
+      : `${sym.signature}\n${sym.filePath}:${sym.line + 1}`;
+    item.contextValue = sym.isDeclaration ? 'cviFileSymbolDeclaration' : 'cviFileSymbol';
     item.iconPath = new vscode.ThemeIcon(
       sym.kind === vscode.SymbolKind.Constant
         ? 'symbol-constant'

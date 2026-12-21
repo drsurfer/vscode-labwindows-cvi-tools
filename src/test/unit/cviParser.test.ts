@@ -321,6 +321,7 @@ describe('CviParser Unit Tests', () => {
     assert.strictEqual(singleRootDoc.settings['files.encoding'], 'windows1252');
     assert.strictEqual(singleRootDoc.settings['debug.showInStatusBar'], 'never');
     assert.strictEqual(singleRootDoc.settings['C_Cpp.configurationWarnings'], 'disabled');
+    assert.strictEqual(singleRootDoc.settings['C_Cpp.default.cppStandard'], 'c++14');
     assert.strictEqual(singleRootDoc.settings['labwindowsCvi.workspaceFile'], 'Suite.cws');
     assert.strictEqual(singleRootDoc.launch.version, '0.2.0');
     assert.strictEqual(singleRootDoc.launch.configurations.length, 2, 'Managed CVI config should replace stale CVI entry while preserving user configs');

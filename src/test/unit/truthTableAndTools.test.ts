@@ -1,6 +1,7 @@
 import { strict as assert } from 'assert';
 import '../setup';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { describe, test } from 'node:test';
 import * as vscode from 'vscode';
@@ -270,6 +271,92 @@ describe('Truth Table Designer, Utility Webviews, Outline & Dialog Consistency T
     assert.strictEqual(view.description, 'No file selected');
     const clearedNodes = await provider.getChildren();
     assert.strictEqual((clearedNodes[0] as any).kind, 'placeholder');
+  });
+
+  test('Outline declaration double-click and findImplementation navigate to same-file and cross-file definitions', async () => {
+    const { CviFileSymbolsProvider } = await import('../../providers/cviFileSymbolsProvider');
+    const { CviSymbolService } = await import('../../services/cviSymbolService');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvi-outline-impl-'));
+    const cPath = path.join(tmpDir, 'module.c');
+    const hPath = path.join(tmpDir, 'module.h');
+    fs.writeFileSync(
+      cPath,
+      [
+        'static int HelperFunc(int x);',
+        'int PublicFunc(int y);',
+        '',
+        'static int HelperFunc(int x) {',
+        '    return x + 1;',
+        '}',
+        '',
+        'int PublicFunc(int y) {',
+        '    return HelperFunc(y);',
+        '}'
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(hPath, 'int PublicFunc(int y);\n', 'utf8');
+
+    const origOpen = vscode.workspace.openTextDocument;
+    const origShow = vscode.window.showTextDocument;
+    const visited: Array<{ file: string; line: number }> = [];
+    (vscode.workspace as any).openTextDocument = async (uri: vscode.Uri) => ({ uri });
+    (vscode.window as any).showTextDocument = async (doc: any) => {
+      const editor: any = {
+        document: doc,
+        _sel: undefined,
+        set selection(sel: any) {
+          this._sel = sel;
+          const pos = sel?.active ?? sel?.start ?? { line: 0 };
+          visited.push({ file: path.resolve(doc.uri.fsPath), line: pos.line });
+        },
+        get selection() {
+          return this._sel;
+        },
+        revealRange: () => undefined
+      };
+      return editor;
+    };
+
+    try {
+      const svc = new CviSymbolService(REPO_ROOT, {} as any);
+      const provider = new CviFileSymbolsProvider(svc);
+      const cSymbols = await svc.symbolsForFile(cPath);
+      const helperDecl = cSymbols.find((s) => s.name === 'HelperFunc' && s.isDeclaration);
+      const helperDef = cSymbols.find((s) => s.name === 'HelperFunc' && s.isDefinition);
+      assert.ok(helperDecl && helperDef, 'Expected both declaration and definition of HelperFunc');
+
+      const declItem = provider.getTreeItem(helperDecl);
+      assert.strictEqual(declItem.contextValue, 'cviFileSymbolDeclaration');
+      assert.ok(String(declItem.tooltip).includes('Double-click to go to implementation'));
+
+      // Single click reveals declaration; second click within 450 ms jumps to implementation
+      await provider.reveal(helperDecl, 1000);
+      assert.deepStrictEqual(visited[0], { file: path.resolve(cPath), line: helperDecl.line });
+      await provider.reveal(helperDecl, 1200);
+      assert.deepStrictEqual(visited[1], { file: path.resolve(cPath), line: helperDef.line });
+
+      // Cross-file lookup from module.h -> module.c
+      const hSymbols = await svc.symbolsForFile(hPath);
+      const pubDecl = hSymbols.find((s) => s.name === 'PublicFunc' && s.isDeclaration);
+      assert.ok(pubDecl, 'Expected PublicFunc declaration in module.h');
+      const pubImpl = await svc.findImplementation(pubDecl);
+      assert.ok(pubImpl, 'Expected PublicFunc implementation in module.c');
+      assert.strictEqual(path.resolve(pubImpl.filePath), path.resolve(cPath));
+      assert.strictEqual(pubImpl.line, 7);
+
+      // Verify Ctrl+Shift+B keybinding in package.json
+      const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+      const buildKey = pkg.contributes.keybindings.find(
+        (k: any) => k.key === 'ctrl+shift+b' && k.command === 'labwindowsCvi.build'
+      );
+      assert.ok(buildKey, 'package.json must map ctrl+shift+b to labwindowsCvi.build');
+      assert.strictEqual(buildKey.when, 'labwindowsCvi.activeProjectExists && !inDebugMode');
+    } finally {
+      (vscode.workspace as any).openTextDocument = origOpen;
+      (vscode.window as any).showTextDocument = origShow;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   test('HomePanel renders configuration tag to the right of target type using unified format and aligns installation buttons with path', async () => {

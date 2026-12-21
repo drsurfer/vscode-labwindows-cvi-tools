@@ -343,7 +343,10 @@ export class CviCppToolsService implements vscode.Disposable {
     }
   }
 
-  async autoRepairStaleProviderSelection(workspace: CviWorkspace | undefined = this.currentWorkspace): Promise<boolean> {
+  async autoRepairStaleProviderSelection(
+    workspace: CviWorkspace | undefined = this.currentWorkspace,
+    skipSync = false
+  ): Promise<boolean> {
     if (!vscode.workspace.isTrusted) {
       return false;
     }
@@ -374,7 +377,7 @@ export class CviCppToolsService implements vscode.Disposable {
       clearedScopes.push('deprecated LabWindows/CVI provider setting');
     }
     const removedFromFiles = await this.removeManagedProviderReferencesFromOpenedFolders();
-    if (workspace) {
+    if (workspace && !skipSync) {
       await this.sync(workspace, false);
     }
     const changed = clearedScopes.length > 0 || removedFromFiles > 0;
@@ -623,7 +626,7 @@ export class CviCppToolsService implements vscode.Disposable {
         includePath: paths.includePath,
         defines: activeCtx.defines,
         intelliSenseMode: activeCtx.intelliSenseMode,
-        standard: isCppFile(uri.fsPath) ? 'c++17' : activeCtx.cStandard,
+        standard: isCppFile(uri.fsPath) ? 'c++14' : activeCtx.cStandard,
         ...(paths.compilerPath ? { compilerPath: paths.compilerPath } : {})
       }
     }));
@@ -814,7 +817,9 @@ export class CviCppToolsService implements vscode.Disposable {
       name: MANAGED_CONFIGURATION_NAME,
       intelliSenseMode: activeCtx.intelliSenseMode,
       cStandard: activeCtx.cStandard,
-      ...(activeCtx.hasCppSources ? { cppStandard: 'c++17' } : {}),
+      // Always set cppStandard to c++14 so ms-vscode.cpptools does not fall back to c++17
+      // and log a downgrade warning when querying NI CVI's Clang 3.3 frontend.
+      cppStandard: 'c++14',
       includePath,
       browse: {
         path: browsePath,

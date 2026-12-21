@@ -187,6 +187,7 @@ export function buildCompanionCodeWorkspaceDocument(
       'files.encoding': encoding,
       'debug.showInStatusBar': 'never',
       'C_Cpp.configurationWarnings': 'disabled',
+      'C_Cpp.default.cppStandard': 'c++14',
       'labwindowsCvi.workspaceFile': path.basename(cwsPath)
     },
     launch: {

@@ -197,3 +197,67 @@ export function createAutoScrollingOutputChannel(
     }
   };
 }
+
+const CPPTOOLS_OUTPUT_CHANNEL_NAMES = [
+  'C/C++',
+  'C/C++ Configuration Warnings',
+  'C/C++ Diagnostics'
+];
+
+/**
+ * Checks whether a VS Code `TextDocument` backs an `ms-vscode.cpptools` output channel
+ * (such as `'C/C++'` or `'C/C++ Configuration Warnings'`).
+ */
+export function isCpptoolsOutputChannelDocument(document: vscode.TextDocument): boolean {
+  const uri = document?.uri;
+  if (!uri || uri.scheme !== 'output') {
+    return false;
+  }
+  return CPPTOOLS_OUTPUT_CHANNEL_NAMES.some((name) => isOutputChannelDocument(document, name));
+}
+
+/**
+ * Installs a time-bounded startup guard that restores `targetOutput` (preserving editor focus)
+ * whenever `ms-vscode.cpptools` switches the visible Output panel editor to a C/C++ channel
+ * during extension startup. Leaves unrelated channels/panels untouched and auto-disposes after `windowMs`.
+ */
+export function installStartupOutputChannelGuard(
+  targetOutput: vscode.OutputChannel,
+  disposables: vscode.Disposable[] = [],
+  windowMs = 12000
+): vscode.Disposable {
+  let active = true;
+  let timer: NodeJS.Timeout | undefined;
+  let subscription: vscode.Disposable | undefined;
+
+  const stop = (): void => {
+    if (!active) {
+      return;
+    }
+    active = false;
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    subscription?.dispose();
+    subscription = undefined;
+  };
+
+  if (typeof vscode.window?.onDidChangeVisibleTextEditors === 'function') {
+    subscription = vscode.window.onDidChangeVisibleTextEditors((editors) => {
+      if (!active) {
+        return;
+      }
+      if (editors.some((editor) => isCpptoolsOutputChannelDocument(editor.document))) {
+        targetOutput.show(true);
+      }
+    });
+    timer = setTimeout(stop, windowMs);
+  } else {
+    active = false;
+  }
+
+  const guard: vscode.Disposable = { dispose: stop };
+  disposables.push(guard);
+  return guard;
+}

@@ -2,7 +2,7 @@
   "name": "labwindows-cvi-tools",
   "displayName": "LabWindows/CVI Tools",
   "description": "Manage LabWindows/CVI directly from Visual Studio Code.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "drsurfer",
   "license": "MIT",
   "engines": {
@@ -320,6 +320,12 @@
         "title": "Replace File in Project..."
       },
       {
+        "command": "labwindowsCvi.build",
+        "key": "ctrl+shift+b",
+        "mac": "cmd+shift+b",
+        "when": "labwindowsCvi.activeProjectExists && !inDebugMode"
+      },
+      {
         "command": "labwindowsCvi.compileFile",
         "title": "Compile File",
         "icon": "$(file-binary)"
@@ -592,6 +598,12 @@
         "command": "labwindowsCvi.revealFileSymbol",
         "title": "Reveal Function in Source",
         "category": "LabWindows/CVI"
+      },
+      {
+        "command": "labwindowsCvi.goToFileSymbolImplementation",
+        "title": "Go to Implementation",
+        "category": "LabWindows/CVI",
+        "icon": "$(go-to-file)"
       },
       {
         "command": "labwindowsCvi.chooseRunAction",
@@ -1444,13 +1456,18 @@
           "group": "build@5"
         },
         {
+          "command": "labwindowsCvi.goToFileSymbolImplementation",
+          "when": "view == labwindowsCvi.fileSymbols && viewItem == cviFileSymbolDeclaration",
+          "group": "navigation@1"
+        },
+        {
           "command": "labwindowsCvi.copyFileSymbol",
-          "when": "view == labwindowsCvi.fileSymbols && viewItem == cviFileSymbol",
+          "when": "view == labwindowsCvi.fileSymbols && viewItem =~ /^cviFileSymbol/",
           "group": "clipboard@1"
         },
         {
           "command": "labwindowsCvi.copyFileSymbolDeclaration",
-          "when": "view == labwindowsCvi.fileSymbols && viewItem == cviFileSymbol",
+          "when": "view == labwindowsCvi.fileSymbols && viewItem =~ /^cviFileSymbol/",
           "group": "clipboard@2"
         },
         {
@@ -2257,6 +2274,12 @@
         "command": "labwindowsCvi.debugWithVsCode",
         "key": "f5",
         "when": "!inDebugMode && (resourceExtname == .c || resourceExtname == .h || resourceExtname == .prj || editorLangId == c || editorLangId == cpp)"
+      },
+      {
+        "command": "labwindowsCvi.build",
+        "key": "ctrl+shift+b",
+        "mac": "cmd+shift+b",
+        "when": "labwindowsCvi.activeProjectExists && !inDebugMode"
       },
       {
         "command": "labwindowsCvi.compileFile",

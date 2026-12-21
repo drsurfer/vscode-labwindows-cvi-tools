@@ -37,7 +37,7 @@ import { formatConfigurationLabel } from './services/cviBuildDiagnostics';
 import { CviDiscreteBuildService } from './services/cviDiscreteBuildService';
 import { CviTaskProvider } from './services/cviTaskProvider';
 import { registerCviLanguageModelTools } from './services/cviLanguageModelTools';
-import { createAutoScrollingOutputChannel } from './utils/outputAutoScroll';
+import { createAutoScrollingOutputChannel, installStartupOutputChannelGuard } from './utils/outputAutoScroll';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   let disposed = false;
@@ -167,6 +167,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const cppSettings = vscode.workspace.getConfiguration('C_Cpp');
     if (cppSettings.get<string>('configurationWarnings') !== 'disabled') {
       void cppSettings.update('configurationWarnings', 'disabled', vscode.ConfigurationTarget.Workspace);
+    }
+    if (cppSettings.get<string>('default.cppStandard') !== 'c++14') {
+      void cppSettings.update('default.cppStandard', 'c++14', vscode.ConfigurationTarget.Workspace);
     }
 
     // Clean up any lingering orange status bar overrides left in workspace settings
@@ -665,6 +668,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     register('labwindowsCvi.prepareDllImportLibraryGeneration', (node?: FileNode) => node ? builds.prepareDllImportLibraryGeneration(node.file.absolutePath) : undefined),
     register('labwindowsCvi.refreshFileSymbols', () => fileSymbolsProvider.refresh()),
     register('labwindowsCvi.revealFileSymbol', (symbol?: CviSourceSymbol) => symbol ? fileSymbolsProvider.reveal(symbol) : undefined),
+    register('labwindowsCvi.goToFileSymbolImplementation', (symbol?: CviSourceSymbol) => fileSymbolsProvider.goToImplementation(symbol)),
     register('labwindowsCvi.copyFileSymbol', (symbol?: CviSourceSymbol) => fileSymbolsProvider.copySymbol(symbol)),
     register('labwindowsCvi.copyFileSymbolDeclaration', (symbol?: CviSourceSymbol) => fileSymbolsProvider.copySymbolDeclaration(symbol)),
     register('labwindowsCvi.copyFileSymbols', () => fileSymbolsProvider.copyAllSymbols(false)),
@@ -851,6 +855,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   activateCviLibraryExplorer(context, packSeedPromise);
 
   let lastFocusedWorkspacePath: string | undefined;
+  let startupOutputGuard: vscode.Disposable | undefined;
   const focusWorkspaceUiIfChanged = (): void => {
     if (disposed || workspaces.isSwitchingWorkspace) {
       return;
@@ -862,6 +867,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     lastFocusedWorkspacePath = wsPath;
     void vscode.commands.executeCommand('workbench.view.extension.labwindowsCvi');
     output.show(true);
+    startupOutputGuard?.dispose();
+    startupOutputGuard = installStartupOutputChannelGuard(output, context.subscriptions);
   };
 
   let trustedStartupStarted = false;
@@ -882,7 +889,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (disposed || workspaces.isSwitchingWorkspace || !vscode.workspace.isTrusted) {
         return;
       }
-      const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace);
+      const repairedProvider = await cppTools.autoRepairStaleProviderSelection(workspaces.currentWorkspace, true);
       if (disposed || workspaces.isSwitchingWorkspace || !vscode.workspace.isTrusted) {
         return;
       }

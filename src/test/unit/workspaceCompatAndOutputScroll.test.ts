@@ -7,7 +7,12 @@ import '../setup';
 import * as vscode from 'vscode';
 import { CviParser } from '../../model/cviParser';
 import { MockEventEmitter, MockOutputChannel } from '../mockVscode';
-import { createAutoScrollingOutputChannel, isOutputChannelDocument } from '../../utils/outputAutoScroll';
+import {
+  createAutoScrollingOutputChannel,
+  installStartupOutputChannelGuard,
+  isCpptoolsOutputChannelDocument,
+  isOutputChannelDocument
+} from '../../utils/outputAutoScroll';
 
 suite('Workspace Compatibility & Output Channel Auto-Scroll Tests', () => {
   const parser = new CviParser();
@@ -182,6 +187,55 @@ suite('Workspace Compatibility & Output Channel Auto-Scroll Tests', () => {
       origWindow.onDidChangeVisibleTextEditors = origOnDidChangeVisible;
       origWindow.visibleTextEditors = origVisible;
       docChangeEmitter.dispose();
+      visibleChangeEmitter.dispose();
+    }
+  });
+
+  test('isCpptoolsOutputChannelDocument and installStartupOutputChannelGuard restore LabWindows/CVI only for C/C++ channels within startup window', async () => {
+    const cppDoc = { uri: { scheme: 'output', path: 'extension-output-ms-vscode.cpptools-#1-C/C++', toString: () => 'output:extension-output-ms-vscode.cpptools-%231-C%2FC%2B%2B' } } as any;
+    const cppWarnDoc = { uri: { scheme: 'output', path: 'extension-output-ms-vscode.cpptools-#2-C/C++ Configuration Warnings', toString: () => 'output:extension-output-ms-vscode.cpptools-%232-C%2FC%2B%2B%20Configuration%20Warnings' } } as any;
+    const gitDoc = { uri: { scheme: 'output', path: 'extension-output-vscode.git-#1-Git', toString: () => 'output:extension-output-vscode.git-%231-Git' } } as any;
+    const mainDoc = { uri: { scheme: 'output', path: 'extension-output-drsurfer.labwindows-cvi-tools-#1-LabWindows/CVI', toString: () => 'output:extension-output-drsurfer.labwindows-cvi-tools-%231-LabWindows%2FCVI' } } as any;
+
+    assert.strictEqual(isCpptoolsOutputChannelDocument(cppDoc), true);
+    assert.strictEqual(isCpptoolsOutputChannelDocument(cppWarnDoc), true);
+    assert.strictEqual(isCpptoolsOutputChannelDocument(gitDoc), false);
+    assert.strictEqual(isCpptoolsOutputChannelDocument(mainDoc), false);
+
+    const origWindow = vscode.window as any;
+    const origOnDidChangeVisible = origWindow.onDidChangeVisibleTextEditors;
+    const visibleChangeEmitter = new MockEventEmitter<any>();
+    origWindow.onDidChangeVisibleTextEditors = visibleChangeEmitter.event;
+
+    try {
+      const showCalls: Array<boolean | undefined> = [];
+      const targetOutput: any = {
+        name: 'LabWindows/CVI',
+        show: (preserveFocus?: boolean) => showCalls.push(preserveFocus)
+      };
+      const disposables: vscode.Disposable[] = [];
+      const guard = installStartupOutputChannelGuard(targetOutput, disposables, 40);
+
+      // Unrelated channel -> must not restore
+      visibleChangeEmitter.fire([{ document: gitDoc }]);
+      assert.strictEqual(showCalls.length, 0);
+
+      // C/C++ channel -> must restore with preserveFocus=true
+      visibleChangeEmitter.fire([{ document: cppDoc }]);
+      assert.deepStrictEqual(showCalls, [true]);
+
+      // C/C++ Configuration Warnings -> must restore with preserveFocus=true
+      visibleChangeEmitter.fire([{ document: cppWarnDoc }]);
+      assert.deepStrictEqual(showCalls, [true, true]);
+
+      // After startup window expires -> must no longer steal focus
+      await new Promise((resolve) => setTimeout(resolve, 65));
+      visibleChangeEmitter.fire([{ document: cppDoc }]);
+      assert.strictEqual(showCalls.length, 2);
+
+      guard.dispose();
+    } finally {
+      origWindow.onDidChangeVisibleTextEditors = origOnDidChangeVisible;
       visibleChangeEmitter.dispose();
     }
   });

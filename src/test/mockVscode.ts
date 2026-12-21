@@ -131,6 +131,16 @@ export function createMockVscode(configOverrides: Record<string, any> = {}) {
     Position: class MockPosition {
       constructor(public line: number, public character: number) {}
     },
+    Selection: class MockSelection {
+      constructor(public anchor: any, public active: any) {}
+    },
+    SymbolKind: {
+      Method: 5,
+      Constructor: 8,
+      Function: 11,
+      Variable: 12,
+      Constant: 13
+    },
     Range: class MockRange {
       constructor(public startLine: number, public startCharacter: number, public endLine: number, public endCharacter: number) {}
     },

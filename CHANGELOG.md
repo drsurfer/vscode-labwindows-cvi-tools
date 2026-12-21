@@ -2,6 +2,24 @@
 
 All notable changes to the "LabWindows/CVI Tools" extension will be documented in this file.
 
+## [0.1.2] - 2026-12-21
+
+### Fixed & Improved
+- **Suppress `ms-vscode.cpptools` `cppStandard` Downgrade Warning & Protect Output Panel (`src/services/cviCppToolsService.ts`, `src/services/cviWorkspaceService.ts`, `src/utils/outputAutoScroll.ts`, `src/extension.ts`)**:
+  - Always set `cppStandard` to `'c++14'` in generated `.vscode/c_cpp_properties.json`, `provideConfigurations()`, workspace `C_Cpp.default.cppStandard`, and `.code-workspace` templates so `ms-vscode.cpptools` no longer falls back to `'c++17'` and logs downgrade warnings when querying NI CVI's Clang 3.3 frontend.
+  - Deduplicated startup `cppTools.sync()` by adding a `skipSync` parameter to `autoRepairStaleProviderSelection()` when startup immediately executes `sync()`.
+  - Added `isCpptoolsOutputChannelDocument()` and a time-bounded `installStartupOutputChannelGuard()` that restores the `LabWindows/CVI` Output channel (preserving editor focus) if `ms-vscode.cpptools` switches the Output panel to a C/C++ channel during startup.
+- **Outline Declaration-to-Implementation Navigation (`src/services/cviSymbolService.ts`, `src/providers/cviFileSymbolsProvider.ts`, `src/extension.ts`, `package.json`)**:
+  - Added `CviSymbolService.findImplementation()` to resolve a function declaration to its matching definition in the same file first, then across project/workspace `.c` files (prioritizing matching header/source basenames).
+  - Double-clicking a declaration in the `Outline` view now jumps straight to its implementation, and declarations expose a new **Go to Implementation** context menu action (`labwindowsCvi.goToFileSymbolImplementation`).
+- **Cleaner Build Configuration Picker (`src/services/cviBuildService.ts`)**:
+  - Removed legacy `compile.exe -<mode>` and `-config="..."` CLI strings from `selectBuildMode()` QuickPick descriptions regardless of active build engine (Ninja or Legacy).
+- **`Ctrl+Shift+B` Build Keybinding (`package.json`)**:
+  - Mapped `Ctrl+Shift+B` (`Cmd+Shift+B` on macOS) to `labwindowsCvi.build` when `labwindowsCvi.activeProjectExists && !inDebugMode` so active CVI projects build with the extension instead of triggering CMake tasks.
+
+### Testing
+- Updated and added unit tests covering `cppStandard: 'c++14'`, startup `sync()` deduplication, `isCpptoolsOutputChannelDocument()` / `installStartupOutputChannelGuard()`, `findImplementation()` and Outline double-click jump, cleaned configuration picker descriptions, and the `ctrl+shift+b` keybinding.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed & Improved

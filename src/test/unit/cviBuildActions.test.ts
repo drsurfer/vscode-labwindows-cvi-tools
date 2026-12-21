@@ -756,6 +756,8 @@ Sign = False
       for (const list of capturedLists) {
         for (const item of list) {
           assert.strictEqual(item.detail, undefined, `QuickPick item "${item.label}" must not use second-line detail`);
+          assert.ok(!String(item.description ?? '').includes('compile.exe'), `QuickPick item "${item.label}" must not contain compile.exe CLI strings`);
+          assert.ok(!String(item.description ?? '').includes('-config='), `QuickPick item "${item.label}" must not contain -config= CLI flags`);
         }
         const active = list.find((item) => item.label.includes('TestConfig'));
         assert.ok(active, 'Custom configuration must appear in QuickPick');

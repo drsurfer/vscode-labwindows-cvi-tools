@@ -225,22 +225,22 @@ export class CviBuildService {
     const items: BuildModePickItem[] = [
       {
         label: `$(gear) ${modeDescription('debug')}`,
-        description: !currentCustom && currentMode === 'debug' ? '✓ compile.exe -debug' : 'compile.exe -debug',
+        description: !currentCustom && currentMode === 'debug' ? '✓ Active' : undefined,
         value: 'debug'
       },
       {
         label: `$(rocket) ${modeDescription('release')}`,
-        description: !currentCustom && currentMode === 'release' ? '✓ compile.exe -release' : 'compile.exe -release',
+        description: !currentCustom && currentMode === 'release' ? '✓ Active' : undefined,
         value: 'release'
       },
       {
         label: `$(gear) ${modeDescription('debug64')}`,
-        description: !currentCustom && currentMode === 'debug64' ? '✓ compile.exe -debug64' : 'compile.exe -debug64',
+        description: !currentCustom && currentMode === 'debug64' ? '✓ Active' : undefined,
         value: 'debug64'
       },
       {
         label: `$(rocket) ${modeDescription('release64')}`,
-        description: !currentCustom && currentMode === 'release64' ? '✓ compile.exe -release64' : 'compile.exe -release64',
+        description: !currentCustom && currentMode === 'release64' ? '✓ Active' : undefined,
         value: 'release64'
       }
     ];
@@ -255,7 +255,7 @@ export class CviBuildService {
       for (const c of customConfigs) {
         const baseMode: CviBuildMode = c.is64Bit ? (c.isRelease ? 'release64' : 'debug64') : (c.isRelease ? 'release' : 'debug');
         const isActive = currentCustom.toLowerCase() === c.name.toLowerCase();
-        const desc = `${c.is64Bit ? 'x64' : 'x86'} ${c.isRelease ? 'Release' : 'Debug'} (-config="${c.name}")`;
+        const desc = `${c.is64Bit ? 'x64' : 'x86'} ${c.isRelease ? 'Release' : 'Debug'}`;
         items.push({
           label: `$(layers) ${c.name}`,
           description: isActive ? `✓ ${desc}` : desc,
